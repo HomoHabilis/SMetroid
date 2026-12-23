@@ -21,7 +21,7 @@ class Params(C.Structure):
                 ("extra_seconds", C.c_float), ("hurt_seconds", C.c_float), ("seed", C.c_uint64), ("w_hurt", C.c_float), ("w_dist", C.c_float), ("w_visit", C.c_float),
                 ("w_damage", C.c_float), ("w_ammo", C.c_float), ("w_frame", C.c_float), ("w_noise", C.c_float),
                 ("w_boss", C.c_float), ("w_region", C.c_float), ("w_kill", C.c_float), ("cell_px", C.c_int32), ("fight", C.c_int32), ("weapon_mask", C.c_int32),
-                ("act", C.c_float * len(ACTS)), ("enemy_slot", C.c_int32), ("kill", C.c_int32), ("lock_arg", C.c_int32), ("stage", C.c_int32), ("weak", C.c_int32 * 3), ("elev", C.c_int32 * 3)]
+                ("act", C.c_float * len(ACTS)), ("enemy_slot", C.c_int32), ("kill", C.c_int32), ("lock_arg", C.c_int32), ("stage", C.c_int32), ("weak", C.c_int32 * 3), ("via", C.c_int32), ("n_via", C.c_int32), ("push", C.c_int32), ("elev", C.c_int32 * 3)]
 
 
 class Result(C.Structure):
@@ -132,7 +132,7 @@ class Game(Emu):
 
     def run_search(self, goal, arg=0, rect=(0, 0, 0, 0), targets=(), seconds=60, solutions=6, extra=2.0, acts=None,
                    workers=None, w_dist=1.0, w_visit=1.0, w_damage=6.0, w_ammo=4.0, w_frame=0.01, w_noise=2.0,
-                   w_boss=0.05, w_region=0.03, w_kill=0.08, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, stage=0, weak=(0, 0, 0), w_hurt=0.5, hurt_seconds=8.0, commit=True, partial=False):
+                   w_boss=0.05, w_region=0.03, w_kill=0.08, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, stage=0, weak=(0, 0, 0), w_hurt=0.5, hurt_seconds=8.0, commit=True, partial=False, via=0, n_via=0, push=0):
         p = Params()
         p.goal, p.goal_arg = GOAL[goal], arg
         p.rect[:] = rect
@@ -147,6 +147,7 @@ class Game(Emu):
         p.w_kill = w_kill
         p.elev[:] = elev
         p.weak[:] = weak
+        p.via, p.n_via, p.push = via, n_via, push
         p.kill, p.lock_arg, p.w_hurt, p.stage = kill, lock_arg, w_hurt, stage
         a = dict(DEFAULT_ACTS, **(acts or {}))
         p.act[:] = [a[k] for k in ACTS]
@@ -164,10 +165,10 @@ class Game(Emu):
         now, at, hits = self.save(), 0xF78 + 64 * slot, []
         self.load(since)
         for b in self.inputs[n_inputs:]:
-            hp = self.u16(at + 0x14)
+            hp, x0 = self.u16(at + 0x14), self.s16(at + 2)
             shots = [(self.s16(0xB64 + 2 * i), self.s16(0xB78 + 2 * i)) for i in range(5) if self.u16(0xC2C + 2 * i)]
             self.step(b, 1)
-            if self.u16(at + 0x14) < hp and shots:
+            if (self.u16(at + 0x14) < hp or hp > 30000 and self.s16(at + 2) > x0) and shots:
                 x, y = self.s16(at + 2), self.s16(at + 6)
                 hits.append(min(((sx - x, sy - y) for sx, sy in shots), key=lambda d: abs(d[0]) + abs(d[1])))
         self.load(now)

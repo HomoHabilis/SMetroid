@@ -58,6 +58,9 @@ extern "C" struct Params {
   int32_t lock_arg;             // PLM argument of the coloured door in the way, or -1
   int32_t stage;                // in a fight: enemy health that counts as a win, 0 for the kill
   int32_t weak[3];              // in a fight: where hits count, relative to the enemy (x, y), and whether known
+  int32_t via, n_via;           // a door on the way whose room beyond is searched too (0: none), and how
+                                // many of the targets lead to it; the rest are in the room beyond
+  int32_t push;                 // the boss cannot be hurt, only driven away from this x position (0: normal)
   int32_t elev[3];              // elevator platform x, y in pixels and button to ride it (0: none)
 };
 
@@ -157,7 +160,9 @@ uint64_t hash_tiles() {
 // more expensive, so a search stuck at a dead end or a too-high ledge turns to other routes.
 int g_epoch = 0;
 uint32_t g_effort[4096];
-inline int region_of(int px, int py) { return ((py >> 5 & 511) * 131 + (px >> 5)) & 4095; }
+int g_root_room;
+inline bool beyond() { return P.via && u16(0x79b) != g_root_room; }  // past the door on the way
+inline int region_of(int px, int py) { return ((py >> 5 & 511) * 131 + (px >> 5) + (beyond() ? 1777 : 0)) & 4095; }
 
 struct Caps { int items, supers, pbs; };
 
@@ -202,6 +207,13 @@ int gate_side(const uint8_t *ty, const uint8_t *bt, int i, int w, const Caps &ca
   return 3;
 }
 
+// First tile row under water, lava or acid that slows Samus down.
+int liquid_row() {
+  if (u16(0x9a2) & 0x20) return 1 << 20;  // Gravity Suit
+  int type = u16(0x196e), y = type == 6 ? s16(0x195e) : type == 2 || type == 4 ? s16(0x1962) : -1;
+  return y < 0 ? 1 << 20 : y / 16;
+}
+
 void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, const int32_t *tgt, int n_tgt, bool strict = false, bool learned = false, bool forward = false) {
   int n = m.w * m.h;
   bool morph = cap.items & 4;
@@ -236,6 +248,8 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
       bool lw = x == 0 || c[i - 1] >= 60, rw = x == m.w - 1 || c[i + 1] >= 60;
       if (lw && rw && run >= 2) c2[i] = std::min(59, c2[i] + 12);  // one-tile shaft: hard to thread
     }
+  if (learned)
+    for (int i = std::min<int64_t>(n, (int64_t)(liquid_row() + 1) * m.w); i < n; i++) c2[i] = std::min(230, c2[i] + 3);
   if (learned)
     for (int i = 0; i < n; i++)
       c2[i] = std::min<int>(230, c2[i] + std::min<uint32_t>(40, g_effort[region_of(i % m.w * 16, i / m.w * 16)] / 12));
@@ -278,7 +292,8 @@ const DistMap &dist_map(uint64_t th) {
   DistMap &m = dist_cache[key];
   m.w = u16(0x7a5);
   m.h = u16(0x7a7);
-  flood(m, W + 0x10002, W + 0x16402, cap, targets.data(), targets.size(), false, true);
+  int from = beyond() ? P.n_via : 0, to = P.via && !beyond() ? P.n_via : targets.size();
+  flood(m, W + 0x10002, W + 0x16402, cap, targets.data() + from, to - from, false, true);
   return m;
 }
 
@@ -313,11 +328,13 @@ float heuristic(uint64_t th) {
   float jump = u16(0x9a2) & 0x100 ? 10 : 5, gain = 0;
   if (mt == 4 || mt == 8 || mt == 0x11 || mt == 7 || mt == 9 || mt == 0x12 || mt == 0x13) gain = rising ? 2 : 0;
   else if (!air || ((mt == 3 || mt == 0x14) && wall_near(x, y))) gain = jump;
-  if (rising) {
+  bool wet = ty > liquid_row();
+  if (wet) gain = std::min(gain, 3.0f);
+  if (rising && !wet) {
     float v = u16(0xb2e) + u16(0xb2c) / 65536.0f;
     gain = std::max(gain, std::min(jump * 1.5f, v * v / 0.27f / 16));
   }
-  int cx = tx, cy = ty;
+  int cx = tx, cy = ty, ups = 0;
   for (int dy = -r; dy <= r; dy++) {
     int yy = ty + dy;
     if (yy >= 0 && yy < m.h && m.d[yy * m.w + tx] < m.d[cy * m.w + cx]) cy = yy;
@@ -329,9 +346,10 @@ float heuristic(uint64_t th) {
     if (cy > 0 && m.d[i - m.w] < d) d = m.d[i - m.w], bx = cx, by = cy - 1;
     if (cy < m.h - 1 && m.d[i + m.w] < d) d = m.d[i + m.w], bx = cx, by = cy + 1;
     if ((bx == cx && by == cy) || (by < cy && (gain -= 1) < 0) || m.tight[by * m.w + bx]) break;
+    ups += by < cy;
     cx = bx, cy = by;
   }
-  return best - 0.75f * std::max(0, best - m.d[cy * m.w + cx]);
+  return best - 0.75f * ups;
 }
 
 // Which way the distance map points from here, used to favour fitting macros.
@@ -402,6 +420,12 @@ float drop_chance(int i) {
   return p;
 }
 
+// What is left of the boss: its health, or 2000 less the pixels it was driven back.
+int enemy_hp() {
+  int e = 0xf78 + 0x40 * P.enemy_slot;
+  return P.push ? std::clamp(2000 - abs(s16(e + 2) - P.push), 0, 2000) : u16(e + 0x14);
+}
+
 int g_root_stock[4];  // health, missiles, supers and power bombs at the start of the search
 bool gained() {
   const int at[4] = {0x9c2, 0x9c6, 0x9ca, 0x9ce};
@@ -411,6 +435,7 @@ bool gained() {
 }
 
 enum Status { RUNNING, WON, LOST };
+bool g_passing;  // in the transition through P.via
 Status status() {
   int gs = u16(0x998);
   if (P.goal == G_STATE && gs == P.goal_arg) return WON;
@@ -418,9 +443,11 @@ Status status() {
   if (P.goal == G_BOSS && (u8(0xd828 + (P.goal_arg >> 8)) & (P.goal_arg & 0xff))) return WON;
   if (P.goal == G_EVENT && (u8(0xd820 + (P.goal_arg >> 3)) >> (P.goal_arg & 7) & 1)) return WON;
   if (P.elev[2] && gs == 8 && u16(0xe18) == 1) return WON;  // riding
+  g_passing = P.via && u16(0x78d) == P.via && (gs != 8 || u16(0x797)) && gs <= 0xb;
+  if (g_passing) return RUNNING;
   if (gs >= 9 && gs <= 0xb) return P.goal == G_DOOR && u16(0x78d) == P.goal_arg ? WON : LOST;
   if (gs != 8) return LOST;
-  if (P.fight && u16(0xf8c + 0x40 * P.enemy_slot) <= P.stage && u16(0x9c2) && u16(0x9c2) < 0x8000) return WON;
+  if (P.fight && enemy_hp() <= P.stage && u16(0x9c2) && u16(0x9c2) < 0x8000) return WON;
   if (u16(0x9c2) == 0 || u16(0x9c2) > 0x7fff) return LOST;
   if (P.goal == G_REFILL && (refill_left() <= 0 || (P.goal_arg && gained()))) return WON;
   if (P.goal == G_REGION) {
@@ -438,9 +465,8 @@ int enemies_total() {
   return t;
 }
 int g_root_enemies;
-int damage_dealt() { return std::clamp(g_root_enemies - enemies_total(), 0, 600); }
+int damage_dealt() { return beyond() ? 0 : std::clamp(g_root_enemies - enemies_total(), 0, 600); }
 
-int enemy_hp() { return u16(0xf8c + 0x40 * P.enemy_slot); }
 
 bool eye_door(int id) { return id == 0xdb4e || id == 0xdb5c || id == 0xdb48 || id == 0xdb56; }  // European, US ROM
 
@@ -595,8 +621,9 @@ bool near_enemy(int &dx, int &dy) {
       if (std::max(abs(dx), abs(dy)) < 200) return true;
     }
   }
-  if (P.fight && P.weak[2] && rng.chance(0.8f)) {
+  if (P.fight && (P.weak[2] || P.push) && rng.chance(0.8f)) {
     weak_offset(dx, dy);
+    if (!P.weak[2]) dy += rng.range(-60, 60);
     return std::max(abs(dx), abs(dy)) < 220;
   }
   int best = 200;
@@ -668,6 +695,16 @@ void make_macro(Plan &p) {
     p.add(aim | go, rng.range(1, 4));
     p.add(aim | go | X, 3);
     p.add(aim | go, rng.range(2, 30));
+    return;
+  }
+  if (P.via && !beyond() && !balled && rng.chance(0.3f)) {  // take a run-up to the door and jump beyond it
+    int go = hint.dx ? (hint.dx < 0 ? LT : RT) : rng.chance(0.5f) ? LT : RT;
+    if (rng.chance(running() ? 0.1f : 0.8f)) p.add((go ^ (LT | RT)) | B, rng.range(20, 200));
+    p.add(go | B, rng.range(20, 160));
+    for (int k = rng.range(0, 2); k > 0; k--) {
+      p.add(go | B | A, rng.range(4, 60));
+      p.add(go | B, rng.range(5, 100));
+    }
     return;
   }
   int d = pick_dir(), dash = rng.chance(running() ? 0.95f : 0.6f) ? B : 0;
@@ -838,6 +875,7 @@ float node_cost(int frames) {
 // Estimated work left, in tiles.
 float estimate(uint64_t th) {
   float h = heuristic(th), aim = 0;
+  if (P.via) h += beyond() ? -2.0f * std::min(8, u16(0xb42) + u16(0xb46)) : 60;  // speed is what the run-up was for
   if (P.kill) { float k = kill_cost(); if (k > 0) h = 0.1f * h + 100 + k; }
   h = std::max(1.0f, h - P.w_kill * damage_dealt());
   if (P.lock_arg >= 0) {
@@ -998,6 +1036,7 @@ void worker(int idx, double t0) {
         for (; k < p.s[i].n && r == RUNNING; k++) {
           sm_step(p.s[i].btn, 1, 0);
           r = status();
+          if (g_passing) p.s[i].n++;  // hold on until the next room is there
         }
         done.add(p.s[i].btn, k);
         frames += k;
@@ -1041,6 +1080,7 @@ void flood_static(int w, int h, const uint8_t *ty, const uint8_t *bt, int items,
 int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *out, int out_cap, Result *res) {
   P = *params;
   W = sm_wram();
+  g_root_room = u16(0x79b);
   targets.assign(tgt, tgt + n_tgt);
   dist_cache.clear();
   g_epoch = 0;

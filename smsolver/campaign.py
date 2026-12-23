@@ -218,28 +218,46 @@ class Campaign:
         that finds none rewinds the fight by one stage, then two, and so on."""
         g, t = self.g, time.time()
         at = 0xF8C + 64 * slot
-        total = g.u16(at)
+        push = g.s16(at - 0x12) if g.u16(at) > 30000 else 0  # cannot be killed by shots, only driven back
+        left = lambda: 2000 - abs(g.s16(at - 0x12) - push) if push else g.u16(at)
+        total = 480 if push else left()
         trail, fails, weak = [(g.save(), len(g.inputs))], 0, (0, 0, 0)
-        while g.u16(at) and not g.boss_bits(bit >> 8) & bit & 0xFF:
+        while left() and not g.boss_bits(bit >> 8) & bit & 0xFF:
             if time.time() - t > limit:
                 g.load(trail[0][0])
                 del g.inputs[trail[0][1]:]
                 return False
-            hp = g.u16(at)
+            hp = left()
             r = g.run_search("boss", bit, fight=1, seconds=20 + 5 * fails, solutions=12, extra=4, hurt_seconds=6,
-                             stage=max(0, hp - max(1, total // 12)), w_boss=80 / max(total, 1), weapons=self.weapons(True), enemy_slot=slot,
+                             stage=max(0, hp - max(1, total // 12)), w_boss=80 / max(total, 1), weapons=self.weapons(True), enemy_slot=slot, push=push,
                              w_frame=-0.01, w_ammo=20.0, w_damage=40.0, weak=weak, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
-            self.say(f"  BOSS in {g.room:04X} hp {hp} -> {g.u16(at)}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)} sup={g.u16(0x9CA)}")
+            self.say(f"  BOSS in {g.room:04X} hp {hp} -> {left()}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)} sup={g.u16(0x9CA)}")
             if r.found:
                 seen = g.weak_spot(*trail[-1], slot)
                 weak = seen if seen[2] else weak
                 trail.append((g.save(), len(g.inputs)))
+            elif push and self.dying(bit):
+                return True
             else:
                 fails += 1
                 del trail[max(1, len(trail) - fails // 2):]
                 g.load(trail[-1][0])
                 del g.inputs[trail[-1][1]:]
         return True
+
+    def dying(self, bit, limit=2400):
+        """Wait to see whether the boss dies by itself. If not, go back in time."""
+        g = self.g
+        s, n = g.save(), len(g.inputs)
+        for _ in range(limit // 10):
+            g.play(0, 10)
+            if g.boss_bits(bit >> 8) & bit & 0xFF:
+                return True
+            if g.gs not in (8, 0xC):
+                break
+        g.load(s)
+        del g.inputs[n:]
+        return False
 
     def step_boss(self, node, prev, seconds):
         g, room = self.g, self.w.rooms[self.g.room]
