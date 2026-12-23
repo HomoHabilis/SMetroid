@@ -116,6 +116,10 @@ class Campaign:
         g = self.g
         return g.hp < min(300, 0.45 * g.u16(0x9C4)) or g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8))
 
+    def close(self, cost, steps):
+        """Whether a goal is so close that turning back for health would cost more than it saves."""
+        return self.g.hp > 60 and cost < 100 or self.g.hp > 90 and steps <= 3
+
     def lacking(self, want):
         """The part of want = (health, missiles, supers, power bombs) that Samus could carry but does not have."""
         g = self.g
@@ -739,7 +743,7 @@ class Campaign:
             self.w.feel_heat()
             best = self.w.explore()
             c = self.choose(best)
-            if self.low() and not self.brave and not (c and best[c[1]][0] < 100 and g.hp > 60):  # unless the goal is close
+            if self.low() and not self.brave and not (c and self.close(best[c[1]][0], len(self.w.path(best, c[1])))):  # unless the goal is close
                 want = min(500, int(0.7 * g.u16(0x9C4))), 10, 1, 0
                 if not self.stock(want, enough=lambda: not self.low()) and self.low():
                     self.stock(want)  # further away, then
@@ -789,7 +793,7 @@ class Campaign:
                 if self.g.room not in self.seen:
                     self.seen.add(self.g.room)
                     self.save(f"room{self.g.room:04X}")
-                if self.low() and not self.brave:
+                if self.low() and not self.brave and not self.close(1000, len(path) - 1 - i):
                     break  # restock first
             else:
                 self.brave = False

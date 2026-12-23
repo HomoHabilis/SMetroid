@@ -104,8 +104,14 @@ class Game(Emu):
     def runways(self, shortest=16):
         """Long stretches of floor in this room, longest first: (tiles, way to run, [(x, y) of each tile, start
         first], blocks to break first). Blocks that a boosted run breaks by itself do not count."""
-        t, bts = self.tiles()
+        t, bts = (v.copy() for v in self.tiles())
         h, w = t.shape
+        for _ in range(3):  # the other parts of a larger block refer to its first tile
+            for y, x in np.argwhere((t == 5) | (t == 0xD)):
+                off = int(bts[y, x]) - 256 * (bts[y, x] > 127)
+                v, u = (y, x + off) if t[y, x] == 5 else (y + off, x)
+                if off and 0 <= v < h and 0 <= u < w:
+                    t[y, x], bts[y, x] = t[v, u], bts[v, u]
         boosted = (t == 0xB) & ((bts & 0xF) >= 0xE)
         blocks = (t == 0xC) & (bts < 0x40) | (t == 0xF)
         free = (t <= 7) & (t != 1) | boosted | blocks
@@ -233,6 +239,8 @@ class Game(Emu):
                           and not fast[path[k + 1][1] - 2:path[k + 1][1] + 1, path[k + 1][0]].any()]
             options += [(way, path[k:], [b for b in solid if (b[0] - path[k][0]) * way >= 0])
                         for k in cuts if length - k >= 16]
+        slow = lambda path: any(fast[y - 2:y + 1, x].any() for x, y in path[:20])  # it would stop her before the boost
+        options = [o for o in options if not slow(o[1])] or options
         began = time.time()
         for way, path, solid in sorted(options, key=lambda o: -len(o[1]))[:tries]:
             if time.time() - began > 2 * seconds:
@@ -241,7 +249,7 @@ class Game(Emu):
                 if (x, y) in solid and self.tiles()[0][y, x] in (0, 1):
                     continue  # gone together with another one
                 last = (x, y) == path[0]
-                box = (x - 1, y - 2, x + 2, y + 1) if last else (x - 1, y - 1, x + 2, y + 2)
+                box = (x - 1, y - 2, x + 2, y + 1) if last else (x, y - 2, x + 1, y + 3)  # in its place, so it has to go
                 r = self.attempts("region", int(last), rect=[16 * v for v in box], targets=[y * w + x], seconds=seconds / 2,
                                   tries=2, weapons=weapons, w_ammo=10.0, acts=dict(weapon=1.5, shoot=4))
                 if self.verbose:
