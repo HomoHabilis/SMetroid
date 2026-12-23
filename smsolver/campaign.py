@@ -55,7 +55,7 @@ class Campaign:
     def gear(self):
         """What decides which ways are open: worth another look at a dead end once it has changed."""
         g = self.g
-        return g.items, g.u16(0x9A8), sum(g.boss_bits(a) << 8 * a for a in range(7))
+        return g.items, g.u16(0x9A8) & 3, sum(g.boss_bits(a) << 8 * a for a in range(7))
 
     def choose(self, best):
         """Goal with the best value for its distance; good items close by come first."""
@@ -71,8 +71,11 @@ class Campaign:
                 back = [(c, n) for n, (c, _) in best.items() if n[0] == "door" and self.w.rom.door(n[1]).dest == self.home]
                 if back:
                     return min(back)
+        bosses = any(n[0] == "boss" for n in best)
         for n, rooms in self.w.frontiers(best).items():
             room = self.w.rom.door(n[1]).dest
+            if bosses and self.w.statues(room):
+                continue  # they wait for all of them
             v = min(3000, 300 * rooms) - self.hopeless.get(("frontier", room, *self.gear()), 0)
             if v > 0 and room != self.g.room:
                 opts.append((best[n][0] - v, n))

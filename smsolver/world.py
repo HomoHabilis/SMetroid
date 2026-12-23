@@ -176,6 +176,10 @@ class World:
         masks = [m for m in masks if not self.g.boss_bits(room.area) & m]
         return room.area << 8 | masks[0] if masks else None
 
+    def statues(self, ptr):
+        """Whether this is the room of the statues, which open the way once the bosses are dead."""
+        return any(self.grey(p) and p.arg >> 10 & 31 == self.STATUES for p in self.rom.plms(self.state(self.rooms[ptr])))
+
     @staticmethod
     def grey(p):
         return 0xC842 <= p.id < 0xC85A or p.id == 0xBAF4
