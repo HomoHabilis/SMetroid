@@ -27,6 +27,7 @@ class Campaign:
         self.seen = set()
         self.far_stock = None
         self.prepared = 0
+        self.deep = None  # the boss at the end of a long way that Samus has come
         self.last = 0
         self.scenes = 0
         self.stands = 0
@@ -160,10 +161,10 @@ class Campaign:
         self.barren[g.room] = 0 if worth else self.barren.get(g.room, 0) + 1
         return worth
 
-    def stock(self, want, limit=240, enough=None):
+    def stock(self, want, limit=240, enough=None, reach=1500):
         """Collect health and ammunition: here, at stations and in rooms with good drops. True if complete.
 
-        enough: what will do if nothing is close by."""
+        enough: what will do if nothing is close by. reach: how far to go for it."""
         g, w, t = self.g, self.w, time.time()
         if self.stocking:
             return False
@@ -185,7 +186,7 @@ class Campaign:
                         continue
                 if enough and enough():
                     return True
-                best, opts = w.explore(max_cost=1500, unlocked=any(self.lacking((0,) + tuple(want[1:])))), []
+                best, opts = w.explore(max_cost=reach, unlocked=any(self.lacking((0,) + tuple(want[1:])))), []
                 lack = self.lacking(want)
                 for n, (c, _) in best.items():
                     if n[0] == "station":
@@ -777,11 +778,11 @@ class Campaign:
             if fights and len(path) < 5 and self.prepared < 3:
                 self.prepared += 1
                 n, ammo = len(g.inputs), self.w.boss_needs_ammo(fights[0]) or max(self.w.enemy_hp(self.w.state(fights[0]))) > 3000
-                self.stock((int(0.85 * g.u16(0x9C4)), 30 * ammo, 10 * ammo, 0))
+                self.stock((int(0.85 * g.u16(0x9C4)), 30 * ammo, 10 * ammo, 0), reach=300 if self.deep == fights[0].ptr else 1500)  # not all the way back
                 if len(g.inputs) != n:
                     came = ("at",)
                     continue
-            ahead = fights[0].ptr if fights and len(path) >= 5 else g.room if c[1][0] == "door" and c[0] < -2500 else None
+            ahead = fights[0].ptr if fights and len(path) >= 8 else g.room if c[1][0] == "door" and c[0] < -2500 else None
             short = g.hp < 0.75 * g.u16(0x9C4) or g.u16(0x9C6) < 0.15 * g.u16(0x9C8)
             if ahead and short and self.far_stock != (ahead if fights else c[1]):
                 self.far_stock = ahead if fights else c[1]  # supplies are easier to find before the last stretch
@@ -806,6 +807,9 @@ class Campaign:
                 if self.g.room not in self.seen:
                     self.seen.add(self.g.room)
                     self.save(f"room{self.g.room:04X}")
+                if fights and len(path) >= 5 and len(path) - 1 - i == 3 and self.prepared < 3:
+                    self.deep = fights[0].ptr
+                    break  # think again: what the way here cost may be found again before the fight
                 if self.low() and not self.brave and not self.close(1000, len(path) - 1 - i):
                     break  # restock first
             else:

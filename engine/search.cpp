@@ -513,6 +513,7 @@ int enemy_hp() {
 int g_root_stock[4];  // health, missiles, supers and power bombs at the start of the search
 bool gained() {
   const int at[4] = {0x9c2, 0x9c6, 0x9ca, 0x9ce};
+  if (P.rect[0] && u16(0x9c2) < 0.98f * g_root_stock[0] - 5) return false;  // no good at the price of health
   for (int i = 0; i < 4; i++)
     if (P.rect[i] > g_root_stock[i] && u16(at[i]) > g_root_stock[i] + (i ? 0 : 4)) return true;
   return false;
