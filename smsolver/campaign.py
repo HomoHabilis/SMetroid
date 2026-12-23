@@ -28,6 +28,7 @@ class Campaign:
         self.far_stock = None
         self.prepared = 0
         self.last = 0
+        self.scenes = 0
         self.stands = 0
         self.barren = {}  # rooms where hunting for drops gave nothing: how often in a row
         self.brave = False
@@ -206,10 +207,10 @@ class Campaign:
         """Run one step. Undo it if Samus died; try again if it cost most of her health."""
         g = self.g
         before, n_in, hp0 = g.save(), len(g.inputs), g.hp
-        best = None
+        best, scenes = None, self.scenes
         for _ in range(3):
             ok = step(node, prev, seconds)
-            if g.won:
+            if g.won or ok and self.scenes > scenes:  # a scene costs what it costs
                 return True
             dead = g.hp == 0 or g.gs not in (8, 0xC)
             if not dead and (not ok or g.hp > 0.25 * g.u16(0x9C4) or g.hp > 0.6 * hp0):
@@ -541,6 +542,7 @@ class Campaign:
             if r.found:
                 self.say(f"  endured a scene in {room:04X}, hp {hp} -> {g.hp}")
                 self.save(f"endured{room:04X}")
+                self.scenes += 1
                 return True
         g.load(start)
         del g.inputs[n:]
