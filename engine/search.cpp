@@ -525,10 +525,11 @@ Status status() {
   if (P.goal == G_KILLS && u16(0xe50) >= P.goal_arg) return WON;
   if (P.goal == G_REFILL && (refill_left() <= 0 || (P.goal_arg && gained()))) return WON;
   if (P.goal == G_REGION) {
-    int x = s16(0xaf6), y = s16(0xafa);
+    if (P.goal_arg == 4 && !(u16(0x9d2) == 4 && u8(0xa1f) == 0x16)) return RUNNING;
+    int x = s16(P.goal_arg == 4 ? 0xd08 : 0xaf6), y = s16(P.goal_arg == 4 ? 0xd0c : 0xafa);
     if (x >= P.rect[0] && x < P.rect[2] && y >= P.rect[1] && y < P.rect[3] &&
-        (P.goal_arg == 0 || (P.goal_arg == 3 && u8(0xa1f) == 4 && !u16(0xb2e)) || (P.goal_arg == 1 && u8(0xa1f) == 0 && !u16(0xb42) && !u16(0xb2e)) ||
-         (P.goal_arg == 2 && (u16(0xa1c) == 0x89 || u16(0xa1c) == 0x8a)))) return WON;  // 1: standing still, 2: pushing a wall, 3: rolled up on the floor
+        (P.goal_arg == 0 || P.goal_arg == 4 || (P.goal_arg == 3 && u8(0xa1f) == 4 && !u16(0xb2e)) || (P.goal_arg == 1 && u8(0xa1f) == 0 && !u16(0xb42) && !u16(0xb2e)) ||
+         (P.goal_arg == 2 && (u16(0xa1c) == 0x89 || u16(0xa1c) == 0x8a)))) return WON;  // 1: standing still, 2: pushing a wall, 3: rolled up on the floor, 4: grappled to it
   }
   return RUNNING;
 }
@@ -696,7 +697,8 @@ struct Plan {
   Seg s[MAXSEG];
   int n = 0;
   void add(int btn, int len) {
-    if (len > 0 && n < MAXSEG) s[n++] = {(uint16_t)btn, (uint16_t)len};
+    if (len > 0 && n && s[n - 1].btn == btn && btn < LEAP) s[n - 1].n += len;
+    else if (len > 0 && n < MAXSEG) s[n++] = {(uint16_t)btn, (uint16_t)len};
   }
 };
 
@@ -976,7 +978,7 @@ void make_plan(Plan &p) {
   bool can = (u16(0x9a6) & 0x1000) && u16(0x9d2) == 0 && mt != 4 && mt != 8 && mt != 0x11;
   bool foe = can && near_enemy(ex, ey);
   if (P.fight && (P.weapon_mask & 16) && held() && rng.chance(0.7f)) { p.add(SWING, 1); return; }
-  if ((P.weapon_mask & 16) && !balled_up() && !hanging() && (can_grapple(-1) || can_grapple(0) || can_grapple(1)) && rng.chance(0.4f)) {
+  if ((P.weapon_mask & 16) && !balled_up() && (hanging() || can_grapple(-1) || can_grapple(0) || can_grapple(1)) && rng.chance(hanging() ? 0.7f : 0.4f)) {
     p.add(SWING, 1);
     return;
   }
@@ -1235,9 +1237,25 @@ Status swing(Plan &done) {
     return r;
   }
   int aim = dir ? R | (dir < 0 ? LT : RT) : UP;
-  play(aim, 2, never);
-  play(aim | X, 24, hanging);
-  if (hanging()) play(d | X, rng.range(10, 110), never);
+  if (!hanging()) play(aim, 2, never), play(aim | X, 24, hanging);
+  if (!hanging() || r != RUNNING) return r;
+  if (rng.chance(0.2f)) {
+    play(d | X, rng.range(10, 110), never);
+    return r;
+  }
+  if (rng.chance(0.8f)) {  // the rope pulls in by itself; a long one swings further
+    play(X, 60, [] { return !hanging() || u16(0xcfe) <= 8; });
+    play(DN | X, rng.range(10, 45), [] { return !hanging(); });
+  }
+  int lead = rng.range(0, 90), was = s16(0xaf6), push = d;  // let go on the way there, that far past the block
+  for (int k = 0; k < 260 && r == RUNNING && hanging(); k++) {
+    int x = s16(0xaf6);
+    if (x != was) push = x > was ? RT : LT;  // along with the swing, to make it grow
+    if ((x - was) * way > 0 && (x - s16(0xd08)) * way >= lead) break;
+    was = x;
+    play(push | X, 1, never);
+    if (done.n + 3 >= MAXSEG) break;
+  }
   return r;
 }
 

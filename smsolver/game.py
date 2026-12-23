@@ -224,6 +224,48 @@ class Game(Emu):
                 del self.inputs[n:]
         return r
 
+    def swings(self, targets):
+        """Grapple blocks to pass one after the other on the way across the room to the targets, as (x, y)."""
+        t, w = self.tiles()[0], self.u16(0x7A5)
+        x, to = self.x >> 4, int(np.mean([int(k) % w for k in targets]))
+        way = 1 if to > x else -1
+        blocks, out = [(int(u), int(v)) for v, u in np.argwhere(t == 0xE) if (to - u) * way > 0], []
+        while ahead := [b for b in blocks if (b[0] - x) * way > 5]:
+            near = [b for b in ahead if (b[0] - x) * way <= 12] or [min(ahead, key=lambda b: (b[0] - x) * way)]
+            out.append(min(near, key=lambda b: (b[1], -abs(b[0] - x))))  # the highest one, then the furthest
+            x = out[-1][0]
+        return out
+
+    def by_swings(self, goal, *a, seconds=20, tries=0, **kw):
+        """Cross a gap from grapple block to grapple block, taking the last step again when the next one fails."""
+        start, n, began = self.save(), len(self.inputs), time.time()
+        stops, w = self.swings(kw["targets"]), self.u16(0x7A5)
+        acts = dict(kw.pop("acts", {}), weapon=2.0)
+        trail, r = [(start, n)], Result()
+        while stops and time.time() - began < 2 * seconds:
+            i = len(trail) - 1
+            if i < len(stops):
+                x, y = stops[i]
+                rect = [16 * x - 24, 16 * y - 8, 16 * x + 40, 16 * y + 24]
+                r = self.run_search("region", 4, rect=rect, seconds=4, solutions=8, extra=1.0, acts=acts, **dict(kw, targets=[(y + 4) * w + x]))
+            else:
+                r = self.run_search(goal, *a, seconds=6, acts=acts, **kw)
+            if self.verbose:
+                print("      swing", i, "of", len(stops), stops[i] if i < len(stops) else goal, describe(r), "now at", self.x, self.y, flush=True)
+            if r.found and i == len(stops):
+                return r
+            if r.found:
+                trail.append((self.save(), len(self.inputs)))
+            else:
+                if len(trail) > 1:
+                    trail.pop()
+                self.load(trail[-1][0])
+                del self.inputs[trail[-1][1]:]
+        self.load(start)
+        del self.inputs[n:]
+        r.found = 0
+        return r
+
     def run_up(self, goal, *a, seconds=20, tries=3, weapons=0, **kw):
         """Like attempts(), but first clear a runway that leads towards the targets and go to its start."""
         start, n = self.save(), len(self.inputs)
