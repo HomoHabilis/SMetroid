@@ -426,8 +426,11 @@ class Game(Emu):
             before, n_before = self.save(), len(self.inputs)
             closed = shut if i % 2 else ()
             boost = dict(dict(longrun=2.0), **kw.get("acts", {})) if i % 2 and self.items & 0x2000 else kw.get("acts")
+            more = {}
+            if closed and kw.get("weapons"):  # the way round may want any weapon she has
+                more = dict(weapons=kw["weapons"] | 4 * (self.u16(0x9CA) > 0) | 8 * (self.u16(0x9CE) > 0), w_ammo=min(10.0, kw.get("w_ammo", 4.0)))
             r = self.run_search(*a, seconds=seconds * (0.5, 0.5, 1.0, 3.5)[min(i, 3)], partial=True, resume=total > 0, shut=closed,
-                                **dict(dict(w_visit=(1.0, 2.0, 0.5)[i % 3], cell_px=(16, 16, 8)[i % 3]), **dict(kw, acts=boost)))
+                                **dict(dict(w_visit=(1.0, 2.0, 0.5)[i % 3], cell_px=(16, 16, 8)[i % 3]), **dict(kw, acts=boost) | more))
             total += r.seconds
             if self.verbose:
                 print(f"      try {i} from {r.start_h:.0f}:", describe(r), f"now at {self.x},{self.y}", flush=True)
