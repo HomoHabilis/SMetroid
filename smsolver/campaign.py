@@ -55,6 +55,8 @@ class Campaign:
                 v = self.item_value(self.w.items[n[1]])
             elif n[0] == "boss":
                 v = 8000 - self.hopeless.get(n, 0)
+            elif n[0] == "secret" and self.g.u16(0x9CE) > 1:
+                v = 5000 - self.hopeless.get(n, 0)
             else:
                 continue
             opts.append((c - v, n))
@@ -308,6 +310,33 @@ class Campaign:
         mask = kw.get("weapons", 0) | self.weapons(sup, pb)
         return dict(kw, weapons=mask, w_ammo=min(kw.get("w_ammo", 4.0), 10.0), acts=dict(kw.get("acts", {}), weapon=1.5, shoot=4))
 
+    def step_secret(self, node, prev, seconds):
+        """See whether a power bomb brings about what this room is waiting for."""
+        g, event = self.g, self.w.secrets()[node[1]]
+        g.settle(mash=False)
+        self.hopeless[node] = self.hopeless.get(node, 0) + 9000
+        start, n = g.save(), len(g.inputs)
+        for _ in range(6):
+            if g.u16(0x9D2) == 3:
+                break
+            g.play(0x2000, 3)
+            g.play(0, 3)
+        for b, frames in ((0, 40), (0x400, 6), (0, 6), (0x400, 6), (0, 12), (0x40, 4), (0, 30)):
+            g.play(b, frames)
+        for i in range(120):
+            if g.event(event):
+                break
+            g.play(0x80 if i % 3 == 0 else 0, 10)  # some wait for a button
+        found = bool(g.event(event))
+        self.say(f"  SECRET {event} of {g.room:04X}: {found}", g.info())
+        if found:
+            g.settle(mash=False)
+            self.save("secret")
+        else:
+            g.load(start)
+            del g.inputs[n:]
+        return found
+
     def sit_in_hand(self, seconds):
         """Some statues hold out a hand; once Samus lies in it as a ball they carry her on and open the way."""
         g = self.g
@@ -415,7 +444,7 @@ class Campaign:
             path = self.w.path(best, c[1])
             goal = self.w.items[c[1][1]] if c[1][0] == "item" else c[1]
             self.say(f"goal {goal} score {c[0]} steps {len(path)}")
-            steps = dict(door=self.step_door, item=self.step_item, station=self.step_station, boss=self.step_boss)
+            steps = dict(door=self.step_door, item=self.step_item, station=self.step_station, boss=self.step_boss, secret=self.step_secret)
             fights = [r for n in path if n[0] == "door" and self.w.boss(r := self.w.rooms[self.w.rom.door(n[1]).dest])]
             if fights and len(path) < 5 and self.prepared < 3:
                 self.prepared += 1

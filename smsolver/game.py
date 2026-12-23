@@ -125,7 +125,6 @@ class Game(Emu):
         ways = [r for r in self.runways() if (middle - r[2][-1][0]) * r[1] > 0]
         r = Result()
         for _, way, path, solid in ways[:tries]:
-            seconds_left = seconds
             for x, y in solid + path[:1]:
                 if (x, y) in solid and self.tiles()[0][y, x] in (0, 1):
                     continue  # gone together with another one
@@ -147,7 +146,8 @@ class Game(Emu):
         """Run down a runway and jump off at different places; search on from each jump."""
         start, n = self.save(), len(self.inputs)
         run, room, tries = 0x8000 | (0x100 if way > 0 else 0x200), self.room, []
-        for take_off in [x for x, _ in path[len(path) // 3::2]]:
+        spots = [x for x, _ in path[len(path) // 3:]]
+        for take_off in spots[::-max(2, len(spots) // 12)][::-1]:
             for _ in range(600):
                 if self.gs != 8 or self.room != room or (self.x - 16 * take_off) * way >= 0:
                     break

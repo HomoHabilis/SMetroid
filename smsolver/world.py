@@ -285,6 +285,15 @@ class World:
                            tg.ctypes.data, tg.size, int(strict), out.ctypes.data)
         return out
 
+    def secrets(self):
+        """Rooms that look different after some event of their own that has not happened: {room: event}."""
+        rooms = {}
+        for r in self.rooms.values():
+            for s in r.states:
+                if s.cond == 0xE612:
+                    rooms.setdefault(s.arg, set()).add(r.ptr)
+        return {p: e for e, ps in rooms.items() if len(ps) < 3 and not self.g.event(e) for p in ps}
+
     def note_openings(self):
         """Remember which walls of a boss room came down with the boss."""
         room = self.rooms[self.g.room]
@@ -302,7 +311,7 @@ class World:
         g = self.g
         room0 = self.rooms[g.room]
         start = [min(max(g.y >> 4, 0), room0.h * 16 - 1) * room0.w * 16 + min(max(g.x >> 4, 0), room0.w * 16 - 1)]
-        best = {("at",): (0, None)}
+        best, secrets = {("at",): (0, None)}, self.secrets()
         pq = [(0, ("at",))]
         by_room = {}
         for it in self.items.values():
@@ -310,7 +319,7 @@ class World:
         dry = g.u16(0x9CC) and not g.u16(0x9CA) or g.u16(0x9D0) and not g.u16(0x9CE)
         while pq:
             c, node = heapq.heappop(pq)
-            if c > best[node][0] or node[0] in ("item", "station", "boss") or c > max_cost:
+            if c > best[node][0] or node[0] in ("item", "station", "boss", "secret") or c > max_cost:
                 continue
             if node[0] == "at":
                 room, src, live = room0, start, True
@@ -349,6 +358,8 @@ class World:
                 k = ("boss", room.ptr)
                 if k not in best or c + 100 < best[k][0]:
                     best[k] = (c + 100, node)
+            if room.ptr in secrets:
+                push(("secret", room.ptr), np.array(src), 30)
             for (rp, x, y), kind in self.stations.items():
                 if rp == room.ptr:
                     near = [(y + dy) * room.w * 16 + x + dx for dy in (0, 1) for dx in (-1, 0, 1)]
