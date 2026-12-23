@@ -602,7 +602,7 @@ class Campaign:
             w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
             return False
         hp = g.hp
-        fails = w.penalty.get((room.ptr, None, node), 0) // 1000
+        fails = max(w.penalty.get((room.ptr, at, node), 0) for at in (None, prev)) // 1000
         if fails or g.u16(0x9CE) > 3 and (g.tiles()[0] == 0xF).any():
             # the way that needs no ammunition may be too hard, and bombs only reach so far
             kw = dict(kw, weapons=kw["weapons"] | self.weapons(True, True), w_ammo=min(kw["w_ammo"], 10.0))
@@ -612,6 +612,8 @@ class Campaign:
         if g.items & 0x2000 and not room.doors[idx].elevator:
             t, bts = g.tiles()  # blocks in the way that only a boosted run breaks?
             ways = [run, walk] if ((t == 0xB) & ((bts & 0xF) >= 0xE)).any() else [walk, run]
+        if not room.doors[idx].elevator and len(g.ledges(w.exit_tiles(room, idx)) or ()) > 1:
+            ways.append(lambda: g.goto_door(node[1], by=g.by_ledges, seconds=seconds / 2, **kw))
         start, n = g.save(), len(g.inputs)
         for way in ways:
             r = way()
@@ -634,8 +636,9 @@ class Campaign:
             return True
         k = (room.ptr, prev, node)
         if not r.found:
-            for k in (k, (k[0], None, node)):  # after a few long tries anything else is better
-                w.penalty[k] = 2 * w.penalty.get(k, 0) + 1000
+            w.penalty[k] = 2 * w.penalty.get(k, 0) + 1000  # after a few long tries anything else is better
+            k = room.ptr, None, node  # it may well be easier from another side of the room
+            w.penalty[k] = 2 * w.penalty.get(k, 0) + 300
         elif g.hp < hp and not w.hot(room):  # remember which ways hurt
             w.penalty[k] = max(w.penalty.get(k, 0), 5 * (hp - g.hp))
         return bool(r.found)

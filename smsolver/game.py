@@ -37,6 +37,8 @@ class Game(Emu):
         self.map = Rom(self.rom.tobytes())
         self.inputs = []  # every frame since power-on
         self.lib.search_run.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p, C.c_int, C.c_void_p]
+        self.lib.ledge_path.argtypes = [C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int, C.c_void_p, C.c_int]
+        self.lib.set_way.argtypes = [C.c_void_p, C.c_int]
         self.lib.search_init.argtypes = [C.c_int64, C.c_int]
         self.max_nodes = max_nodes
         if self.lib.search_init(arena_mb, max_nodes):
@@ -128,6 +130,75 @@ class Game(Emu):
                 solid = [(u, v - k) for u, v in path for k in range(3) if blocks[v - k, u]]
                 out.append((len(path), way, path, solid))
         return sorted(out, key=lambda r: -r[0])
+
+    def ledges(self, targets, rise=4):
+        """Places to land on the easiest way to the targets, where the next leap is worth stopping for, as
+        [(x, y, the way up to there for run_search)], x and y in tiles. None if there is no way."""
+        w, tg, out = self.u16(0x7A5), np.asarray(targets, np.int32), np.empty(6000, np.int32)
+        foot = (self.y + self.u16(0xB00) - 1 >> 4) * w + (self.x >> 4)
+        for at in (foot, foot - w):
+            n = self.lib.ledge_path(at, tg.ctypes.data, tg.size, self.items, self.u16(0x9CA), self.u16(0x9CE), out.ctypes.data, out.size)
+            if n:
+                break
+        else:
+            return None
+        way = [(int(v & 0xFFFF) % w, int(v & 0xFFFF) // w, int(v) >> 16) for v in out[:n]]
+        stops, left, kicks, wide = [], way[0], 0, 0  # left: where she last stood
+        for i, ((x0, y0, f0), (x, y, f)) in enumerate(zip(way, way[1:])):
+            wide = max(wide, abs(x - left[0]))
+            kicks += f >> 1
+            if f & 1 and not f0 & 1 and (left[1] - y >= rise or wide >= 6 or kicks) and y <= left[1] + 2:
+                stops.append((x, y, out[:min(n, i + 4)].copy()))
+            if f & 1:
+                left, wide, kicks = (x, y), 0, 0
+        return stops
+
+    def leap(self, x, y, goal, *a, seconds=20, **kw):
+        """A running jump off the ledge Samus stands on, however short it is, towards tile (x, y)."""
+        w, me, foot = self.u16(0x7A5), self.x >> 4, self.y + self.u16(0xB00) - 1 >> 4
+        way, start, n = 1 if x > me else -1, self.save(), len(self.inputs)
+        r = Result()
+        for _, _, path, _ in [q for q in self.runways(3) if q[1] == way and any(abs(u - me) < 2 and abs(v - foot) < 2 for u, v in q[2])][:1]:
+            u, v = path[0]
+            r = self.attempts("region", 1, rect=(16 * u, 16 * v - 40, 16 * u + 24, 16 * v + 16), targets=[v * w + u], seconds=4, tries=1)
+            if not r.found:
+                self.load(start)
+                del self.inputs[n:]
+            r = self.long_jump(way, path, goal, *a, seconds=seconds, **kw)
+            if self.verbose:
+                print("      leap from", path[0], path[-1], describe(r), flush=True)
+            if not r.found:
+                self.load(start)
+                del self.inputs[n:]
+        return r
+
+    def by_ledges(self, goal, *a, seconds=20, **kw):
+        """Like attempts(), but go from ledge to ledge the way a person would, one leap at a time."""
+        start, n, w = self.save(), len(self.inputs), self.u16(0x7A5)
+        tries, step = 0, 0
+        r = Result()
+        while step < 12:
+            way = self.ledges(kw["targets"])
+            if not way:
+                break
+            x, y, lead = way[0]
+            r = self.attempts("region", 1, rect=(16 * x - 16, 16 * y - 40, 16 * x + 32, 16 * y + 8), targets=[y * w + x], seconds=seconds, tries=3, way=lead,
+                              **{k: v for k, v in kw.items() if k in ("weapons", "w_ammo")})
+            if self.verbose:
+                print("      ledge", (x, y), "of", [v[:2] for v in way], describe(r), flush=True)
+            if not r.found and abs(16 * x - self.x) > 100:  # too wide: take a run from the far end of this ledge
+                r = self.leap(x, y, "region", 1, rect=(16 * x - 16, 16 * y - 40, 16 * x + 32, 16 * y + 8), targets=[y * w + x], seconds=seconds)
+            if not r.found:
+                self.load(start)
+                del self.inputs[n:]
+                return r
+            step += 1
+        if step:
+            r = self.attempts(goal, *a, seconds=seconds, tries=3, **kw)
+            if not r.found:
+                self.load(start)
+                del self.inputs[n:]
+        return r
 
     def run_up(self, goal, *a, seconds=20, tries=3, weapons=0, **kw):
         """Like attempts(), but first clear a runway that leads towards the targets and go to its start."""
@@ -250,7 +321,7 @@ class Game(Emu):
     def run_search(self, goal, arg=0, rect=(0, 0, 0, 0), targets=(), seconds=60, solutions=6, extra=2.0, acts=None,
                    workers=None, w_dist=1.0, w_visit=1.0, w_damage=6.0, w_ammo=4.0, w_frame=0.01, w_noise=2.0,
                    w_boss=0.05, w_region=0.03, w_kill=0.02, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, stage=0, weak=(0, 0, 0), w_hurt=0.5, hurt_seconds=8.0, commit=True, partial=False, via=0, n_via=0, push=0,
-                   resume=False):
+                   resume=False, way=()):
         p = Params()
         p.goal, p.goal_arg = GOAL[goal], arg
         p.rect[:] = rect
@@ -272,6 +343,8 @@ class Game(Emu):
         tg = np.asarray(targets, np.int32)
         out = np.zeros(200000, np.uint16)
         r = Result()
+        lead = np.asarray(way, np.int32)
+        self.lib.set_way(lead.ctypes.data, lead.size)
         self.lib.search_run(C.byref(p), tg.ctypes.data, tg.size, out.ctypes.data, out.size, C.byref(r))
         if r.n_inputs and commit and (r.found or partial or goal == "refill"):
             for b in out[:r.n_inputs].tolist():
