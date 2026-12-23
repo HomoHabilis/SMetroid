@@ -64,6 +64,7 @@ class Player(Game):
         won = C.c_int()
         n = self.lib.policy_play(dict(net=0, macros=1, given=2)[mode], limit, temp, seed, given.ctypes.data if given is not None else None,
                                  C.byref(rec), C.byref(won))
+        self.emulated += n * QUANT
         out = {k: v[:n] for k, v in out.items()}
         return dict(out, won=won.value, n=n)
 

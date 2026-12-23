@@ -5,10 +5,21 @@ import numpy as np
 from smsolver.policy import *
 D=os.path.join(os.environ['SM_DATA'],'')  # working folder: checkpoints/, visits, examples, weights; never in git
 NP=int(os.environ.get('SM_CORES') or os.cpu_count())  # emulators to run side by side
+class Counting(Player):
+    """Adds every emulated frame, failures included, to $SM_DATA/frames.bin: one number per process, their sum is the total so far."""
+    slots=None
+    def count(self):
+        if self.slots is None:
+            f=D+'frames.bin'
+            if not os.path.exists(f): np.zeros(4096,np.int64).tofile(f)
+            self.slots=np.memmap(f,np.int64,'r+')
+        return self.slots
+    emulated=property(lambda s:int(s.count()[os.getpid()%4096]),lambda s,v:s.count().__setitem__(os.getpid()%4096,v))
+def frames(): return int(np.fromfile(D+'frames.bin',np.int64).sum()) if os.path.exists(D+'frames.bin') else 0
 _g=None;_V=None
 def G():
     global _g
-    if _g is None: _g=Player(arena_mb=900,max_nodes=60000)
+    if _g is None: _g=Counting(arena_mb=900,max_nodes=60000)
     return _g
 def V():
     global _V

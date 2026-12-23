@@ -5,7 +5,7 @@ from common import *
 from smsolver.campaign import Campaign
 from multiprocessing import Pool
 import random
-class Counted(Player):
+class Counted(Counting):
     def run_search(self,*a,**kw):
         kw.setdefault('workers',1); r=super().run_search(*a,**kw); self.tally[0]+=r.frames_run; self.tally[1]+=r.seconds; self.tally[2]+=r.nodes; return r
 _g=None

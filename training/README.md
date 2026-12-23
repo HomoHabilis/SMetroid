@@ -24,6 +24,9 @@ Needs `pip install numpy torch`. No GPU was used.
 | `retry.py` | The network tries six times from the same moment; the best attempt becomes an example, the search helps where all fail |
 | `altval.py`, `levels.py`, `effort.py` | Tests: heavily altered validation rooms; easy, medium and hard crossings; tries and play needed against the search |
 
+Every emulated frame of these scripts, failures included, is added to `frames.bin` in the working folder (`common.frames()` reads the total).
+Full-game runs write theirs to `frames.tsv` in the output folder.
+
 ## Stage 2 results
 
 | 29 unseen rooms, 20 tries per crossing, no rewinding | Hand-written moves | Trial network | Stage 2 network |
