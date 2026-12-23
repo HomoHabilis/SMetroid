@@ -53,6 +53,7 @@ class World:
         self.g = game
         self.rom = game.map
         self.rooms = self.rom.all_rooms()
+        self.opened = {}  # room: tiles that are gone for good
         self.penalty = {}  # (room, entry, exit) -> extra cost learned from failed searches
         self.heat = {}  # room -> whether it was seen to burn Samus
         self._lv = {}
@@ -273,6 +274,9 @@ class World:
             ty, bt = (t.astype(np.uint16) << 12).view(np.uint8), b
         else:
             ty, bt = self.level(room, self.state(room))
+            if room.ptr in self.opened:
+                ty = ty.copy()
+                ty[1::2][self.opened[room.ptr]] = 0
         ty, bt = np.ascontiguousarray(ty), np.ascontiguousarray(bt)
         w, h = room.w * 16, room.h * 16
         tg = np.asarray(targets, np.int32)
@@ -280,6 +284,14 @@ class World:
         g.lib.flood_static(w, h, ty.ctypes.data, bt.ctypes.data, g.items, supers, pbs,
                            tg.ctypes.data, tg.size, int(strict), out.ctypes.data)
         return out
+
+    def note_openings(self):
+        """Remember which walls of a boss room came down with the boss."""
+        room = self.rooms[self.g.room]
+        state = self.state(room)
+        if max(self.enemy_hp(state), default=0) >= 800 and self.boss(room) is None:
+            was, now = self.level(room, state)[0][1::2] >> 4, self.g.tiles()[0].ravel()
+            self.opened[room.ptr] = np.nonzero((was != 0) & (now == 0))[0].tolist()
 
     def explore(self, max_cost=20000, strict=True, unlocked=False):
         """Cheapest path from Samus to every door and item: {node: (cost, previous node)}.

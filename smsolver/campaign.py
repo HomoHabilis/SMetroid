@@ -35,7 +35,7 @@ class Campaign:
         path = os.path.join(self.out, f"{self.n:03d}_{tag}")
         self.g.checkpoint(path + ".npz")
         with open(path + ".learned", "w") as f:  # what failed or hurt so far
-            f.write(repr((self.w.penalty, self.hopeless)))
+            f.write(repr((self.w.penalty, self.hopeless, self.w.opened)))
 
     def item_value(self, it):
         g, k = self.g, it["kind"]
@@ -309,6 +309,7 @@ class Campaign:
 
     def step_door(self, node, prev, seconds):
         g, w = self.g, self.w
+        w.note_openings()
         room = w.rooms[g.room]
         idx = [d.ptr for d in room.doors].index(node[1])
         lock, plm, kw = w.lock_cost(room, idx), w.lock(room, idx), dict(weapons=self.weapons(), w_ammo=60.0)
@@ -426,7 +427,7 @@ def main():
     c = Campaign(g, a.out)
     learned = a.start.replace(".npz", ".learned")
     if os.path.exists(learned):
-        c.w.penalty, c.hopeless = ast.literal_eval(open(learned).read())
+        c.w.penalty, c.hopeless, c.w.opened = (*ast.literal_eval(open(learned).read()), {})[:3]
     c.run(a.time)
     c.save("end")
 
