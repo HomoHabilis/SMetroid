@@ -51,6 +51,15 @@ Full-game runs write theirs to `frames.tsv` in the output folder.
 - Continuing from the previous weights gained little; a fresh network on all examples gained most. The fresh networks also trained for longer (660 s against 480 s).
 - Play needed to pass a validation crossing, median: search 1,169 frames and 32 saved positions; search with the network at 70% of the moves 306 frames and 11; network alone 1 try (mean 1.6).
 
+## Full game with the network (2026-12-23)
+
+`python3 -m smsolver.campaign --out OUT --seed 1 --net w_allheavy.npy --share 0.7` went from power-on to the ending in 10,291 s on
+4 cores, without fixes or restarts: 1,016,598 frames, 5 h 39 min of PAL time. The replay on the stock core gives the same memory.
+Search-only runs with other versions of the search got stuck (before Draygon after 11,760 s, before the Speed Booster after 5,980 s).
+On the 116 crossings shared with the later one (commit 94c5aa1), the search kept 24% fewer positions on average (95% range 0 to 43%)
+and took 1.7 s instead of 2.6 s. These are single runs, on different machines and versions, so they do not show the network's share exactly.
+`fullgame.py` makes the paired comparison on one machine; it has not been run to the end yet.
+
 ## Trial results (European ROM, 63 crossings in 29 unseen rooms)
 
 | Without rewinding | Hand-written moves | Network |
