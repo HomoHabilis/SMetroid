@@ -626,7 +626,7 @@ class Campaign:
         hp = g.hp
         alike = {(room.ptr, e, node) for e in [prev, *w.near_entries(room)]}  # no use to come in there instead
         fails = max(w.penalty.get((room.ptr, at, node), 0) for at in (None, prev)) // 1000
-        if fails or g.u16(0x9CE) > 3 and (g.tiles()[0] == 0xF).any():
+        if fails or g.u16(0x9CE) > 1 and (g.tiles()[0] == 0xF).any():
             # the way that needs no ammunition may be too hard, and bombs only reach so far
             kw = dict(kw, weapons=kw["weapons"] | self.weapons(True, True), w_ammo=min(kw["w_ammo"], 10.0))
         walk = lambda: g.goto_door(node[1], seconds=seconds, tries=3 + (fails > 0), first=3 * (fails > 0), **kw)
