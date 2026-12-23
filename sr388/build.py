@@ -3,6 +3,7 @@
 Needs the Japan/USA ROM, numpy, pillow and cc65 (ca65, ld65). Writes sr388.sfc, sr388.ips and a picture of each room.
 """
 import hashlib
+from functools import partial
 import multiprocessing
 import os
 import subprocess
@@ -24,12 +25,12 @@ SWING_PUSH = 0x10                                       # force of a push on the
 EQUIPMENT = 0x1004                                      # morph ball, bombs
 FG_PAL, BG_PAL = 4, 5
 TILES = 0x280                                           # room for the area's own 8x8 tiles
-FG_TILES = {"ice": 370, "lava": 390, "metal": 340, "ruins": 400}        # as many as that for the foreground
+FG_TILES = {"ice": 370, "lava": 390, "metal": 340, "ruins": 480}        # as many as that for the foreground
 
 # name: (bank, address, room for bytes)
 SEGMENTS = {
     "HOOK_MOVE": (0x90, 0xA347, 3), "HOOK_NEW": (0x82, 0xEED9, 6), "HOOK_TILESET": (0x82, 0xDF02, 3),
-    "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA3": (0xA3, 0xF311, 0xCC0), "BANKB3": (0xB3, 0xED77, 0x11C0),
+    "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA2": (0xA2, 0xF498, 0xA80), "BANKA3": (0xA3, 0xF311, 0xCC0), "BANKB3": (0xB3, 0xED77, 0x11C0),
     "HOOK_LETGO": (0x9B, 0xCB92, 3), "BANK9B": (0x9B, 0xCBFB, 0x100),
 }
 # where data tables go
@@ -96,13 +97,17 @@ def distinct(img):
                 for y in range(0, img.shape[0], 8) for x in range(0, img.shape[1], 8)})
 
 
-def reduce_tiles(img, light, budget):
-    """Replace 8x8 tiles by similar ones (light: red, green and blue of each colour) until at most `budget` different ones are left."""
+def reduce_tiles(img, light, budget, care=None):
+    """Replace 8x8 tiles by similar ones (light: red, green and blue of each colour) until at most `budget` different ones are left.
+    care: the tiles under this mask are the last to be replaced."""
     h, wd = img.shape
     t = img.reshape(h // 8, 8, wd // 8, 8).swapaxes(1, 2).reshape(-1, 8, 8)
     uniq, index = np.unique(t.reshape(len(t), 64), axis=0, return_inverse=True)
     index = index.ravel()
     weight = np.bincount(index).astype(np.float32)
+    if care is not None:
+        dear = care.reshape(h // 8, 8, wd // 8, 8).any((1, 3)).ravel()
+        np.add.at(weight, index[dear], 12)
     px = light[uniq].reshape(-1, 8, 8, 3)
     # compare slightly blurred tiles, so that the dither pattern does not count
     b = np.pad(px, ((0, 0), (1, 1), (1, 1), (0, 0)), "edge")
@@ -134,8 +139,9 @@ def assemble(rom, symbols):
         open(f"{tmp}/l.cfg", "w").write(cfg)
         open(f"{tmp}/watcher.inc", "w").write(art.watcher_maps())
         open(f"{tmp}/plant.inc", "w").write(art.plant_maps())
+        open(f"{tmp}/creatures.inc", "w").write(art.creature_maps())
         objs = []
-        for src in ("hang", "spider", "slide", "swing", "start", "icicle", "plant", "watcher"):
+        for src in ("hang", "spider", "slide", "swing", "start", "icicle", "plant", "creatures", "watcher"):
             objs.append(f"{tmp}/{src}.o")
             subprocess.run(["ca65", "-g", "--cpu", "65816", "-I", tmp, "--bin-include-dir", tmp, "-o", objs[-1],
                             *(x for k, v in symbols.items() for x in ("-D", f"{k}={v}")),
@@ -154,11 +160,14 @@ def draw_room(r):
     extra = art.metal.hatch() if r.look == "metal" else []
     if extra:                                           # further pictures, drawn by a block that changes
         fg = np.vstack([fg, np.hstack(extra)])
+    care = np.zeros(fg.shape, bool)
+    for x0, y0, x1, y1 in r.care:
+        care[y0:y1, x0:x1] = True
     light = fg_pal.astype(np.float32)
     light[0] = -150                                     # outlines matter most
     most = budget = FG_TILES[r.look]
     while True:
-        few = reduce_tiles(fg, light, budget)
+        few = reduce_tiles(fg, light, budget, care)
         if distinct(few) <= most:
             fg = few
             break
@@ -208,7 +217,7 @@ def draw_room(r):
     return level, b"".join(map(art.to_4bpp, tiles.list)), bytes(table), bytes(maps[0] + maps[1]), view, r.extra
 
 
-IN_B3 = {"watch_init", "orb_init"}      # the code of the others is in bank $A3
+BANKS = {"watch_init": 0xB3, "orb_init": 0xB3, "crab_init": 0xA2, "beetle_init": 0xA2, "moth_init": 0xA2}      # the code of the others is in bank $A3
 # kind: picture, colours, health, damage, half width, half height, sound when hurt, properties, header entries for the code
 ENEMIES = {
     "icicle": (art.icicle, art.ICE, 10, 15, 5, 14, 0x21, 0x2800, "icicle_init", "icicle_main", 0x802D),
@@ -216,6 +225,9 @@ ENEMIES = {
     "fire": (art.fire, art.FIRE, 20, 20, 6, 5, 0x21, 0x2D00, "fire_init", "fire_main", 0x804C),
     "watcher": (art.watcher_sheet, art.WATCHER, 11000, 20, 20, 22, 0x59, 0x2800, "watch_init", "watch_main", 0x802D, "watch_touch"),
     "orb": (art.orb, art.ORB, 20, 15, 5, 5, 0x21, 0x2D00, "orb_init", "orb_main", "orb_shot"),
+    "crab": (partial(art.creature_sheet, "crab"), art.ruins.RUIN, 60, 15, 14, 12, 0x21, 0x2000, "crab_init", "crab_main", 0x802D),
+    "beetle": (partial(art.creature_sheet, "beetle"), art.ruins.RUIN, 20, 8, 12, 7, 0x21, 0x2000, "beetle_init", "beetle_main", 0x802D),
+    "moth": (partial(art.creature_sheet, "moth"), art.ruins.RUIN, 10, 0, 6, 6, 0x21, 0x2400, "moth_init", "moth_main", 0x804C),
 }
 
 
@@ -224,12 +236,12 @@ def add_enemies(rom, labels):
     tough = bytearray(rom.d[pc(0xB4, 0xEC1C):pc(0xB4, 0xEC1C) + 22])
     tough[12] = 1                                       # missiles do half as much to the flyer
     tough = rom.add(0xB4, tough)
-    at_end = {0xA3: 0xFFD0, 0xB3: 0xFFFF & ~31}         # colours go behind the code, they have to be in its bank
+    at_end = {0xA2: 0xFFFF & ~31, 0xA3: 0xFFD0, 0xB3: 0xFFFF & ~31}         # colours go behind the code, they have to be in its bank
     rom.free[0xA0] = (rom.free[0xA0] + 63) // 64 * 64
     for kind, (pic, pal, health, damage, wide, high, cry, _, init, main, shot, *touch) in ENEMIES.items():
         sheet = art.sheet_4bpp(pic())
         at = long(0xB8, rom.add(0xB8, sheet))    # the loader needs a bank that shows the RAM too
-        bank = 0xB3 if init in IN_B3 else 0xA3
+        bank = BANKS.get(init, 0xA3)
         at_end[bank] -= 32
         rom.put(bank, at_end[bank], art.bgr15(pal))
         head = bytearray(64)
@@ -240,6 +252,19 @@ def add_enemies(rom, labels):
         head[0x36:0x3A] = at + bytes([5])
         ids[kind] = rom.add(0xA0, head)
     return ids
+
+
+def on_ground(r, kind, x, y, *_):
+    """Stand a walker on the floor whose row was given. Its parameters: how far it can go to the left and to the right."""
+    column, row = x // 16, y // 16
+    ends = []
+    for step in (-1, 1):
+        c = column
+        while r.t[row, c + step] == room.SOLID and (r.t[row - 1, c + step] == room.AIR):
+            c += step
+        ends.append(c)
+    wide, high = ENEMIES[kind][4:6]
+    return kind, x, row * 16 - high, ends[0] * 16 + wide, ends[1] * 16 + 16 - wide
 
 
 def add_hatch(rom, blocks):
@@ -330,6 +355,7 @@ def build(src):
         if r.look == "ice":                             # the falling icicles grow out of the drawn ceiling
             rows = iter(terrain.roots(r))
             spots = [(k, *(lambda a: (a[0], a[1] + 21))(next(rows)), *p) if k == "icicle" else (k, x, y, *p) for k, x, y, *p in spots]
+        spots = [on_ground(r, *s) if s[0] in ("crab", "beetle") else s for s in spots]
         mobs = [(kinds[k], x, y, 0, ENEMIES[k][7], 0, *(tuple(p) + (0, 0))[:2]) for k, x, y, *p in spots]
         enemies = rom.add(0xA1, b"".join(w(*m) for m in mobs) + b"\xff\xff\x00")
         used = list(dict.fromkeys(k for k, *_ in r.enemies))

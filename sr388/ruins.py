@@ -153,6 +153,113 @@ def chain(out, x, y0, y1, free):
                 out[y, x - 2 + i] = int(c)
 
 
+def put(dim, pic, cx, y1):
+    """Lay a picture (0: nothing) over the shade, its foot at y1."""
+    h, w = pic.shape
+    a = slice(y1 - h, y1), slice(cx - w // 2, cx - w // 2 + w)
+    dim[a] = np.where(pic > 0, pic, dim[a])
+
+
+def shaded(r, tone=.70):
+    t, _, edge, cover = r.light()
+    return np.where(cover > .45, np.where(edge > .5, .05, np.clip(t * tone, .06, 1)), 0)
+
+
+def foot():
+    r = Relief(48, 16, 24, 16)
+    r.limb((-19, -3), (19, -3), 3.2, 3.2, 0, 0)
+    r.limb((-15.5, -8.6), (15.5, -8.6), 2.8, 2.8, 0, 0)
+    r.limb((-14, -12.6), (14, -12.6), 1.7, 1.7, -1, -1)
+    return shaded(r)
+
+
+def worn(r, seed, amount=1.):
+    """Weather a relief: grain and a few cracks."""
+    k = r.k
+    g = lambda size, s: noise(r.w * k, r.h * k, max(r.w // size, 1), max(r.h // size, 1), seed + s) - .5
+    on = r.z > OFF
+    crack = np.abs(g(12, 4) + .5 * g(5, 5)) < .012
+    r.z = np.where(on, r.z + (g(4, 1) + g(2, 2) * .8) * 1.6 * amount - 1.6 * crack, r.z)
+
+
+def statue():
+    """A robed figure on a block, 48 x 96. Its head and one arm are long gone."""
+    r = Relief(48, 96, 24, 96)
+    r.put(np.where((np.abs(r.x) < 19) & (r.y > -17), 6 - np.maximum(np.abs(r.x) - 17, 0), OFF))
+    r.groove(np.abs(np.maximum(np.abs(r.x) - 13, np.abs(r.y + 8) - 4)) < .6, 1.4, .25)
+    r.limb((-19, -18.5), (19, -18.5), 2.4, 2.4, 6, 6)
+    y = np.clip((-r.y - 20) / 62, 0, 1)                      # 0 at the hem, 1 at the neck
+    half = 14.5 - 7 * y + 4.6 * np.exp(-((y - .80) / .12) ** 2) - 3 * np.clip(y - .93, 0, 1) * 14
+    c = r.x / np.maximum(half, .1)
+    folds = np.cos(r.x * (1.05 + .5 * y) + 2.2 * np.sin(y * 5) + .6) * 1.5 * (1 - y * .7)
+    robe = 3 + 9 * np.sqrt(np.clip(1 - c * c, 0, 1)) + folds
+    r.put(np.where((np.abs(c) < 1) & (r.y < -20) & (r.y > -82 + 1.4 * np.sin(r.x * 1.7)), robe, OFF))
+    r.limb((9.5, -70), (12.5, -54), 4, 3.4, 9, 11)           # the arm that is left holds a bowl
+    r.limb((12.5, -54), (2, -47), 3.4, 2.4, 11, 15)
+    r.ball(0, -47, 14, 5.6, 3.4, 4)
+    r.limb((-5, -50), (5, -50), 1.3, 1.3, 17, 17)
+    r.ball(-10, -69, 6, 4, 4, 4)                              # the stump of the other
+    r.limb((-7, -40), (8, -36), 1.4, 1.4, 11, 11)             # girdle
+    worn(r, 61, .35)
+    return shaded(r, .74)
+
+
+def drum():
+    """A piece of a column lying on its side, 48 x 32."""
+    r = Relief(48, 32, 24, 32)
+    c = (r.y + 14) / 13.5
+    side = np.sqrt(np.clip(1 - c * c, 0, 1))
+    flute = np.cos(np.arcsin(np.clip(c, -1, 1)) * 12)
+    r.put(np.where((np.abs(c) < 1) & (r.x > -20 + 4 * side) & (r.x < 13 + 1.5 * np.sin(r.y)), 12 * side + flute, OFF))
+    q = np.hypot((r.x + 16) / 6, c)
+    r.put(np.where(q < 1, 13 - 1.5 * (np.abs(q - .7) < .07), OFF), 1, .12)
+    r.ball(19, -3, 4, 4, 3.4, 4)
+    r.ball(15, -1.6, 7, 2.4, 2, 2)
+    worn(r, 67, .4)
+    return shaded(r, .74)
+
+
+def root(out, x, y, long, free):
+    """A root that came through the ceiling, thick above and thin below, with a few side roots."""
+    origin = x                                              # roots of the same length share their tiles
+
+    def draw(x, y, long, thick, sway, seed):
+        for i in range(long):
+            t = i / long
+            cx = x + np.sin(i * .05 + seed) * sway * t + np.sin(i * .17 + seed * 2) * 1.1
+            half = thick * (1 - t) ** .7 * (1 + .14 * np.sin(i * .5 + seed)) + .5
+            for px in range(int(np.floor(cx - half)), int(np.ceil(cx + half)) + 1):
+                q = (px - cx) / half
+                if abs(q) <= 1 and 0 <= y + i < out.shape[0] and 0 <= px < out.shape[1] and free[y + i, px]:
+                    v = .40 - .30 * q - .5 * max(abs(q) - .5, 0) + .10 * (((i + int((px - origin) * 1.7)) % 7) < 2)
+                    moss = q < -.1 and (i * 3 + seed * 5) % 23 < 9
+                    out[y + i, px] = (13 if q < -.55 else 12) if moss else int(np.clip(v * 11, 1, 6))
+            if thick > 2.5 and i in (long // 4, long // 2, long * 5 // 8):
+                draw(cx + (1 if i % 2 else -1) * half * .6, y + i, long // 3, thick * .42, 14 * (1 if i % 2 else -1), seed + i)
+    draw(x, y - 4, long, 2.2 + long / 26, 7, long % 7)
+
+
+def fern(out, x, y, size, free):
+    """A clump of ferns. y: the last row above the ground."""
+    fronds = ((-1.15, .80), (1.1, .84), (-.80, 1.), (.72, 1.04), (-.40, .92), (.32, 1.), (-.05, .78))
+    for n, (lean, long) in enumerate(fronds):
+        tone = 0 if n < 2 else 1 if n < 5 else 2
+        steps = int(size * long * 1.5)
+        for i in range(steps):
+            t = i / steps
+            px = x + lean * size * (t ** 1.15)
+            py = y - size * long * (np.sin(t * (1.75 + abs(lean) * .55)) * .95)
+            leaf = (1 - t) ** .8 * size * .20 * min(t * 5, 1) + .6
+            for s in (-1, 1):
+                for j in range(int(leaf) + 1):
+                    if i % 2 and j:
+                        continue
+                    a, b = int(round(px + s * j * .55 + lean * j * .3)), int(round(py + j * .85 - (s > 0) * .5 * j * (lean < 0)))
+                    if 0 <= b < out.shape[0] and 0 <= a < out.shape[1] and free[b, a] and b <= y:
+                        c = (12 if j else 13) if tone == 0 else (13 if j < leaf * .6 else 12) if tone == 1 else (14 if j < leaf * .5 else 13)
+                        out[b, a] = c if t > .12 or tone < 2 else 12
+
+
 def ruins(room):
     mask = room.mask()
     for x, y in room.anchors:                               # those are drawn below
@@ -173,13 +280,20 @@ def ruins(room):
         body = body * shade[:, None]
         a = slice(y0 * 16, y1 * 16), slice(cx - 16, cx + 16)
         dim[a] = np.where(body > 0, body, dim[a])
-        r = Relief(48, 16, 24, 16)                           # the foot
-        r.limb((-19, -3), (19, -3), 3.2, 3.2, 0, 0)
-        r.limb((-15.5, -8.6), (15.5, -8.6), 2.8, 2.8, 0, 0)
-        r.limb((-14, -12.6), (14, -12.6), 1.7, 1.7, -1, -1)
-        t, _, edge, cover = r.light()
-        a = slice(y1 * 16 - 16, y1 * 16), slice(cx - 24, cx + 24)
-        dim[a] = np.where(cover > .45, np.where(edge > .5, .05, np.clip(t * .70, .06, 1)), dim[a])
+        put(dim, foot(), cx, y1 * 16)
+    for cx, y0, y1 in room.stumps:                          # columns that broke off
+        cx = int(cx * 16)
+        body = shaft(h, 41)[y0 * 16:y1 * 16] * .66
+        yy, xx = np.mgrid[:len(body), :32]
+        jag = np.rint(8 + 6 * np.sin(xx * .17 + cx) + 1.6 * np.sin(xx * .55 + cx) + 2.5 * ((xx // 5 + cx) % 3 == 1))
+        body = np.where(yy < jag, 0, np.where(yy < jag + 2, np.where(body > 0, .58, 0), np.where(yy < jag + 3, body * .5, body)))
+        a = slice(y0 * 16, y1 * 16), slice(cx - 16, cx + 16)
+        dim[a] = np.where(body > 0, body, dim[a])
+        put(dim, foot(), cx, y1 * 16)
+    for cx, y1 in room.statues:
+        put(dim, statue(), int(cx * 16), y1 * 16)
+    for cx, y1 in room.drums:
+        put(dim, drum(), int(cx * 16), y1 * 16)
     out = np.where(dim > 0, stone(dim), out)
 
     z, tone = bricks(P * 2, P, 7, small=.22)
@@ -197,6 +311,7 @@ def ruins(room):
     v = np.where(gone, tiled(rubble, h, w) * np.interp(d, [6, 34, 58], [.85, .42, .22]), np.where(lip, v * .5, v))
     out = np.where(m, stone(np.maximum(v, .04)), out)
 
+    grown = m.copy()                                        # moss and creepers keep off the capitals
     # capitals: the blocks a column carries
     for cx, y0, y1 in room.capitals:
         cx = int(cx * 16)
@@ -215,9 +330,14 @@ def ruins(room):
         out[a] = np.where(cover > .45, px, np.where(m[a], 0, out[a]))
         m[a] = False
         m[a] |= cover > .45
+        grown[a] = False
 
     free = ~m
-    out = grass(out, m, 51)
+    out = np.where(m & ~grown, out, grass(out, grown, 51))
+    for x0, y0, long in room.roots:
+        root(out, x0, y0, long, free)
+    for x0, y0, size in room.ferns:
+        fern(out, int(x0 * 16), y0 * 16 - 1, size, free)
     pic = lamp()
     for cx, y0 in room.hung:
         chain(out, cx, np.flatnonzero(m[:y0 * 16, cx])[-1] + 1, y0 * 16 + 2, free)

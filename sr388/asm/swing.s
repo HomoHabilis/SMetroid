@@ -9,7 +9,7 @@ FAST            = $0300
 clock           = $05B6
 x_pos           = $0AF6
 y_pos           = $0AFA
-trail           = $7FFE30       ; where she was in the last eight frames: x and y
+trail           = $7FFE40       ; where she was in the last eight frames: x and y
 
 angle           = $0CFA         ; $8000 straight down, $C000 to the left, 0 above, $4000 to the right
 

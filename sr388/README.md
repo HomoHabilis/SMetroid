@@ -15,6 +15,8 @@ chamber of a miniboss. A new game starts in the ice cave.
   Up, down and away, or the aim buttons aim, and she can fire. Jump climbs, away + Jump leaps of- **Grapple swing** (`asm/swing.s`): all the way round a lamp after three or four pushes (the original needs about ten
   seconds of perfect ones), with a trail behind Samus when she is fast. Let go on the way up to be thrown high.
   The Grapple Beam lies in the pillar ruins, which are drawn by `ruins.py`.
+- **Creatures of the ruins** (`asm/creatures.s`, drawn by `creatures.py`): boulders that get up and leap at Samus, slate
+  beetles, and moths around the lamps.
 f, down lets go.
 - **Spider Ball** (`asm/spider.s`): while an aim button is held, the morph ball clings to floors, walls, ceilings and
   slopes and rolls round corners. Its item, in the lava cave, takes the place of the Spring Ball. The pause screen

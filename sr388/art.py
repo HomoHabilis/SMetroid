@@ -2,6 +2,7 @@
 import numpy as np
 from PIL import Image, ImageDraw
 
+import creatures
 import flyer
 import metal
 import plant
@@ -303,6 +304,24 @@ def plant_maps():
                 if side == "l":
                     x, f = -x - 16, f ^ 0x4000
                 out.append(f"        .word ${0x8000 | x & 0x1FF:04X}\n        .byte ${(y - plant.H // 2) & 255:02X}\n        .word ${0x2100 | t | f:04X}")
+    return "\n".join(out) + "\n"
+
+
+def creature_sheet(kind):
+    return slices(creatures.KINDS[kind][0])[0]
+
+
+def creature_maps():
+    """Assembly source of the sprite maps of what lives in the ruins, looking right and left."""
+    out = []
+    for kind, (frames, (_, oy)) in creatures.KINDS.items():
+        for i, m in enumerate(slices(frames)[1]):
+            for side in "rl":
+                out.append(f"m_{kind}{i}{side}: .word {len(m)}")
+                for x, y, t, f in m:
+                    if side == "l":
+                        x, f = -x - 16, f ^ 0x4000
+                    out.append(f"        .word ${0x8000 | x & 0x1FF:04X}\n        .byte ${(y - oy) & 255:02X}\n        .word ${0x2100 | t | f:04X}")
     return "\n".join(out) + "\n"
 
 

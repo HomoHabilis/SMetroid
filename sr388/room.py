@@ -32,6 +32,8 @@ class Room:
         self.t = np.full((self.H, self.W), SOLID, np.uint8)
         self.b = np.zeros((self.H, self.W), np.uint8)
         self.anchors, self.columns, self.capitals = [], [], []      # see ruins.py
+        self.stumps, self.statues, self.drums, self.roots, self.ferns = [], [], [], [], []
+        self.care = []                  # x0, y0, x1, y1 in pixels: here the picture matters most
         self.hung = []                  # chains to the ceiling: x in pixels, row
 
     def air(self, x0, y0, x1, y1):
@@ -203,7 +205,10 @@ def ruins():
     The Spider Ball has its own way: up the wall over the entrance."""
     r = Room("ruins", "ruins", 3, 3, (0x12, 5), (7, 0),
              items=[(43, 42, GRAPPLE_BEAM), (28, 6, ENERGY), (5, 43, MISSILE), (4, 9, MISSILE)],
-             enemies=[], doors=[("lava", "left", 1, 2, 0)], scroll=(0x81, 0x11))
+             enemies=[("crab", 19, 35), ("crab", 33, 44), ("crab", 41, 23), ("beetle", 6, 10), ("beetle", 28, 44), ("beetle", 38, 44), ("beetle", 36, 23),
+                      ("beetle", 10, 44), ("moth", 18, 14, 0, 3), ("moth", 19, 10, 90, 2), ("moth", 38, 17, 30, 2), ("moth", 39, 13, 140, 3),
+                      ("moth", 28, 11, 60, 2), ("moth", 43, 40, 200, 2), ("moth", 6, 7, 10, 2)],
+             doors=[("lava", "left", 1, 2, 0)], scroll=(0x81, 0x11))
     r.air(2, 3, 46, 44)
     r.solid(2, 26, 11, 44)
     r.air(0, 22, 2, 26)
@@ -228,6 +233,18 @@ def ruins():
                            (9, 25, 11, 26), (43, 22, 46, 23), (44, 21, 46, 22), (2, 12, 4, 13), (45, 26, 46, 28), (44, 26, 45, 27)):
         r.solid(x0, y0, x1, y1)
     r.solid(2, 10, 9, 12)
+    # what stands behind it all: x in blocks, the row of the ground
+    r.columns += [(5.5, 12, 26)]
+    r.stumps += [(12.5, 15, 29), (18.5, 23, 35), (24.5, 34, 41), (43, 13, 22)]
+    r.statues += [(37, 23), (9, 44), (15.5, 32)]
+    r.drums += [(27.5, 44), (22, 38)]
+    r.roots += [(152, 48, 118), (248, 48, 70), (416, 144, 70), (560, 48, 118), (696, 64, 70), (56, 192, 70), (640, 416, 70), (184, 608, 60), (104, 608, 60)]
+    r.ferns += [(2.5, 26, 22), (8.5, 26, 15), (13.5, 29, 15), (17, 32, 15), (20, 35, 15), (25.5, 41, 15), (26.5, 44, 22), (31, 44, 15), (34.5, 44, 22),
+                (38, 44, 15), (45, 44, 22), (35, 23, 15), (39.5, 23, 22), (3.5, 10, 15), (8, 10, 15), (30, 7, 15), (4, 44, 15), (13, 44, 22)]
+    r.care += [(int(x * 16) - 24, y * 16 - h, int(x * 16) + 24, y * 16) for group, h in ((r.statues, 96), (r.drums, 32)) for x, y in group]
+    r.care += [(x * 16 - 16, y * 16 - 16, x * 16 + 32, y * 16 + 24) for x, y in r.anchors]
+    r.care += [(int(x * 16) - 24, y * 16, int(x * 16) + 24, y * 16 + 16) for x, y, _ in r.capitals]
+    r.care += [(x - 16, y, x + 16, y + n) for x, y, n in r.roots]
     r.open_doors()
     return r
 
