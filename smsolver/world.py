@@ -137,19 +137,28 @@ class World:
         w = room.w * 16
         tiles = [int(t) for t in self.door_tiles(room, idx)]
         for p in self.rom.plms(self.state(room)):
-            if 0xC842 <= p.id < 0xC8A2 and any(abs(t % w - p.x) <= 5 and abs(t // w - p.y) <= 5 for t in tiles):
+            if (0xC842 <= p.id < 0xC8A2 or p.id == 0xBAF4) and any(abs(t % w - p.x) <= 5 and abs(t // w - p.y) <= 5 for t in tiles):
                 a = p.arg & 0xFF
                 return None if self.g.u8(0xD8B0 + (a >> 3)) >> (a & 7) & 1 else p
         return None
 
     def boss(self, room):
         """(area << 8 | mask) of the living boss of this room, or None."""
-        st = self.state(room)
-        kinds = {p.arg >> 10 & 31 for p in self.rom.plms(st) if 0xC842 <= p.id < 0xC85A}
-        kinds = [k for k in kinds if k < 3 and not self.g.boss_bits(room.area) >> k & 1]
-        if not kinds or max(self.enemy_hp(st), default=0) < 800:
+        st, plms = self.state(room), self.rom.plms(self.state(room))
+        hp = max(self.enemy_hp(st), default=0)
+        if hp < 800:
             return None
-        return room.area << 8 | 1 << kinds[0]
+        if any(p.id == 0xBAF4 for p in plms) and any(it["room"] == room.ptr and not self.g.has_item(k) for k, it in self.items.items()):
+            return None  # a statue that wakes up when its item is taken
+        masks = [1 << k for k in (p.arg >> 10 & 31 for p in plms if self.grey(p)) if k < 3]
+        if hp < 30000:  # room changes once a boss is dead
+            masks += [s.arg for s in room.states if s.cond == 0xE629]
+        masks = [m for m in masks if not self.g.boss_bits(room.area) & m]
+        return room.area << 8 | masks[0] if masks else None
+
+    @staticmethod
+    def grey(p):
+        return 0xC842 <= p.id < 0xC85A or p.id == 0xBAF4
 
     def enemy_hp(self, state):
         out, a = [], state.enemies
@@ -163,7 +172,9 @@ class World:
         g, p = self.g, self.lock(room, idx)
         if not p:
             return 0
-        if p.id < 0xC85A:  # grey: opens on a condition
+        if p.id == 0xBAF4 and not self.boss(room):
+            return 0
+        if self.grey(p):  # opens on a condition
             kind = p.arg >> 10 & 31
             if kind == 3:
                 return self.KILL
@@ -222,7 +233,7 @@ class World:
                 v = int(dist[tiles].min())
                 if v >= 59000:
                     return
-                v += c + extra + self.penalty.get((room.ptr, node, n), 0)
+                v += c + extra + self.penalty.get((room.ptr, node, n), 0) + self.penalty.get((room.ptr, None, n), 0)
                 if n not in best or v < best[n][0]:
                     best[n] = (v, node)
                     heapq.heappush(pq, (v, n))

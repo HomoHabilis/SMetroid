@@ -45,9 +45,10 @@ extern "C" struct Params {
   int32_t max_nodes;
   int32_t solutions;            // stop after this many
   float extra_seconds;          // keep improving this long after the first solution
+  float hurt_seconds;           // ... or this long while the best one costs over 8% health
   uint64_t seed;
   float w_hurt;                 // tiles of distance per % of remaining health lost
-  float w_dist, w_visit, w_damage, w_ammo, w_frame, w_noise, w_boss, w_region;
+  float w_dist, w_visit, w_damage, w_ammo, w_frame, w_noise, w_boss, w_region, w_kill;
   int32_t cell_px, fight;       // fight: cells follow enemy health instead of position
   int32_t weapon_mask;          // HUD items worth selecting, bit per 09D2 value
   float act[AC_N];              // macro weights
@@ -88,7 +89,7 @@ struct Shared {
   std::atomic<int> stop;
   uint32_t region_visits[4096];
   int n_nodes, n_cells, n_heap, n_sol, best_sol;
-  float best_cost, best_h;
+  float best_cost, best_h, best_loss;
   int best_x, best_y;
   double t_first;
 };
@@ -134,7 +135,7 @@ inline int u16(int a) { return W[a & 0x1ffff] | W[(a & 0x1ffff) + 1] << 8; }
 inline int s16(int a) { return (int16_t)u16(a); }
 
 // ---- distance map -------------------------------------------------------------------------
-struct DistMap { int w, h; std::vector<uint16_t> d; std::vector<uint8_t> tight; };
+struct DistMap { int w, h; std::vector<uint16_t> d; std::vector<uint8_t> tight, crumble; };
 std::unordered_map<uint64_t, DistMap> dist_cache;
 
 uint64_t hash_tiles() {
@@ -183,13 +184,15 @@ int tile_cost(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const C
   }
 }
 
-void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, const int32_t *tgt, int n_tgt, bool strict = false, bool learned = false) {
+void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, const int32_t *tgt, int n_tgt, bool strict = false, bool learned = false, bool forward = false) {
   int n = m.w * m.h;
   bool morph = cap.items & 4;
   std::vector<uint8_t> c(n), c2;
   for (int i = 0; i < n; i++) c[i] = tile_cost(ty, bt, i, m.w, n, cap);
   c2 = c;
   m.tight.assign(n, 0);
+  m.crumble.assign(n, 0);
+  for (int i = 0; i < n; i++) m.crumble[i] = ty[2 * i + 1] >> 4 == 0xb && bt[i] < 8;
   for (int x = 0; x < m.w; x++)
     for (int y = 0; y < m.h; y++) {
       int i = y * m.w + x;
@@ -222,7 +225,12 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
       int x = i % m.w, y = i / m.w;
       const int nb[4] = {x > 0 ? i - 1 : -1, x < m.w - 1 ? i + 1 : -1, y > 0 ? i - m.w : -1, y < m.h - 1 ? i + m.w : -1};
       int nd = d == 0 ? 1 : d + c2[i];  // cost of crossing tile i on the way to the goal
-      for (int k : nb) if (k >= 0 && !(strict && c2[k] >= 60) && nd < m.d[k]) { m.d[k] = nd; q[nd & 255].push_back(k); left++; }
+      for (int j2 = 0; j2 < 4; j2++) {
+        int k = nb[j2];
+        // Crumbling blocks only give way under Samus's feet: enter them from above.
+        if (k >= 0 && (forward ? m.crumble[k] && j2 != 3 : m.crumble[i] && j2 != 2)) continue;
+        if (k >= 0 && !(strict && c2[k] >= 60) && nd < m.d[k]) { m.d[k] = nd; q[nd & 255].push_back(k); left++; }
+      }
     }
     b.clear();
   }
@@ -303,10 +311,19 @@ Status status() {
   if (P.goal == G_REFILL && refill_left() <= 0) return WON;
   if (P.goal == G_REGION) {
     int x = s16(0xaf6), y = s16(0xafa);
-    if (x >= P.rect[0] && x < P.rect[2] && y >= P.rect[1] && y < P.rect[3]) return WON;
+    if (x >= P.rect[0] && x < P.rect[2] && y >= P.rect[1] && y < P.rect[3] &&
+        (!P.goal_arg || (u8(0xa1f) == 0 && !u16(0xb42) && !u16(0xb2e)))) return WON;  // goal_arg: standing still
   }
   return RUNNING;
 }
+
+int enemies_total() {
+  int t = 0;
+  for (int i = 0; i < 32; i++) if (u16(0xf78 + 64 * i)) t += std::min(400, u16(0xf8c + 64 * i));
+  return t;
+}
+int g_root_enemies;
+int damage_dealt() { return std::clamp(g_root_enemies - enemies_total(), 0, 600); }
 
 int enemy_hp() { return u16(0xf8c + 0x40 * P.enemy_slot); }
 
@@ -314,7 +331,7 @@ int enemy_hp() { return u16(0xf8c + 0x40 * P.enemy_slot); }
 int lock_hits_left() {
   for (int i = 0; i < 40; i++) {
     int id = u16(0x1c37 + 2 * i);
-    if (id >= 0xc85a && id < 0xc8a2 && u16(0x1dc7 + 2 * i) == P.lock_arg) return std::max(1, 5 - u8(0x1d77 + 2 * i));
+    if (id >= 0xc85a && id < 0xc8a2 && u16(0x1dc7 + 2 * i) == P.lock_arg) return std::max(1, 5 - u8(0xdf0c + 2 * i));
   }
   return 0;
 }
@@ -351,6 +368,7 @@ uint64_t cell_key(uint64_t th, int frames) {
   if (P.lock_arg >= 0) k ^= (uint64_t)(lock_hits_left() * 1000 + u16(0x9c6) + 1) * 0x94D049BB133111EBull;
   k ^= th * 0x9E3779B97F4A7C15ull;
   k ^= (uint64_t)(u16(0xe50) + 1) * 0xD6E8FEB86659FD93ull;  // enemies killed (opens grey doors)
+  if (!P.fight) k ^= (uint64_t)(damage_dealt() / 30) * 0xC2B2AE3D27D4EB4Full;
   if (P.goal == G_REFILL) k ^= (uint64_t)(int)(refill_left() * 40 + 1) * 0x94D049BB133111EBull;
   if (P.fight) k ^= (uint64_t)(enemy_hp() / 20 + 7) * 0xA0761D6478BD642Full + (uint64_t)(frames / 60) * 0xE7037ED1A0B428DBull;
   else k ^= (uint64_t)(u16(0xcd2) > 0) * 0xE7037ED1A0B428DBull;  // bomb out
@@ -374,6 +392,18 @@ int pick_dir(float none = 0.15f) {
   return rng.chance(0.5f) ? LT : RT;
 }
 
+// Closest living enemy within 12 tiles: offset in pixels.
+bool near_enemy(int &dx, int &dy) {
+  int best = 200;
+  for (int i = 0; i < 32; i++) {
+    int e = 0xf78 + 64 * i, hp = u16(e + 0x14);
+    if (!u16(e) || !hp || hp > 30000) continue;
+    int x = s16(e + 2) - s16(0xaf6), y = s16(e + 6) - s16(0xafa), d = std::max(abs(x), abs(y));
+    if (d < best) best = d, dx = x, dy = y;
+  }
+  return best < 200;
+}
+
 void make_plan(Plan &p) {
   int mt = u8(0xa1f), eq = u16(0x9a2);
   bool balled = mt == 4 || mt == 8 || mt == 0x11 || mt == 7 || mt == 9 || mt == 0x12 || mt == 0x13;
@@ -385,6 +415,10 @@ void make_plan(Plan &p) {
   if (!(eq & 0x4000)) w[AC_GRAPPLE] = 0;
   if (!(eq & 0x2000)) w[AC_SPARK] = 0;
   if (!P.weapon_mask) w[AC_WEAPON] = 0;
+  int ex = 0, ey = 0;
+  bool foe = near_enemy(ex, ey);
+  if (!foe && !P.fight) w[AC_FIGHT] *= 0.2f;
+  else if (foe && abs(ex) < 110 && abs(ey) < 40) w[AC_FIGHT] *= 3;
   if (hint.tight) {
     if (balled) { w[AC_UNMORPH] *= 0.2f; w[AC_RUN] *= 2; }
     else w[AC_MORPH] *= 6;
@@ -454,9 +488,14 @@ void make_plan(Plan &p) {
     case AC_FIGHT: {
       const int aims[4] = {0, UP, R, L};
       aim = aims[rng.below(4)];
-      int j = rng.chance(0.4f) ? A : 0, k = rng.range(1, 3);
+      int j = rng.chance(0.4f) ? A : 0, k = rng.range(1, 4);
+      if (foe && rng.chance(0.7f)) {
+        d = ex < 0 ? LT : RT;
+        aim = abs(ey) < 20 ? 0 : ey < -2 * abs(ex) ? UP : ey < 0 ? R : L;
+        if (rng.chance(0.6f)) j = 0;
+      }
       if (d && rng.chance(0.5f)) p.add(d, 2);
-      while (k--) { p.add((rng.chance(0.4f) ? d : 0) | aim | j | X, rng.range(2, 4)); p.add((rng.chance(0.4f) ? d : 0) | aim | j, rng.range(2, 9)); }
+      while (k--) { p.add((rng.chance(0.3f) ? d : 0) | aim | j | X, rng.range(1, 3)); p.add((rng.chance(0.4f) ? d : 0) | aim | j, rng.range(2, 9)); }
       break;
     }
   }
@@ -527,6 +566,7 @@ float node_cost(int frames) {
 float estimate(uint64_t th) {
   float h = heuristic(th);
   if (P.kill) { float k = kill_cost(); if (k > 0) h = 0.1f * h + 100 + k; }
+  h = std::max(1.0f, h - P.w_kill * damage_dealt());
   if (P.lock_arg >= 0) h += 12 * lock_hits_left();
   h += P.w_hurt * 100 * std::max(0.0f, g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp;
   if (P.goal == G_REFILL) h += 60 * refill_left() + (targets.empty() ? 0.3f * kill_cost() : 0);
@@ -565,9 +605,13 @@ int file_node(int parent, const Plan &played, int frames, bool won, std::vector<
   if (won) {
     S->n_nodes++;
     nodes[id] = nd;
-    if (S->best_sol < 0 || cost < S->best_cost) { S->best_sol = id; S->best_cost = cost; }
+    if (S->best_sol < 0 || cost < S->best_cost) {
+      S->best_sol = id;
+      S->best_cost = cost;
+      S->best_loss = (g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp;
+    }
     if (S->n_sol++ == 0) S->t_first = now();
-    if (S->n_sol >= P.solutions) S->stop = 1;
+    if (S->n_sol >= P.solutions && S->best_loss < 0.08f) S->stop = 1;
   } else {
     uint32_t i = key & (cell_cap - 1);
     while (cells[i].key && cells[i].key != key) i = (i + 1) & (cell_cap - 1);
@@ -603,7 +647,7 @@ void worker(int idx, double t0) {
       dist_cache.clear();
     }
     lock();
-    if (S->n_sol && now() - S->t_first > P.extra_seconds) { S->stop = 1; unlock(); break; }
+    if (S->n_sol && now() - S->t_first > (S->best_loss < 0.08f ? P.extra_seconds : P.hurt_seconds)) { S->stop = 1; unlock(); break; }
     int id = -1;
     while (S->n_heap > 0) {
       std::pop_heap(heap, heap + S->n_heap, hless);
@@ -622,7 +666,7 @@ void worker(int idx, double t0) {
     hpush({prio(nodes[id]), id});
     Node nd = nodes[id];
     unlock();
-    if (S->n_sol && nd.cost >= S->best_cost) continue;
+    if (S->n_sol && nd.cost >= S->best_cost) { nodes[id].visits = 1u << 30; continue; }
 
     fetch(nd, st.data());
     sm_load(st.data());
@@ -695,7 +739,7 @@ int search_init(int64_t arena_mb, int nodes_max) {
 void flood_static(int w, int h, const uint8_t *ty, const uint8_t *bt, int items, int supers, int pbs,
                   const int32_t *tgt, int n_tgt, int strict, uint16_t *out) {
   DistMap m{w, h, {}};
-  flood(m, ty, bt, Caps{items, supers, pbs}, tgt, n_tgt, strict);
+  flood(m, ty, bt, Caps{items, supers, pbs}, tgt, n_tgt, strict, false, true);
   memcpy(out, m.d.data(), 2 * (size_t)w * h);
 }
 
@@ -719,6 +763,7 @@ int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *ou
   sm_save(root);
   g_root_cost_hp = u16(0x9c2);
   g_root_ammo = ammo();
+  g_root_enemies = enemies_total();
   std::vector<uint8_t> st(snap);
   rng.s = P.seed + 99;
   file_node(-1, Plan(), 0, false, st);

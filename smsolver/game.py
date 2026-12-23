@@ -11,16 +11,16 @@ from .rooms import Rom
 ACTS = ["run", "jump", "shoot", "aim", "walljump", "morph", "unmorph", "bomb", "weapon", "idle", "elevator",
         "grapple", "longrun", "rejump", "spark", "fight"]
 DEFAULT_ACTS = dict(run=3, jump=4, shoot=2, aim=1, walljump=1, morph=0.5, unmorph=0.4, bomb=1, weapon=0.4, idle=0.4,
-                    elevator=0.05, grapple=0.4, longrun=0.5, rejump=0.6, spark=0.1, fight=0)
+                    elevator=0.05, grapple=0.4, longrun=0.5, rejump=0.6, spark=0.1, fight=0.8)
 GOAL = dict(door=1, item=2, boss=3, event=4, region=5, state=6, refill=7)
 
 
 class Params(C.Structure):
     _fields_ = [("goal", C.c_int32), ("goal_arg", C.c_int32), ("rect", C.c_int32 * 4), ("workers", C.c_int32),
                 ("max_seconds", C.c_float), ("max_nodes", C.c_int32), ("solutions", C.c_int32),
-                ("extra_seconds", C.c_float), ("seed", C.c_uint64), ("w_hurt", C.c_float), ("w_dist", C.c_float), ("w_visit", C.c_float),
+                ("extra_seconds", C.c_float), ("hurt_seconds", C.c_float), ("seed", C.c_uint64), ("w_hurt", C.c_float), ("w_dist", C.c_float), ("w_visit", C.c_float),
                 ("w_damage", C.c_float), ("w_ammo", C.c_float), ("w_frame", C.c_float), ("w_noise", C.c_float),
-                ("w_boss", C.c_float), ("w_region", C.c_float), ("cell_px", C.c_int32), ("fight", C.c_int32), ("weapon_mask", C.c_int32),
+                ("w_boss", C.c_float), ("w_region", C.c_float), ("w_kill", C.c_float), ("cell_px", C.c_int32), ("fight", C.c_int32), ("weapon_mask", C.c_int32),
                 ("act", C.c_float * len(ACTS)), ("enemy_slot", C.c_int32), ("kill", C.c_int32), ("lock_arg", C.c_int32), ("elev", C.c_int32 * 3)]
 
 
@@ -132,7 +132,7 @@ class Game(Emu):
 
     def run_search(self, goal, arg=0, rect=(0, 0, 0, 0), targets=(), seconds=60, solutions=6, extra=2.0, acts=None,
                    workers=None, w_dist=1.0, w_visit=1.0, w_damage=6.0, w_ammo=4.0, w_frame=0.01, w_noise=2.0,
-                   w_boss=0.05, w_region=0.03, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, w_hurt=0.2, commit=True):
+                   w_boss=0.05, w_region=0.03, w_kill=0.08, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, w_hurt=0.5, hurt_seconds=8.0, commit=True):
         p = Params()
         p.goal, p.goal_arg = GOAL[goal], arg
         p.rect[:] = rect
@@ -143,6 +143,8 @@ class Game(Emu):
         p.w_dist, p.w_visit, p.w_damage, p.w_ammo = w_dist, w_visit, w_damage, w_ammo
         p.w_frame, p.w_noise, p.w_boss, p.w_region = w_frame, w_noise, w_boss, w_region
         p.cell_px, p.fight, p.weapon_mask, p.enemy_slot = cell_px, fight, weapons, enemy_slot
+        p.hurt_seconds = hurt_seconds
+        p.w_kill = w_kill
         p.elev[:] = elev
         p.kill, p.lock_arg, p.w_hurt = kill, lock_arg, w_hurt
         a = dict(DEFAULT_ACTS, **(acts or {}))

@@ -1,5 +1,6 @@
 """Plays the game: pick a goal, plan a route, search each room, learn from failures."""
 import argparse
+import ast
 import os
 import time
 
@@ -8,7 +9,7 @@ from .game import Game, describe
 from .world import World
 
 # How much detour (in tiles) an item is worth. Anything not listed is only taken when close by.
-VALUE = dict(morph=20000, missile=300, bombs=12000, super=600, pb=600, charge=1500, ice=4000, hijump=3000, speed=5000,
+VALUE = dict(morph=20000, missile=600, bombs=12000, super=1000, pb=1000, charge=4000, ice=4000, hijump=3000, speed=5000,
              wave=1000, spazer=600, varia=9000, gravity=9000, spacejump=5000, plasma=2500, grapple=2500, screw=4000,
              energy=900, reserve=100, springball=0, xray=-500)
 FIRST = dict(missile=6000, super=8000, pb=9000)
@@ -26,30 +27,40 @@ class Campaign:
 
     def save(self, tag):
         self.n += 1
-        self.g.checkpoint(os.path.join(self.out, f"{self.n:03d}_{tag}.npz"))
+        path = os.path.join(self.out, f"{self.n:03d}_{tag}")
+        self.g.checkpoint(path + ".npz")
+        with open(path + ".learned", "w") as f:  # what failed or hurt so far
+            f.write(repr((self.w.penalty, self.hopeless)))
 
     def item_value(self, it):
         g, k = self.g, it["kind"]
         v = VALUE.get(k, 0)
+        if k == "energy":
+            v += max(0, 599 - g.u16(0x9C4)) * 4  # health matters most early on
         cap = dict(missile=0x9C8, super=0x9CC, pb=0x9D0).get(k)
         if cap and not g.u16(cap):
             v += FIRST[k]
         return v - self.hopeless.get(it["id"], 0)
 
     def choose(self, best):
-        opts = []
+        """Goal with the best value for its distance; good items close by come first."""
+        opts, near = [], []
         for n, (c, _) in best.items():
             if n[0] == "item":
-                it = self.w.items[n[1]]
-                opts.append((c - self.item_value(it), n))
+                v = self.item_value(self.w.items[n[1]])
             elif n[0] == "boss":
-                opts.append((c - 4000 + self.hopeless.get(n, 0), n))
-        return min(opts) if opts else None
+                v = 8000 - self.hopeless.get(n, 0)
+            else:
+                continue
+            opts.append((c - v, n))
+            if v >= 4 * c:
+                near.append((c, n))
+        return min(near) if near else min(opts) if opts else None
 
     def weapons(self):
+        """HUD items with ammunition, as a bit mask for the search (0: nothing to select)."""
         g = self.g
-        m = 1
-        m |= 2 * bool(g.u16(0x9C6)) | 4 * bool(g.u16(0x9CA)) | 8 * bool(g.u16(0x9CE))
+        m = 1 | 2 * bool(g.u16(0x9C6)) | 4 * bool(g.u16(0x9CA)) | 8 * bool(g.u16(0x9CE))
         return m if m != 1 else 0
 
     def refill_wish(self, best):
@@ -65,12 +76,27 @@ class Campaign:
                     opts.append((c + self.hopeless.get(n, 0), n))
         return min(opts) if opts else None
 
+    def low(self):
+        g = self.g
+        return g.hp < 0.45 * g.u16(0x9C4) or g.u16(0x9C6) < min(5, g.u16(0x9C8))
+
+    def farm(self):
+        """Collect drops from the enemies in this room if health or missiles are low."""
+        g = self.g
+        hp, mis, mx, mm = g.hp, g.u16(0x9C6), g.u16(0x9C4), g.u16(0x9C8)
+        want = (int(mx * 0.7) if hp < 0.45 * mx else 0, min(mm, 10) if mis < min(5, mm) else 0, 0, 0)
+        alive = [k for k in range(32) if g.u16(0xF78 + 64 * k) and 0 < g.u16(0xF8C + 64 * k) < 2000]
+        if not any(want) or not alive:
+            return
+        r = g.run_search("refill", rect=want, seconds=15, solutions=2, w_hurt=0.1, w_kill=0.02, acts=dict(fight=4, shoot=3))
+        self.say(f"  FARM in {g.room:04X} want {want[:2]}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)}")
+
     def step_station(self, node, prev, seconds):
         g, kind = self.g, self.w.stations[node[1:]]
         room, x, y = self.w.rooms[node[1]], node[2], node[3]
         w = room.w * 16
         if kind == "ship":
-            r = g.attempts("region", rect=(x * 16 - 6, y * 16 - 24, x * 16 + 6, y * 16 + 24), targets=[y * w + x], seconds=seconds)
+            r = g.attempts("region", 1, rect=(x * 16 - 4, y * 16 + 8, x * 16 + 5, y * 16 + 18), targets=[y * w + x], seconds=seconds)
             if r.found:
                 g.play(0, 30)
                 g.play(DOWN, 12)
@@ -120,54 +146,70 @@ class Campaign:
         g, w = self.g, self.w
         room = w.rooms[g.room]
         idx = [d.ptr for d in room.doors].index(node[1])
-        lock, plm, kw = w.lock_cost(room, idx), w.lock(room, idx), {}
+        lock, plm, kw = w.lock_cost(room, idx), w.lock(room, idx), dict(weapons=self.weapons(), w_ammo=15.0)
         if lock == w.KILL:
-            kw = dict(kill=1, acts=dict(fight=4))
-        elif plm:
+            kw = dict(kw, kill=1, acts=dict(fight=4))
+        elif plm and not w.grey(plm):
             kw = dict(lock_arg=plm.arg, weapons=self.weapons(), acts=dict(weapon=1.5, shoot=4))
-        r = g.goto_door(node[1], seconds=seconds, **kw)
+        hp = g.hp
+        fails = w.penalty.get((room.ptr, None, node), 0) // 1000
+        r = g.goto_door(node[1], seconds=seconds, tries=2 + fails, **kw)
         self.say(f"  {room.ptr:04X} -> {w.rom.door(node[1]).dest:04X}", describe(r), f"hp={g.hp}")
+        k = (room.ptr, prev, node)
         if not r.found:
-            k = (room.ptr, prev, node)
-            w.penalty[k] = w.penalty.get(k, 0) + 1500
+            w.penalty[k] = w.penalty.get(k, 0) + 1000
+            w.penalty[k[0], None, node] = w.penalty.get((k[0], None, node), 0) + 1000
+        elif g.hp < hp:  # remember which ways hurt
+            w.penalty[k] = max(w.penalty.get(k, 0), 5 * (hp - g.hp))
         return bool(r.found)
 
     def step_item(self, node, prev, seconds):
         g, w = self.g, self.w
         it, room = w.items[node[1]], w.rooms[g.room]
-        r = g.attempts("item", it["id"], targets=[it["y"] * room.w * 16 + it["x"]], seconds=seconds, weapons=self.weapons())
+        r = g.attempts("item", it["id"], targets=[it["y"] * room.w * 16 + it["x"]], seconds=seconds,
+                       tries=2 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, weapons=self.weapons())
         self.say(f"  ITEM {it['kind']} #{it['id']} in {room.ptr:04X}", describe(r))
         if r.found:
             g.settle()
             self.say("   ", g.info())
             self.save(f"{it['kind']}{it['id']}")
         else:
-            self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + 4000
+            self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + max(4000, self.item_value(it))
         return bool(r.found)
 
     def run(self, until, seconds=20):
-        came = ("at",)
+        came, farmed = ("at",), None
         while time.time() - self.t0 < until:
             if self.w.boss(self.w.rooms[self.g.room]) and self.boss_awake():
                 self.step_boss(("boss", self.g.room), None, seconds)
+            if self.g.room != farmed:
+                self.farm()
+                farmed = self.g.room
             best = self.w.explore()
             c = self.choose(best)
             if not c:
                 self.say("nothing reachable", self.g.info())
                 return
             fill = self.refill_wish(best)
-            if fill and fill[0] < 2500:
+            if fill and fill[0] < (2500 if self.g.hp < 0.45 * self.g.u16(0x9C4) else 200):
                 c = fill
             path = self.w.path(best, c[1])
             goal = self.w.items[c[1][1]] if c[1][0] == "item" else c[1]
             self.say(f"goal {goal} score {c[0]} steps {len(path)}")
             steps = dict(door=self.step_door, item=self.step_item, station=self.step_station, boss=self.step_boss)
             for i, node in enumerate(path):
-                if not steps[node[0]](node, came if i == 0 else path[i - 1], seconds):
+                before, n_in = self.g.save(), len(self.g.inputs)
+                ok = steps[node[0]](node, came if i == 0 else path[i - 1], seconds)
+                if self.g.hp == 0 or self.g.gs not in (8, 0xC):
+                    self.say("  died, rewinding", self.g.info())
+                    self.g.load(before)
+                    del self.g.inputs[n_in:]
+                    ok = False
+                if not ok:
                     came = ("at",)
                     break
                 came = node
-                if node[0] == "door" and c[1][0] != "station" and self.g.hp < 0.3 * self.g.u16(0x9C4):
+                if node[0] == "door" and c[1][0] != "station" and self.low():
                     break  # think again: a refill may be close
 
 
@@ -183,6 +225,9 @@ def main():
     g.seed = a.seed * 1000
     g.restore(a.start)
     c = Campaign(g, a.out)
+    learned = a.start.replace(".npz", ".learned")
+    if os.path.exists(learned):
+        c.w.penalty, c.hopeless = ast.literal_eval(open(learned).read())
     c.run(a.time)
     c.save("end")
 
