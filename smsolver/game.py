@@ -303,7 +303,7 @@ class Game(Emu):
                 if not r.found:
                     break
             if r.found:
-                r = self.long_jump(way, path, goal, *a, seconds=seconds, weapons=weapons & 3, **kw)
+                r = self.long_jump(way, path, goal, *a, seconds=seconds, until=began + 3 * seconds, weapons=weapons & 3, **kw)
                 if r.found:
                     return r
             self.load(start)
@@ -334,13 +334,15 @@ class Game(Emu):
             if not r.found:
                 break
 
-    def long_jump(self, way, path, goal, *a, seconds=20, **kw):
+    def long_jump(self, way, path, goal, *a, seconds=20, until=None, **kw):
         """Run down a runway and jump off at different places; search on from each jump."""
         start, n = self.save(), len(self.inputs)
         run, room, tries = 0x8000 | (0x100 if way > 0 else 0x200), self.room, []
         spots = [x for x, _ in path[len(path) // 3:]]
         far = [path[-1][0] + 2 * way]
         for take_off, hold in [(x, 250) for x in far + spots[::-max(2, len(spots) // 12)][::-1]] + [(x, h) for x in far + spots[-1:-9:-4] for h in (12, 0)]:
+            if until and tries and time.time() > until:
+                break
             for k in range(600):
                 if self.gs != 8 or self.room != room or (self.x - 16 * take_off) * way >= 0:
                     break
@@ -362,6 +364,8 @@ class Game(Emu):
             del self.inputs[n:]
         r = Result()
         for _, state, inputs in sorted(tries, key=lambda t: t[0])[:4]:
+            if until and time.time() > until + seconds / 2:
+                break
             self.load(state)
             self.inputs += inputs
             r = self.run_search(goal, *a, seconds=seconds / 4, **kw)
@@ -446,6 +450,7 @@ class Game(Emu):
         closed = np.asarray(shut, np.int32)
         self.lib.set_shut(closed.ctypes.data, closed.size)
         self.lib.search_run(C.byref(p), tg.ctypes.data, tg.size, out.ctypes.data, out.size, C.byref(r))
+        self.emulated += r.frames_run
         if r.n_inputs and commit and (r.found or partial or goal == "refill"):
             for b in out[:r.n_inputs].tolist():
                 self.play(b)
