@@ -58,7 +58,11 @@ Full-game runs write theirs to `frames.tsv` in the output folder.
 Search-only runs with other versions of the search got stuck (before Draygon after 11,760 s, before the Speed Booster after 5,980 s).
 On the 116 crossings shared with the later one (commit 94c5aa1), the search kept 24% fewer positions on average (95% range 0 to 43%)
 and took 1.7 s instead of 2.6 s. These are single runs, on different machines and versions, so they do not show the network's share exactly.
-`fullgame.py` makes the paired comparison on one machine; it has not been run to the end yet.
+
+Paired test on one machine (`fullgame.py`, 342 room crossings of the earlier winning run, done the full solver's way, one worker each):
+median time 1.02 s with the network and 1.45 s without, median saved positions 52 and 99, faster in 193 crossings and slower in 120,
+passed 318 and 315. Total time fell by 10% (95% range -2 to 22%), as a few hard crossings take most of it. In the 29 rooms the
+network never trained on, total time did not change clearly (6% more, range from 27% less to 50% more).
 
 ## Trial results (European ROM, 63 crossings in 29 unseen rooms)
 
