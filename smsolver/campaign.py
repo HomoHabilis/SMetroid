@@ -28,6 +28,8 @@ class Campaign:
         self.far_stock = None
         self.prepared = 0
         self.stands = 0
+        self.barren = {}  # rooms where hunting for drops gave nothing: how often in a row
+        self.brave = False
         self.home = None  # the room where the game began
 
     def say(self, *a):
@@ -137,7 +139,9 @@ class Campaign:
                 break
         got = [g.u16(a) - b for a, b in zip(self.AMOUNTS, before)]
         self.say(f"  FARM in {g.room:04X} for {lack}: got {got} in {time.time() - t:.0f}s, frame {len(g.inputs)}")
-        return sum(v / w for v, w in zip(got, want) if w) > 0.12
+        worth = sum(v / w for v, w in zip(got, want) if w) > 0.12
+        self.barren[g.room] = 0 if worth else self.barren.get(g.room, 0) + 1
+        return worth
 
     def stock(self, want, limit=240, enough=None):
         """Collect health and ammunition: here, at stations and in rooms with good drops. True if complete.
@@ -176,7 +180,7 @@ class Campaign:
                         room = w.rooms[w.rom.door(n[1]).dest]
                         miss = self.drops_missing(want, room)
                         if fails.get(room.ptr, 0) < 2 and miss < 9 * kinds:
-                            opts.append((c + 60 * miss + 200 * fails.get(room.ptr, 0), n))
+                            opts.append((c + 60 * miss + 200 * fails.get(room.ptr, 0) + 100 * min(self.barren.get(room.ptr, 0), 5), n))
                 if not opts or enough and min(opts)[0] > 300:
                     break
                 cost, node = min(opts)
@@ -630,8 +634,8 @@ class Campaign:
             return True
         k = (room.ptr, prev, node)
         if not r.found:
-            w.penalty[k] = w.penalty.get(k, 0) + 1000
-            w.penalty[k[0], None, node] = w.penalty.get((k[0], None, node), 0) + 1000
+            for k in (k, (k[0], None, node)):  # after a few long tries anything else is better
+                w.penalty[k] = 2 * w.penalty.get(k, 0) + 1000
         elif g.hp < hp and not w.hot(room):  # remember which ways hurt
             w.penalty[k] = max(w.penalty.get(k, 0), 5 * (hp - g.hp))
         return bool(r.found)
@@ -675,8 +679,11 @@ class Campaign:
             self.w.feel_heat()
             best = self.w.explore()
             c = self.choose(best)
-            if self.low() and not (c and best[c[1]][0] < 100 and g.hp > 60):  # unless the goal is close
-                self.stock((min(500, int(0.7 * g.u16(0x9C4))), 10, 1, 0), enough=lambda: not self.low())
+            if self.low() and not self.brave and not (c and best[c[1]][0] < 100 and g.hp > 60):  # unless the goal is close
+                want = min(500, int(0.7 * g.u16(0x9C4))), 10, 1, 0
+                if not self.stock(want, enough=lambda: not self.low()) and self.low():
+                    self.stock(want)  # further away, then
+                self.brave = self.low()  # nothing to be had: go on without
                 came = ("at",)
                 best = self.w.explore()
                 c = self.choose(best)
@@ -707,7 +714,7 @@ class Campaign:
             for i, node in enumerate(path):
                 ok = self.guarded(steps[node[0]], node, came if i == 0 else path[i - 1], seconds)
                 if not ok:
-                    came = ("at",)
+                    came, self.brave = ("at",), False
                     break
                 if g.won:
                     return
@@ -715,9 +722,10 @@ class Campaign:
                 if self.g.room not in self.seen:
                     self.seen.add(self.g.room)
                     self.save(f"room{self.g.room:04X}")
-                if self.low():
+                if self.low() and not self.brave:
                     break  # restock first
             else:
+                self.brave = False
                 if c[1][0] == "door" and not self.formidable() and not g.countdown:
                     invincible = any(g.u16(0xF78 + 64 * k) and g.u16(0xF8C + 64 * k) == 0x7FFF for k in range(8))
                     self.watch(240 if invincible else 90)
