@@ -305,6 +305,7 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
   if (forward) {  // plans prefer a longer way over one that takes wall jumps, and those over one nobody can jump
     out_of_reach(m, c, ty, bt, cap.items, hard, false, true);
     out_of_reach(m, c, ty, bt, cap.items, deep, true, true);
+    // Frozen enemies are steps: with the Ice Beam (0x10000 in items) tall rooms are less bad.
     // One or two wall jumps are fair play. A whole shaft of them is not what a room is made for.
     for (int i = n - 1; i >= 0; i--)
       if (hard[i]) hard[i] = std::min(200, i + m.w < n ? hard[i + m.w] + 1 : 1);
@@ -332,7 +333,7 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
         // Gates let Samus through in one direction only.
         int going = j2 > 1 ? 0 : (j2 == 0) == forward ? 1 : 2, gt = k >= 0 ? m.gate[forward ? k : i] : 0;
         if (going && (gt == 1 || gt == 2) && gt != going) continue;
-        int to = nd + (k >= 0 && j2 == 3 && !forward && deep[i] ? 20 : 0) + (k >= 0 && j2 == 2 && forward ? (!hard[k] ? 0 : hard[k] <= 3 ? 15 : hard[k] <= 8 ? 40 : 500) + 150 * deep[k] : 0);
+        int to = nd + (k >= 0 && j2 == 3 && !forward && deep[i] ? 20 : 0) + (k >= 0 && j2 == 2 && forward ? (!hard[k] ? 0 : hard[k] <= 3 ? 15 : hard[k] <= 8 ? 40 : cap.items & 0x10000 ? 100 : 500) + 150 * deep[k] : 0);
         to = std::min(to, d + 1023);  // as far as the queue goes
         if (k >= 0 && !(strict && c2[k] >= 60) && to < m.d[k]) { m.d[k] = to; q[to & 1023].push_back(k); left++; }
       }

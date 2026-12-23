@@ -296,8 +296,9 @@ class World:
         ty, bt = np.ascontiguousarray(ty), np.ascontiguousarray(bt)
         w, h = room.w * 16, room.h * 16
         tg = np.asarray(targets, np.int32)
+        steps = 0x10000 * (g.beams & 2 > 0 and len(self.enemy_hp(self.state(room))) > 2)  # enemies to freeze and stand on
         out = np.empty(w * h, np.uint16)
-        g.lib.flood_static(w, h, ty.ctypes.data, bt.ctypes.data, g.items, supers, pbs,
+        g.lib.flood_static(w, h, ty.ctypes.data, bt.ctypes.data, g.items | steps, supers, pbs,
                            tg.ctypes.data, tg.size, int(strict), out.ctypes.data)
         return out
 
@@ -369,7 +370,7 @@ class World:
                     return
                 v += v * self.HEAT * hot
                 if wet is not None and max(min(src) // w, tiles.min() // w) > wet + 3:
-                    v = v * self.WET + 300
+                    v = v * self.WET + 300 + 30 * max(0, int(min(src) // w - tiles.max() // w))  # low jumps
                 if dry and bare[tiles].min() >= 59000:
                     if unlocked:
                         return
