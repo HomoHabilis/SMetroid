@@ -220,7 +220,7 @@ class Game(Emu):
 
     def run_search(self, goal, arg=0, rect=(0, 0, 0, 0), targets=(), seconds=60, solutions=6, extra=2.0, acts=None,
                    workers=None, w_dist=1.0, w_visit=1.0, w_damage=6.0, w_ammo=4.0, w_frame=0.01, w_noise=2.0,
-                   w_boss=0.05, w_region=0.03, w_kill=0.08, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, stage=0, weak=(0, 0, 0), w_hurt=0.5, hurt_seconds=8.0, commit=True, partial=False, via=0, n_via=0, push=0):
+                   w_boss=0.05, w_region=0.03, w_kill=0.02, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, stage=0, weak=(0, 0, 0), w_hurt=0.5, hurt_seconds=8.0, commit=True, partial=False, via=0, n_via=0, push=0):
         p = Params()
         p.goal, p.goal_arg = GOAL[goal], arg
         p.rect[:] = rect
@@ -300,8 +300,9 @@ class Game(Emu):
         kept = None  # (what the kept part looked like, state before it, its input count)
         while True:
             before, n_before = self.save(), len(self.inputs)
+            boost = dict(dict(longrun=2.0), **kw.get("acts", {})) if i % 2 and self.items & 0x2000 else kw.get("acts")
             r = self.run_search(*a, seconds=seconds * (0.5, 0.5, 1.0, 1.5)[min(i, 3)], partial=True,
-                                **dict(dict(w_visit=(1.0, 2.0, 0.5)[i % 3], cell_px=(16, 16, 8)[i % 3]), **kw))
+                                **dict(dict(w_visit=(1.0, 2.0, 0.5)[i % 3], cell_px=(16, 16, 8)[i % 3]), **dict(kw, acts=boost)))
             total += r.seconds
             if r.found:
                 break

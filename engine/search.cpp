@@ -36,7 +36,7 @@ enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STA
 enum Act { AC_RUN, AC_JUMP, AC_SHOOT, AC_AIM, AC_WALLJUMP, AC_MORPH, AC_UNMORPH, AC_BOMB, AC_WEAPON, AC_IDLE,
            AC_ELEVATOR, AC_GRAPPLE, AC_LONGRUN, AC_REJUMP, AC_SPARK, AC_FIGHT, AC_N };
 const int MAXSEG = 8;
-const int SWITCH = 0xffff, SNIPE = 0xfffe;  // plans that are worked out while playing
+const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd;  // plans that are worked out while playing
 }  // namespace
 
 extern "C" struct Params {
@@ -656,6 +656,19 @@ bool near_enemy(int &dx, int &dy) {
 // Hanging from the grapple beam.
 bool hanging() { return u16(0x9d2) == 4 && u8(0xa1f) == 0x16; }
 
+// Whether the grapple beam fired up (dir 0) or diagonally up (-1 left, 1 right) would catch on something.
+bool can_grapple(int dir) {
+  int w = u16(0x7a5), h = u16(0x7a7), x = s16(0xaf6), y = s16(0xafa) - 8;
+  for (int k = 8; k < 150; k += 8) {
+    int tx = (x + k * dir * 3 / 4) >> 4, ty = (y - (dir ? k * 3 / 4 : k)) >> 4;
+    if (tx < 0 || tx >= w || ty < 0 || ty >= h) return false;
+    int t = W[0x10002 + 2 * (ty * w + tx) + 1] >> 4;
+    if (t == 0xe) return true;
+    if (t == 8 || t > 0xa) return false;
+  }
+  return false;
+}
+
 // The side with a wall within a tile of Samus, or 0.
 int wall_side() {
   int w = u16(0x7a5), h = u16(0x7a7), x = s16(0xaf6), y = std::clamp(s16(0xafa) >> 4, 0, h - 1);
@@ -829,6 +842,10 @@ void make_plan(Plan &p) {
   int cc = u16(0xcd0), ex, ey, mt = u8(0xa1f);
   bool can = (u16(0x9a6) & 0x1000) && u16(0x9d2) == 0 && mt != 4 && mt != 8 && mt != 0x11;
   bool foe = can && near_enemy(ex, ey);
+  if ((P.weapon_mask & 16) && !balled_up() && !hanging() && (can_grapple(-1) || can_grapple(0) || can_grapple(1)) && rng.chance(0.4f)) {
+    p.add(SWING, 1);
+    return;
+  }
   if (P.fight && P.weak[2] && foe && !balled_up() && rng.chance(0.15f)) { p.add(SNIPE, 1); return; }
   bool open = !P.fight || !P.weak[2] || weak_exposed();
   if (can && foe && cc >= 60 && rng.chance(!open ? 0.1f : P.fight && P.weak[2] ? 0.8f : 0.5f)) {
@@ -917,7 +934,7 @@ float node_cost(int frames) {
 // Estimated work left, in tiles.
 float estimate(uint64_t th) {
   float h = heuristic(th), aim = 0;
-  if (running()) h -= 2.5f * (u8(0xb3f) & 7);  // a speed boost takes long to build
+  if (P.act[AC_LONGRUN] > 1 && running()) h -= 2.5f * (u8(0xb3f) & 7);  // asked to build up a speed boost
   if (P.via) h += beyond() ? -2.0f * std::min(8, u16(0xb42) + u16(0xb46)) : 60;  // speed is what the run-up was for
   if (P.kill) { float k = kill_cost(); if (k > 0) h = 0.1f * h + 100 + k; }
   h = std::max(1.0f, h - P.w_kill * damage_dealt());
@@ -1034,6 +1051,34 @@ Status snipe(Plan &done) {
   return r;
 }
 
+// Catch something overhead with the grapple beam and swing from it.
+Status swing(Plan &done) {
+  Status r = RUNNING;
+  auto play = [&](int btn, int most, auto until) {
+    int k = 0;
+    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    done.add(btn, k);
+  };
+  auto never = [] { return false; };
+  int way = hint.dx ? hint.dx : rng.chance(0.5f) ? -1 : 1;
+  if (rng.chance(0.15f)) way = -way;
+  way = way < 0 ? -1 : 1;
+  int dir = can_grapple(way) ? way : can_grapple(0) ? 0 : -way, d = way < 0 ? LT : RT;
+  if (u16(0x9d2) != 4) {
+    int at = u16(0x9d2);  // straight to the grapple beam: it follows the power bombs in the HUD
+    while (at != 4 && done.n + 5 < MAXSEG && r == RUNNING) {
+      play(SEL, 2, never), play(0, 2, never);
+      if (u16(0x9d2) == at || (at = u16(0x9d2)) == 0) break;
+    }
+    if (at != 4) return r;
+  }
+  int aim = dir ? R | (dir < 0 ? LT : RT) : UP;
+  play(aim, 2, never);
+  play(aim | X, 24, hanging);
+  if (hanging()) play(d | X, rng.range(10, 110), never);
+  return r;
+}
+
 void worker(int idx, double t0) {
   rng.s = P.seed * 0x9E3779B97F4A7C15ull + idx * 7919 + 12345;
   for (int i = 0; i < 8; i++) rng.next();
@@ -1099,9 +1144,9 @@ void worker(int idx, double t0) {
           if ((r = status()) != RUNNING) break;
         }
       }
-      if (p.n && p.s[0].btn == SNIPE) {
+      if (p.n && (p.s[0].btn == SNIPE || p.s[0].btn == SWING)) {
+        r = p.s[0].btn == SNIPE ? snipe(done) : swing(done);
         p.n = 0;
-        r = snipe(done);
         for (int i = 0; i < done.n; i++) frames += done.s[i].n, ran += done.s[i].n;
       }
       for (int i = 0; i < p.n && r == RUNNING; i++) {
