@@ -41,3 +41,51 @@
      if (clock) {
        spc_dsp.run (clock);
        clock = 0;
+--- a/cpuexec.cpp
++++ b/cpuexec.cpp
+@@ -206,6 +206,36 @@
+ 
+ static inline void S9xReschedule (void);
+ 
++// Fast-forward "LDA addr / BNE self" loops that wait for an interrupt handler to clear a WRAM
++// flag. Whole iterations are skipped, and never past the next event or interrupt, so cycle
++// timing is identical to executing them.
++extern "C" { int sm_idle_skip = 1; }
++
++static inline void S9xSkipIdleLoop (void)
++{
++	const uint8	*pc = CPU.PCBase + Registers.PCw;
++	if (pc[3] != 0xD0 || pc[4] != 0xFB || !sm_idle_skip)
++		return;
++	uint32	addr = pc[1] | (pc[2] << 8);
++	uint8	bank = (uint8) (ICPU.ShiftedDB >> 16);
++	if (addr >= 0x1fff || (bank & 0x7f) >= 0x40)
++		return;
++	bool	wide = !CheckMemory();
++	if (!(Memory.RAM[addr] || (wide && Memory.RAM[addr + 1])))
++		return;
++	if (CheckEmulation() || CPU.IRQTransition || CPU.IRQExternal || CPU.IRQLine)
++		return;
++	int32	iter = 5 * CPU.MemSpeed + (wide ? 16 : 8) + ONE_CYCLE;
++	int32	limit = CPU.NextEvent;
++	if (CPU.NMILine && Timings.NMITriggerPos < limit)
++		limit = Timings.NMITriggerPos;
++	if (PPU.HTimerEnabled && PPU.HTimerPosition + iter >= CPU.Cycles && PPU.HTimerPosition < limit)
++		limit = PPU.HTimerPosition;
++	int32	k = (limit - CPU.Cycles) / iter - 1;
++	if (k > 0)
++		CPU.Cycles += k * iter;
++}
++
+ #ifdef LAGFIX
+ bool8 finishedFrame = false;
+ #endif
+@@ -296,6 +326,8 @@
+ 		if (CPU.PCBase)
+ 		{
+ 			Op = CPU.PCBase[Registers.PCw];
++			if (Op == 0xAD)
++				S9xSkipIdleLoop();
+ 			CPU.PrevCycles = CPU.Cycles;
+ 			CPU.Cycles += CPU.MemSpeed;
+ 			S9xCheckInterrupts();

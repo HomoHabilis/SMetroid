@@ -180,18 +180,27 @@ class Game(Emu):
         A try that ends well on the way is kept and the next ones go on from there; if they all fail,
         Samus is back where she started."""
         start, n, total, i = self.save(), len(self.inputs), 0.0, 0
+        kept = None  # (what the kept part looked like, state before it, its input count)
         while True:
             before, n_before = self.save(), len(self.inputs)
-            r = self.run_search(*a, seconds=seconds * (0.5 + 0.5 * min(i, 3)), partial=True,
+            r = self.run_search(*a, seconds=seconds * (0.5, 0.5, 1.0, 1.5)[min(i, 3)], partial=True,
                                 **dict(dict(w_visit=(1.0, 2.0, 0.5)[i % 3], cell_px=(16, 16, 8)[i % 3]), **kw))
             total += r.seconds
             if r.found:
                 break
-            if r.start_h - r.best_h > max(20, 0.4 * r.start_h) and total < 6 * seconds:
+            if kept and r.start_h > kept[0] + 15:  # that part only looked good, its speed is gone
+                self.load(kept[1])
+                del self.inputs[kept[2]:]
+                kept, i = None, i + 1
+                if i < tries:
+                    continue
+            elif r.start_h - r.best_h > max(20, 0.4 * r.start_h) and total < 6 * seconds:
+                kept = r.best_h, before, n_before
                 continue  # got far enough to carry on from here
-            i += 1
-            self.load(before)
-            del self.inputs[n_before:]
+            else:
+                i += 1
+                self.load(before)
+                del self.inputs[n_before:]
             if i >= tries:
                 self.load(start)
                 del self.inputs[n:]

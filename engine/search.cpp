@@ -60,7 +60,7 @@ extern "C" struct Params {
   int32_t weak[3];              // in a fight: where hits count, relative to the enemy (x, y), and whether known
   int32_t via, n_via;           // a door on the way whose room beyond is searched too (0: none), and how
                                 // many of the targets lead to it; the rest are in the room beyond
-  int32_t push;                 // the boss cannot be hurt, only driven away from this x position (0: normal)
+  int32_t push;                 // the boss cannot be hurt, only driven back from this x position (negative: to the left, 0: normal)
   int32_t elev[3];              // elevator platform x, y in pixels and button to ride it (0: none)
 };
 
@@ -423,7 +423,7 @@ float drop_chance(int i) {
 // What is left of the boss: its health, or 2000 less the pixels it was driven back.
 int enemy_hp() {
   int e = 0xf78 + 0x40 * P.enemy_slot;
-  return P.push ? std::clamp(2000 - abs(s16(e + 2) - P.push), 0, 2000) : u16(e + 0x14);
+  return P.push ? std::clamp(2000 - (P.push > 0 ? s16(e + 2) - P.push : -s16(e + 2) - P.push), 0, 9999) : u16(e + 0x14);
 }
 
 int g_root_stock[4];  // health, missiles, supers and power bombs at the start of the search
@@ -563,7 +563,7 @@ uint64_t cell_key(uint64_t th, int frames) {
   k = k << 2 | vb;
   k = k << 1 | (u8(0xa1e) == 8);
   k = k << 3 | (u16(0x9d2) & 7);
-  k = k << 1 | (u16(0xa68) > 0);
+  k = k << 2 | (u16(0xa68) > 0 ? 3 : (u8(0xb3f) & 7) >> 1);  // spark stored, or stages of a speed boost
   if (P.lock_arg >= 0) k ^= (uint64_t)(lock_hits_left() * 1000 + u16(0x9c6) + 1) * 0x94D049BB133111EBull;
   k ^= th * 0x9E3779B97F4A7C15ull;
   k ^= (uint64_t)(u16(0xe50) + 1) * 0xD6E8FEB86659FD93ull;  // enemies killed (opens grey doors)
@@ -685,6 +685,12 @@ void make_macro(Plan &p) {
   if (P.elev[2] && abs(s16(0xaf6) - P.elev[0]) < 14 && abs(s16(0xafa) - P.elev[1]) < 48 && rng.chance(0.4f)) {
     p.add(0, rng.range(1, 6));
     p.add(P.elev[2], rng.range(4, 14));
+    return;
+  }
+  if (int stage = u8(0xb3f) & 7; stage && running() && rng.chance(0.15f * stage)) {  // keep a building speed boost alive
+    int r = running() | B;
+    p.add(r, rng.range(4, 60));
+    if (rng.chance(0.4f)) { p.add(r | A, rng.range(2, 40)); p.add(r, rng.range(1, 30)); }
     return;
   }
   if (hint.shot && !balled && rng.chance(0.25f)) {  // shoot the way free without losing speed
@@ -875,6 +881,7 @@ float node_cost(int frames) {
 // Estimated work left, in tiles.
 float estimate(uint64_t th) {
   float h = heuristic(th), aim = 0;
+  if (running()) h -= 2.5f * (u8(0xb3f) & 7);  // a speed boost takes long to build
   if (P.via) h += beyond() ? -2.0f * std::min(8, u16(0xb42) + u16(0xb46)) : 60;  // speed is what the run-up was for
   if (P.kill) { float k = kill_cost(); if (k > 0) h = 0.1f * h + 100 + k; }
   h = std::max(1.0f, h - P.w_kill * damage_dealt());
