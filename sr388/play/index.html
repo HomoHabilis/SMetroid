@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,viewport-fit=cover">
+<title>SR388 test rooms</title>
+<meta name="claude:search" content="Three playable test rooms for a Super Metroid hack: an ice cave, a lava cave and a miniboss chamber, with three new moves: sliding on ice, hanging from ledges, and a ball that clings to walls and ceilings. The player opens their own Japan/USA ROM, the page patches it and runs it in a SNES emulator with touch buttons or a keyboard. Cold teal page with the game screen above a drawn game pad.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@400;600&family=Saira+Condensed:wght@600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#16444d;--deep:#0a2329;--panel:#1f5964;--line:#4b8d97;--ink:#f1fffd;--soft:#b5dcdc;--hot:#f0523d;--hotink:#1c0502}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Saira,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Saira Condensed",Saira,sans-serif;font-weight:600;line-height:1.05;margin:0}
+h1{font-size:24px}h2{font-size:32px;margin-bottom:14px}
+button{font:600 16px Saira,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 14px;cursor:pointer}
+button:disabled{opacity:.45}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#stage{background:var(--deep);padding:env(safe-area-inset-top) max(12px,env(safe-area-inset-right)) 18px max(12px,env(safe-area-inset-left))}
+#top{display:flex;justify-content:space-between;align-items:center;gap:8px;max-width:760px;margin:auto;padding:10px 0;flex-wrap:wrap}
+#top div{display:flex;gap:8px}
+#play{max-width:760px;margin:auto}
+#screen{position:relative;aspect-ratio:1.306;background:#000;max-width:calc((100vh - 90px)*1.306);margin:auto}
+canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
+#gate{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;padding:16px;text-align:center;background:var(--panel)}
+#gate[hidden]{display:none}
+#gate p{margin:0;max-width:40ch}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+label.pick{display:grid;place-items:center;background:var(--hot);color:var(--hotink);font-weight:600;min-height:48px;padding:0 24px;border-radius:8px;cursor:pointer}
+#file:focus-visible+label{outline:3px solid var(--ink);outline-offset:2px}
+#problem{font-weight:600}#problem:empty{display:none}
+#pad{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 20px;padding-top:16px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#pad span{display:grid;place-items:center;border:1px solid var(--line);background:var(--panel);border-radius:14px;font-weight:600;line-height:1.1;text-align:center;min-height:48px;touch-action:none}
+#pad .on{background:var(--hot);color:var(--hotink);border-color:var(--hot)}
+#cross{position:relative;aspect-ratio:1;width:min(100%,210px);justify-self:start;border-radius:50%;background:var(--bg);border:1px solid var(--line);touch-action:none}
+#cross i{position:absolute;width:32%;height:32%;background:var(--panel);border:1px solid var(--line);border-radius:10px;pointer-events:none}
+#cross [data-k=u]{left:34%;top:4%}#cross [data-k=d]{left:34%;bottom:4%}#cross [data-k=l]{left:4%;top:34%}#cross [data-k=r]{right:4%;top:34%}
+#cross i::after{content:"";position:absolute;inset:32%;background:var(--ink);clip-path:polygon(50% 10%,95% 90%,5% 90%)}
+#cross [data-k=d]::after{transform:rotate(180deg)}#cross [data-k=l]::after{transform:rotate(-90deg)}#cross [data-k=r]::after{transform:rotate(90deg)}
+#acts{position:relative;aspect-ratio:1;width:min(100%,210px);justify-self:end}
+#acts span{position:absolute;width:37%;height:37%;border-radius:50%;font-size:15px;min-height:0}
+#acts [data-b="6"]{left:31.5%;top:0}#acts [data-b="7"]{right:0;top:31.5%}#acts [data-b="15"]{left:31.5%;bottom:0}#acts [data-b="14"]{left:0;top:31.5%}
+#how{padding:36px 16px 56px}#how>div{max-width:760px;margin:auto}
+h2.next{margin-top:36px}dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;margin:0}dt{font-weight:600}dd{margin:0}
+#how p{max-width:66ch;color:var(--soft);margin:22px 0 0}
+@media(orientation:landscape) and (max-height:560px){
+#play{max-width:none;display:grid;grid-template-columns:minmax(120px,1fr) auto minmax(120px,1fr);gap:12px;align-items:center}
+#top{padding:4px 0}#screen{height:calc(100vh - 66px);max-width:none;grid-column:2;grid-row:1}
+#pad{display:contents}#pad .half{display:grid;gap:10px;touch-action:none}#pad span{min-height:40px}#cross,#acts{width:min(100%,calc(100vh - 190px));justify-self:center}#pad .half:first-child{grid-column:1;grid-row:1}#pad .half:last-child{grid-column:3;grid-row:1}
+}
+.half{display:grid;gap:12px;align-content:start}
+</style>
+</head>
+<body>
+<section id="stage">
+  <div id="top"><h1>SR388 test rooms</h1><div><button id="again" disabled>Start over</button><button id="full" disabled>Full screen</button></div></div>
+  <div id="play">
+    <div id="screen">
+      <canvas id="tv" width="256" height="224" aria-label="Game screen"></canvas>
+      <div id="gate">
+        <p>Open your own Japan/USA Super Metroid ROM, as .sfc, .smc or the .zip. It stays on this device.</p>
+        <input id="file" type="file"><label class="pick" for="file">Open the ROM</label>
+        <p id="problem" role="alert"></p>
+      </div>
+    </div>
+    <div id="pad">
+      <div class="half"><span data-b="5">Aim down</span><div id="cross"><i data-k="u"></i><i data-k="d"></i><i data-k="l"></i><i data-k="r"></i></div><span data-b="13">Missiles</span></div>
+      <div class="half"><span data-b="4">Aim up</span><div id="acts"><span data-b="6">Shoot</span><span data-b="7">Jump</span><span data-b="15">Dash</span><span data-b="14">Cancel</span></div><span data-b="12">Start</span></div>
+    </div>
+  </div>
+</section>
+<section id="how"><div>
+  <h2>Slide on the ice</h2>
+  <dl>
+    <dt>Slide</dt><dd>Run in the ice cave and let go of the direction. Samus glides on with her feet braced.</dd>
+    <dt>Brake</dt><dd>Hold the opposite direction to stop sooner.</dd>
+    <dt>Go on</dt><dd>Hold the same direction to run on at that speed. You can aim, shoot, duck or jump out of a slide.</dd>
+  </dl>
+  <h2 class="next">Hang from a ledge</h2>
+  <dl>
+    <dt>Catch</dt><dd>Jump at a ledge and keep holding towards it as you fall past its edge.</dd>
+    <dt>Climb</dt><dd>Press Jump, then hold towards the ledge.</dd>
+    <dt>Aim</dt><dd>Up, down and away, or the two aim buttons. Shoot works while you hang.</dd>
+    <dt>Leap</dt><dd>Hold away from the ledge and press Jump.</dd>
+    <dt>Let go</dt><dd>Press down.</dd>
+  </dl>
+  <h2 class="next">Roll on walls and ceilings</h2>
+  <dl>
+    <dt>Curl up</dt><dd>Press down twice.</dd>
+    <dt>Cling</dt><dd>Hold either aim button. The ball sticks to whatever it touches.</dd>
+    <dt>Roll</dt><dd>Hold a direction. Keep holding it to go on up the wall, along the ceiling and round corners.</dd>
+    <dt>Drop</dt><dd>Release the aim button, or press Jump.</dd>
+  </dl>
+  <p>The ice cave's exit at the bottom right leads to the lava cave. The Spider Ball lies there, on the far side of the lava. Take it up the shaft behind it, then along the ceiling and round the hanging rock to the energy tank. Each cave holds an energy tank and a missile pack. A one-eyed flyer waits behind the ice cave's top right doorway, past the energy tank. If it grabs you, press any buttons quickly to break free. You can shoot the icicles and the plants, but not the fireballs.</p>
+  <p>Keyboard: arrows, X jump, Z dash, S shoot, A cancel, Q aim down, W aim up, Shift missiles, Enter start.</p>
+  <p>A tribute to Metroid: SR388, the cancelled fan game by Von Richter and team. The art and the code of these rooms are new and use none of their files. The page runs the snes9x emulator.</p>
+</div></section>
+<script src="core.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const SIZE = 3145728, SHA1 = "da957f0d63d14cb441d215462904c4fa8519c613", FPS = 60.0988, START = 1 << 12;
+const DIR = { u: 1 << 11, d: 1 << 10, l: 1 << 9, r: 1 << 8 };
+const KEYS = { ArrowUp: DIR.u, ArrowDown: DIR.d, ArrowLeft: DIR.l, ArrowRight: DIR.r, x: 1 << 7, z: 1 << 15, s: 1 << 6, a: 1 << 14, q: 1 << 5, w: 1 << 4, Shift: 1 << 13, Enter: START };
+const tv = $("tv").getContext("2d"), touches = new Map(), keys = new Set(), one = new Uint16Array(1);
+let core, first, audio, due = 0, owed = 0, last = 0;
+
+const unpack = async (bytes, how) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(how))).arrayBuffer());
+const say = text => { $("problem").textContent = text; };
+
+async function data(name) {
+  const r = await fetch(name);
+  if (!r.ok) throw new Error(`${name} did not load (${r.status})`);
+  return Uint8Array.from(atob(await r.text()), c => c.charCodeAt(0));
+}
+
+// -- the ROM
+async function unzip(z) {
+  const v = new DataView(z.buffer, z.byteOffset, z.length);
+  let end = z.length - 22;
+  while (end >= 0 && v.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) return null;
+  for (let i = 0, at = v.getUint32(end + 16, true); i < v.getUint16(end + 10, true); i++) {
+    const how = v.getUint16(at + 10, true), size = v.getUint32(at + 20, true), full = v.getUint32(at + 24, true), local = v.getUint32(at + 42, true);
+    if (full === SIZE || full === SIZE + 512) {
+      const from = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true), part = z.subarray(from, from + size);
+      return how === 8 ? unpack(part, "deflate-raw") : part;
+    }
+    at += 46 + v.getUint16(at + 28, true) + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+  }
+  return null;
+}
+
+async function check(rom) {
+  if (rom[0] === 0x50 && rom[1] === 0x4b) rom = await unzip(rom) || rom;
+  if (rom.length === SIZE + 512) rom = rom.slice(512);
+  const sum = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", rom)), b => b.toString(16).padStart(2, "0")).join("");
+  if (sum !== SHA1) throw new Error("This is another game or version. The rooms need the unmodified Japan/USA ROM.");
+  return rom;
+}
+
+function patch(rom, ips) {
+  const out = new Uint8Array(0x400000);
+  out.set(rom);
+  for (let i = 5; String.fromCharCode(ips[i], ips[i + 1], ips[i + 2]) !== "EOF";) {
+    const at = ips[i] << 16 | ips[i + 1] << 8 | ips[i + 2], n = ips[i + 3] << 8 | ips[i + 4];
+    i += 5;
+    if (n) { out.set(ips.subarray(i, i + n), at); i += n; }
+    else { const k = ips[i] << 8 | ips[i + 1]; out.fill(ips[i + 2], at, at + k); i += 3; }
+  }
+  return out;
+}
+
+const shelf = () => new Promise((ok, no) => {
+  const r = indexedDB.open("icecave", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("rom");
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => no(r.error);
+});
+const kept = async rom => {
+  const db = await shelf();
+  return new Promise((ok, no) => {
+    const s = db.transaction("rom", rom ? "readwrite" : "readonly").objectStore("rom"), r = rom ? s.put(rom, "rom") : s.get("rom");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+};
+
+async function boot(rom) {
+  say("Starting the console");
+  const [wasm, ips] = await Promise.all([data("core.txt"), data("patch.txt")]);
+  const c = await Core.open(await unpack(wasm, "deflate"), patch(rom, ips));
+  // press Start through the menus until the first room is there
+  for (let f = 0; c.u16(0x998) !== 8; f++) {
+    if (f > 4000) throw new Error("The game did not start.");
+    one[0] = f > 200 && f % 40 < 4 ? START : 0;
+    c.play(one, false);
+    if (f % 60 === 0) await new Promise(r => setTimeout(r));
+  }
+  first = c.save();
+  core = c;
+  $("gate").hidden = true;
+  say("");
+  $("again").disabled = $("full").disabled = false;
+}
+
+// -- running
+const held = () => {
+  let b = 0;
+  for (const t of touches.values()) b |= t.bits;
+  for (const k of keys) b |= KEYS[k];
+  if ((b & 0x300) === 0x300) b &= ~0x300;
+  if ((b & 0xc00) === 0xc00) b &= ~0xc00;
+  return b;
+};
+
+function speak() {
+  const s = core.sound, n = s.length >> 1;
+  if (!n) return;
+  const b = audio.createBuffer(2, n, audio.sampleRate), l = b.getChannelData(0), r = b.getChannelData(1);
+  for (let i = 0; i < n; i++) { l[i] = s[2 * i] / 32768; r[i] = s[2 * i + 1] / 32768; }
+  const node = audio.createBufferSource();
+  node.buffer = b;
+  node.connect(audio.destination);
+  if (due < audio.currentTime) due = audio.currentTime + 0.03;
+  node.start(due);
+  due += n / audio.sampleRate;
+}
+
+function tick(t) {
+  requestAnimationFrame(tick);
+  if (!core) { last = t; return; }
+  one[0] = held();
+  let drawn = false;
+  if (audio?.state === "running") {
+    for (let i = 0; i < 4 && due < audio.currentTime + 0.05; i++) { core.play(one, true); speak(); drawn = true; }
+  } else {
+    owed = Math.min(owed + (last ? t - last : 0) / 1000 * FPS, 4);
+    for (; owed >= 1; owed--) { core.play(one, false); drawn = true; }
+  }
+  last = t;
+  if (!drawn) return;
+  const p = core.picture;
+  if (!p.width) return;
+  if (tv.canvas.width !== p.width || tv.canvas.height !== p.height) Object.assign(tv.canvas, { width: p.width, height: p.height });
+  tv.putImageData(new ImageData(p.data, p.width, p.height), 0, 0);
+}
+
+function wake() {
+  try { audio ??= new AudioContext({ sampleRate: 32040 }); audio.resume(); } catch { audio = null; }
+}
+
+// -- touch pad: every finger holds what is under it, and may slide
+function under(e) {
+  const c = $("cross").getBoundingClientRect(), x = (e.clientX - c.left) / c.width * 2 - 1, y = (e.clientY - c.top) / c.height * 2 - 1;
+  const t = touches.get(e.pointerId);
+  if (t ? t.cross : Math.hypot(x, y) < 1.15) {
+    let b = 0;
+    if (Math.hypot(x, y) > .22) {
+      const a = Math.atan2(y, x) / Math.PI * 180;
+      if (Math.abs(a) < 62) b |= DIR.r;
+      if (Math.abs(a) > 118) b |= DIR.l;
+      if (a > 28 && a < 152) b |= DIR.d;
+      if (a < -28 && a > -152) b |= DIR.u;
+    }
+    return { cross: true, bits: b };
+  }
+  const el = document.elementFromPoint(e.clientX, e.clientY)?.closest("#pad [data-b]");
+  return { cross: false, bits: el ? 1 << el.dataset.b : 0 };
+}
+function light() {
+  const b = held();
+  for (const e of document.querySelectorAll("#pad [data-b]")) e.classList.toggle("on", !!(b >> e.dataset.b & 1));
+  for (const e of document.querySelectorAll("#cross i")) e.classList.toggle("on", !!(b & DIR[e.dataset.k]));
+}
+const pad = $("pad");
+pad.addEventListener("pointerdown", e => { e.preventDefault(); wake(); try { pad.setPointerCapture(e.pointerId); } catch {} touches.set(e.pointerId, under(e)); light(); });
+pad.addEventListener("pointermove", e => { if (touches.has(e.pointerId)) { touches.set(e.pointerId, under(e)); light(); } });
+for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) pad.addEventListener(n, e => { touches.delete(e.pointerId); light(); });
+pad.addEventListener("contextmenu", e => e.preventDefault());
+
+const name = e => e.key.length === 1 ? e.key.toLowerCase() : e.key;
+addEventListener("keydown", e => { if (!core || !(name(e) in KEYS) || e.ctrlKey || e.metaKey || e.target.tagName === "BUTTON" && e.key === "Enter") return; e.preventDefault(); wake(); keys.add(name(e)); light(); });
+addEventListener("keyup", e => { keys.delete(name(e)); light(); });
+addEventListener("blur", () => { keys.clear(); touches.clear(); light(); });
+document.addEventListener("visibilitychange", () => { if (audio) document.hidden ? audio.suspend() : audio.resume(); });
+$("again").onclick = () => { core.load(first); wake(); };
+$("full").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("stage").requestFullscreen()).catch(() => {});
+$("file").onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  wake();
+  try {
+    const rom = await check(new Uint8Array(await f.arrayBuffer()));
+    kept(rom).catch(() => {});
+    await boot(rom);
+  } catch (err) { say(err.message); }
+  e.target.value = "";
+};
+requestAnimationFrame(tick);
+kept().then(rom => rom && boot(rom)).catch(() => say(""));
+}
+</script>
+</body>
+</html>

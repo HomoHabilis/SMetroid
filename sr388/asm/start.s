@@ -1,0 +1,38 @@
+; A new game starts in the ice cave, without the intro and Ceres.
+.a16
+.i16
+.segment "HOOK_NEW"             ; $82:EED9
+        jsl new_game | $820000
+        bra *+$12               ; to $82:EEEF
+.segment "HOOK_TILESET"         ; $82:DF02, was LDX $E7A7,Y
+        jsr tileset
+
+.segment "BANK82"
+new_game:
+        lda #5
+        sta $7ED914
+        lda #6                  ; loading game data
+        sta $0998
+        stz $079F
+        lda #START_STATION
+        sta $078B
+        lda #EQUIPMENT
+        sta $09A2
+        sta $09A4
+        lda #10
+        sta $09C6
+        sta $09C8
+        lda #0
+        sta $7FFE02
+        sta $7FFE20
+        sta $7FFE24
+        rtl
+
+; Tilesets from 29 on are ours
+tileset:
+        cpy #29*2
+        bcs :+
+        ldx $E7A7,y
+        rts
+:       ldx a:.loword(OUR_TILESETS - 29*2),y
+        rts
