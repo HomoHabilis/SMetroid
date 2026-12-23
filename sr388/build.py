@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image
 
 import art
+import terrain
 import lz
 import room
 
@@ -21,7 +22,7 @@ STATION, FIRST_TILESET = 2, 29
 EQUIPMENT = 0x1004                                      # morph ball, bombs
 FG_PAL, BG_PAL = 4, 5
 TILES = 0x280                                           # room for the area's own 8x8 tiles
-FG_TILES = 300                                          # as many as that for the foreground
+FG_TILES = {"ice": 370, "lava": 390, "metal": 340}        # as many as that for the foreground
 
 # name: (bank, address, room for bytes)
 SEGMENTS = {
@@ -29,7 +30,7 @@ SEGMENTS = {
     "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA3": (0xA3, 0xF311, 0xCC0), "BANKB3": (0xB3, 0xED77, 0x11C0),
 }
 # where data tables go
-FREE = {0x83: 0xAD66, 0x8F: 0xE99A, 0x92: 0xEDF4, 0xA0: 0xF7D3, 0xA1: 0xEBD1, 0xB4: 0xF4B8, 0xB8: 0x8000, **{b: 0x8000 for b in range(0xE0, 0xF0)}}
+FREE = {0x83: 0xAD66, 0x84: 0xEFD3, 0x8F: 0xE99A, 0x92: 0xEDF4, 0xA0: 0xF7D3, 0xA1: 0xEBD1, 0xB4: 0xF4B8, 0xB8: 0x8000, **{b: 0x8000 for b in range(0xE0, 0xF0)}}
 
 
 def pc(bank, addr):
@@ -93,15 +94,15 @@ def distinct(img):
 
 
 def reduce_tiles(img, light, budget):
-    """Replace 8x8 tiles by similar ones (light: brightness of each colour) until at most `budget` different ones are left."""
+    """Replace 8x8 tiles by similar ones (light: red, green and blue of each colour) until at most `budget` different ones are left."""
     h, wd = img.shape
     t = img.reshape(h // 8, 8, wd // 8, 8).swapaxes(1, 2).reshape(-1, 8, 8)
     uniq, index = np.unique(t.reshape(len(t), 64), axis=0, return_inverse=True)
     index = index.ravel()
     weight = np.bincount(index).astype(np.float32)
-    px = light[uniq].reshape(-1, 8, 8)
+    px = light[uniq].reshape(-1, 8, 8, 3)
     # compare slightly blurred tiles, so that the dither pattern does not count
-    b = np.pad(px, ((0, 0), (1, 1), (1, 1)), "edge")
+    b = np.pad(px, ((0, 0), (1, 1), (1, 1), (0, 0)), "edge")
     blur = sum(b[:, y:y + 8, x:x + 8] for y in range(3) for x in range(3)) / 9
     f = np.concatenate([blur.reshape(len(px), -1), px.reshape(len(px), -1) * .35], 1)
     d = ((f[:, None] - f[None]) ** 2).sum(-1)
@@ -144,22 +145,25 @@ def assemble(rom, symbols):
 def draw_room(r):
     draw_fg, fg_pal, draw_bg, bg_pal = art.LOOKS[r.look]
     fg, bg = draw_fg(r), draw_bg()
-    light = fg_pal.astype(np.float32).mean(1)
+    extra = art.metal.hatch() if r.look == "metal" else []
+    if extra:                                           # further pictures, drawn by a block that changes
+        fg = np.vstack([fg, np.hstack(extra)])
+    light = fg_pal.astype(np.float32)
     light[0] = -150                                     # outlines matter most
-    budget = FG_TILES
+    most = budget = FG_TILES[r.look]
     while True:
         few = reduce_tiles(fg, light, budget)
-        if distinct(few) <= FG_TILES:
+        if distinct(few) <= most:
             fg = few
             break
-        budget += FG_TILES - distinct(few)
+        budget += most - distinct(few)
     tiles = Tiles()
     tiles.get(np.zeros((8, 8), np.uint8))
 
     # foreground: 16x16 blocks, numbered from 0x100
     blocks, table = {}, bytearray()
-    level = bytearray()
-    for y in range(r.H):
+    level, more = bytearray(), []
+    for y in range(fg.shape[0] // 16):
         for x in range(r.W):
             a = fg[y * 16:y * 16 + 16, x * 16:x * 16 + 16]
             if not a.any():
@@ -172,7 +176,11 @@ def draw_room(r):
                         for c in (0, 8):
                             table += w(tiles.get(a[q:q + 8, c:c + 8]) | FG_PAL << 10)
                 n = blocks[k]
-            level += w(n | int(r.t[y, x]) << 12)
+            if y < r.H:
+                level += w(n | int(r.t[y, x]) << 12)
+            else:
+                more.append(n)
+    r.extra = np.array(more, int).reshape(-1, r.W)
     level = w(len(level)) + level + r.b.tobytes()
     n_fg = len(tiles.list)
     assert len(blocks) <= 0x300, (n_fg, len(blocks))
@@ -180,7 +188,7 @@ def draw_room(r):
     # background: 64 x 32 tiles, simplified to fit the space that is left
     budget = TILES - n_fg
     while True:
-        small = reduce_tiles(bg, bg_pal.astype(np.float32).mean(1), budget)
+        small = reduce_tiles(bg, bg_pal.astype(np.float32), budget)
         if distinct(small) <= TILES - n_fg:
             break
         budget -= 8
@@ -189,11 +197,12 @@ def draw_room(r):
         for x in range(0, 512, 8):
             maps[x // 256].extend(w(tiles.get(small[y:y + 8, x:x + 8]) | BG_PAL << 10))
     print(f"{r.name}: {n_fg} foreground tiles, {len(tiles.list) - n_fg} background tiles, {len(blocks)} blocks")
+    fg = fg[:r.H * 16]
     view = np.where((fg > 0)[..., None], fg_pal[fg], np.tile(bg_pal[small], (2, 2, 1))[:r.H * 16, :r.W * 16])
     return level, b"".join(map(art.to_4bpp, tiles.list)), bytes(table), bytes(maps[0] + maps[1]), view
 
 
-IN_B3 = {"watch_init", "orb_init", "hatch_init"}      # the code of the others is in bank $A3
+IN_B3 = {"watch_init", "orb_init"}      # the code of the others is in bank $A3
 # kind: picture, colours, health, damage, half width, half height, sound when hurt, properties, header entries for the code
 ENEMIES = {
     "icicle": (art.icicle, art.ICE, 10, 15, 5, 14, 0x21, 0x2800, "icicle_init", "icicle_main", 0x802D),
@@ -201,7 +210,6 @@ ENEMIES = {
     "fire": (art.fire, art.FIRE, 20, 20, 6, 5, 0x21, 0x2D00, "fire_init", "fire_main", 0x804C),
     "watcher": (art.watcher_sheet, art.WATCHER, 11000, 20, 20, 22, 0x59, 0x2800, "watch_init", "watch_main", 0x802D, "watch_touch"),
     "orb": (art.orb, art.ORB, 20, 15, 5, 5, 0x21, 0x2D00, "orb_init", "orb_main", "orb_shot"),
-    "hatch": (art.hatch, art.WATCHER, 20, 0, 8, 32, 0x21, 0x2C00, "hatch_init", "hatch_main", 0x804C),
 }
 
 
@@ -228,12 +236,32 @@ def add_enemies(rom, labels):
     return ids
 
 
+def add_hatch(rom, blocks):
+    """The hatch of the flyer's chamber: two objects of the room (one shuts it, one opens it) that draw 2 x 4 blocks
+    in steps. blocks: numbers of the blocks of all steps side by side."""
+    def step(n, solid):
+        b = blocks[:, n * 2:n * 2 + 2] if n >= 0 else np.full((4, 2), 0xFF)
+        kind = 0x8000 if solid else 0
+        return rom.add(0x84, w(0x8004, *(int(v) | kind for v in b[:, 0])) + bytes([1, 0]) + w(0x8004, *(int(v) | kind for v in b[:, 1])) + w(0))
+    draw = [step(n, True) for n in range(blocks.shape[1] // 2)]
+    air = step(-1, False)
+    out = []
+    for steps, times in ((draw, (3, 3, 3, 3, 14, 4, 4, 1)), (draw[::-1] + [air], (4, 4, 4, 14, 4, 4, 4, 4, 1))):
+        steps = rom.add(0x84, b"".join(w(t, d) for t, d in zip(times, steps)) + w(0x86BC))
+        out.append(rom.add(0x84, w(rts(rom), steps)))
+    return out
+
+
+def rts(rom):
+    return rom.add(0x84, b"\x60")
+
+
 def add_moves(rom):
     """Pictures and arrangement of the arm on a ledge and of the ice slide, see asm/hang.s and slide.s."""
-    legs = b""
-    for deep in (False, True):
-        a = art.skier(deep)
-        legs += rom.far(art.sheet_4bpp(np.hstack([a[:16], a[16:]]))) + w(0x100, 0x100)
+    steps = b""
+    for joints, body in zip(art.SLIDE, art.SLIDE_BODY):
+        a = art.skier(joints)
+        steps += rom.far(art.sheet_4bpp(np.hstack([a[:16], a[16:]]))) + w(0x100, 0x100) + w(*(v & 0xFFFF for v in body)) + b"\0"
 
     def sprite(x, y, tile, big=0):
         return w(big | x & 0x1FF) + bytes([y & 0xFF]) + w(tile)
@@ -249,8 +277,8 @@ def add_moves(rom):
             for x, y, picture in art.chips(t):
                 chip_maps += sprite(x - 4 if side == 1 else -x - 4, y, 0x2020 + picture + (0x4000 if side < 0 else 0))
     # walls, background and flyer under four strengths of the red light
-    alarm = b"".join(art.bgr15(art.alarm(p, step)) for step in range(4) for p in (art.METAL, art.DUCTS, art.WATCHER))
-    return {k: rom.add(0x92, v) for k, v in dict(ALARM=alarm, ARM_TILES=art.sheet_4bpp(art.arm()), ARM_MAPS=arm_maps, LEGS=legs, LEG_MAPS=leg_maps, CHIP_MAPS=chip_maps,
+    alarm = b"".join(art.bgr15(art.alarm(p, step)) for step in range(4) for p in (art.METAL, art.metal.BACK, art.WATCHER))
+    return {k: rom.add(0x92, v) for k, v in dict(ALARM=alarm, ARM_TILES=art.sheet_4bpp(art.arm()), ARM_MAPS=arm_maps, SLIDE_STEPS=steps, LEG_MAPS=leg_maps, CHIP_MAPS=chip_maps,
                                                  CHIP_TILES=art.sheet_4bpp(art.snow())).items()}
 
 
@@ -270,11 +298,12 @@ def build(src):
         at = {k: rom.far(lz.compress(v)) for k, v in dict(level=level, gfx=gfx, table=table, map=bgmap, pal=pal).items()}
         data[r.name] = at
         tilesets.append(rom.add(0x8F, at["table"] + at["gfx"] + at["pal"]))
+    shut, opened = add_hatch(rom, rooms["den"].extra)
     # the Spring Ball becomes the Spider Ball, see asm/spider.s
     text = "SPIDERBALL HOLD AIM"
     rom.put(0x85, 0x8CFF + 2 * 6, w(*(0x28E0 + ord(c) - 65 if c != " " else 0x284E for c in text)))
     labels = assemble(rom, dict(OUR_TILESETS=rom.add(0x8F, w(*tilesets)), START_STATION=STATION, EQUIPMENT=EQUIPMENT,
-                                ICE_ROOMS=sum(1 << n for n, r in enumerate(rooms.values()) if r.slippery), **add_moves(rom)))
+                                HATCH_SHUT=shut, HATCH_OPEN=opened, ICE_ROOMS=sum(1 << n for n, r in enumerate(rooms.values()) if r.slippery), **add_moves(rom)))
     kinds = add_enemies(rom, labels)
 
     # rooms and doors point at each other: fix the places first
@@ -287,9 +316,14 @@ def build(src):
         doors = [rom.add(0x83, w(where[to]) + bytes([0, side == "left", 0x2E if side == "left" else 1, ty * 16 + 6, tx, ty])
                          + w(0x8000, 0)) for to, side, _, tx, ty in r.doors]
         rom.put(0x8F, r.door_list, w(*doors))
-        mobs = [(kinds[k], int(x * 16), int(y * 16), 0, ENEMIES[k][7], 0, *(tuple(p) + (0, 0))[:2]) for k, x, y, *p in r.enemies]
+        spots = [(k, int(x * 16), int(y * 16), *p) for k, x, y, *p in r.enemies]
+        if r.look == "ice":                             # the falling icicles grow out of the drawn ceiling
+            rows = iter(terrain.roots(r))
+            spots = [(k, *(lambda a: (a[0], a[1] + 21))(next(rows)), *p) if k == "icicle" else (k, x, y, *p) for k, x, y, *p in spots]
+        mobs = [(kinds[k], x, y, 0, ENEMIES[k][7], 0, *(tuple(p) + (0, 0))[:2]) for k, x, y, *p in spots]
         enemies = rom.add(0xA1, b"".join(w(*m) for m in mobs) + b"\xff\xff\x00")
         used = list(dict.fromkeys(k for k, *_ in r.enemies))
+        assert sum(len(art.sheet_4bpp(ENEMIES[k][0]())) for k in used) <= 0x2000, "too many pictures of enemies"
         enemy_set = rom.add(0xB4, b"".join(w(kinds[k], i + 1) for i, k in enumerate(used)) + b"\xff\xff")
         plms = rom.add(0x8F, b"".join(w(p, x | y << 8, first_item + i) for i, (x, y, p) in enumerate(r.items)) + w(0))
         first_item += len(r.items)

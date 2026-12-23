@@ -1,6 +1,6 @@
 ; The one-eyed flyer. It hovers over Samus, throws balls of energy, and swoops down to grab her; she shakes
-; herself free by pressing buttons. The three enemies after it in the room's list are its energy balls, the
-; fourth is the hatch that shuts her in. Once beaten it stays away.
+; herself free by pressing buttons. The three enemies after it in the room's list are its energy balls.
+; A hatch shuts her in, see build.py. Once beaten it stays away.
 index   = $0E54
 e_x     = $0F7A
 e_xs    = $0F7C
@@ -18,7 +18,6 @@ vy      = $0FAE
 turn    = $0FB0                 ; which attack is next
 effort  = $0FB2                 ; how much she has struggled
 NEXT    = $40
-HATCH   = $100
 
 s_x     = $0AF6
 s_y     = $0AFA
@@ -32,7 +31,7 @@ PITCH   = 34                    ; Samus hangs this far below it
 .a16
 .i16
 .segment "BANKB3"
-.export watch_init, watch_main, watch_touch, orb_init, orb_main, orb_shot, hatch_init, hatch_main
+.export watch_init, watch_main, watch_touch, orb_init, orb_main, orb_shot
 
 .macro show list
         lda #.loword(list)
@@ -101,7 +100,12 @@ asleep: lda s_x
         bcc gone
         lda #1
         sta state,x
-        sta state+HATCH,x       ; shut the hatch
+        jsl $8483D7             ; shut the hatch
+        .byte 1, 6
+        .word HATCH_SHUT
+        lda #$0008
+        jsl $80914D
+        ldx index
         lda #110
         sta count,x
 gone:   rtl
@@ -415,8 +419,11 @@ dying:  dec count,x
         dey
         bpl @drop
         ldx index
-        lda #2
-        sta state+HATCH,x       ; and the hatch opens
+        jsl $8483D7             ; and the hatch opens
+        .byte 1, 6
+        .word HATCH_OPEN
+        lda #$0007
+        jsl $80914D
         lda #3
         jsl $808FC1
         rtl
@@ -676,46 +683,13 @@ out:    ldx index
         show fizzle
 done:   rtl
 
-; ---- the hatch: 0 open, 1 shut it, 2 open it, 3 shut
-hatch_init:
-        ldx index
-        stz state,x
-        show nothing
-        rtl
-hatch_main:
-        ldx index
-        lda state,x
-        cmp #1
-        beq @shut
-        cmp #2
-        bne done
-        stz state,x
-        show opening
-        lda #$0007
-        ldy #$00FF              ; air
-        bra @blocks
-@shut:  lda #3
-        sta state,x
-        show shutting
-        lda #$0008
-        ldy #$80FF              ; solid
-@blocks:
-        phy
-        jsl $80914D
-        pla
-        sta $7F0002 + 2*(6*16+1)
-        sta $7F0002 + 2*(7*16+1)
-        sta $7F0002 + 2*(8*16+1)
-        sta $7F0002 + 2*(9*16+1)
-        rtl
-
-open:   .word $0008, .loword(m_watch0), $0008, .loword(m_watch1), $80ED, .loword(open)
-closed: .word $0005, .loword(m_watch2), $0005, .loword(m_watch3), $80ED, .loword(closed)
+open:   .word $0006, .loword(m_watch0), $0005, .loword(m_watch1), $0007, .loword(m_watch2), $0005, .loword(m_watch1)
+        .word $80ED, .loword(open)
+closed: .word $0004, .loword(m_watch3), $0003, .loword(m_watch4), $0004, .loword(m_watch5), $0003, .loword(m_watch4)
+        .word $80ED, .loword(closed)
 nothing: .word $0010, .loword(m_none), $812F
 orb:    .word $0004, .loword(m_orb0), $0004, .loword(m_orb1), $80ED, .loword(orb)
 fizzle: .word $0004, .loword(m_orb2), $0004, .loword(m_orb3), $0004, .loword(m_orb4), $0001, .loword(m_none), $812F
-shutting: .word $0006, .loword(m_hatch0), $0006, .loword(m_hatch1), $0001, .loword(m_hatch2), $812F
-opening:  .word $0006, .loword(m_hatch1), $0006, .loword(m_hatch0), $0001, .loword(m_none), $812F
 
 .macro  big xo, yo, tile, flip
         .word $8000 | ((xo) & $1FF)
@@ -728,17 +702,4 @@ m_none: .word 0
         .word 1
         big -8, -8, i*2, 0
 .endrepeat
-m_hatch0: .word 2               ; two leaves of 32 pixels come together
-        big -8, -32, $02, 0
-        big -8, 16, $02, $8000
-m_hatch1: .word 4
-        big -8, -32, $00, 0
-        big -8, -20, $02, 0
-        big -8, 16, $00, $8000
-        big -8, 4, $02, $8000
-m_hatch2: .word 4
-        big -8, -32, $00, 0
-        big -8, -16, $02, 0
-        big -8, 16, $00, $8000
-        big -8, 0, $02, $8000
 .include "watcher.inc"

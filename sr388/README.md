@@ -1,7 +1,7 @@
 # SR388 tribute
 
 A Super Metroid hack inspired by *Metroid: SR388*, the cancelled PC fan game by Von Richter (ProjectLeaderGuy)
-and team. The graphics are drawn by `art.py` and the code is written from scratch: nothing of theirs is used,
+and team. The graphics are drawn by our Python code (Samus on the ice keeps the game's own upper body) and the code is written from scratch: nothing of theirs is used,
 and no ROM is included. So far there are three test rooms: an ice cave, a lava cave and the
 chamber of a miniboss. A new game starts in the ice cave.
 
@@ -10,7 +10,7 @@ chamber of a miniboss. A new game starts in the ice cave.
 ## New in the engine
 
 - **Sliding on ice** (`asm/slide.s`): in rooms marked `slippery`, Samus glides on when she stops running or lands at
-  speed, feet braced like a skier. Holding back brakes, holding on runs on at the same speed, uphill slows her sooner.
+  speed, knees bent. Holding back swings both feet across like a skier and brakes, holding on runs on at the same speed, uphill slows her sooner.
 - **Ledge hanging** (`asm/hang.s`): Samus catches a ledge when she falls past its edge while holding towards it.
   Up, down and away, or the aim buttons aim, and she can fire. Jump climbs, away + Jump leaps off, down lets go.
 - **Spider Ball** (`asm/spider.s`): while an aim button is held, the morph ball clings to floors, walls, ceilings and
@@ -28,8 +28,8 @@ chamber of a miniboss. A new game starts in the ice cave.
     apt install cc65 && pip install numpy pillow
     python3 sr388/build.py ROM.sfc OUTDIR          # sr388.sfc, sr388.ips, a picture of each room
 
-`room.py` holds each room's collision map, doors, items and enemies. `art.py` draws the tiles to fit whatever shape it
-describes.
+`room.py` holds each room's collision map, doors, items and enemies. The pictures are drawn to fit whatever shape it
+describes: `terrain.py` ice and rock, `metal.py` the chamber and its hatch, `flyer.py` the miniboss, `art.py` the rest.
 
 `play/` is a web page with touch buttons that patches and runs the player's own ROM. After `engine/build.sh` and
 `player/build.sh`, `play/pack.sh sr388/sr388.ips OUTDIR` collects its files.

@@ -20,13 +20,14 @@ oam_y           = $0B06
 glide           = $7FFE20       ; speed kept, in 1/256 pixels
 glide_dir       = $7FFE22       ; low byte of "facing" when it was gained
 sliding         = $7FFE24       ; 0 no, 1 gliding, 2 braking
+turned          = $7FFE26       ; how far she is into the stance: 0 not, 6 gliding, 16 braking
 
 START           = $0100         ; slower than this she just stops
 FASTEST         = $0400
-STANCE          = $0090         ; feet come together again below this
+STANCE          = $00C0         ; feet come together again below this
 STOP            = $0040
 FRICTION        = $0012
-BRAKE           = $002C
+BRAKE           = $0022
 
 .import set_pose, send, put
 .export slide_try, slide_stop
@@ -109,13 +110,7 @@ slide_try:
         rts
 :       cpx #14                 ; turning back on ice is braking: keep facing ahead until slow
         bne :++
-        lda glide_dir
-        lsr a
-        lsr a                   ; 2 right, 1 left
-        eor #3
-        jsr set_pose
-        lda #$E90E              ; the buttons wait
-        sta input_handler
+        jsr ahead
 :       lda #1
         sta sliding
         bra @move
@@ -126,6 +121,11 @@ slide_try:
         jmp slide_stop
 
 @active:
+        cpx #14                 ; back is pressed while she glides: brake
+        bne :+
+        jsr ahead
+        bra @move
+:
         cpx #0
         beq @move
         cpx #5                  ; crouching slides too
@@ -170,10 +170,19 @@ slide_try:
         lda #1
         sta $0B02
         jsr $93B1               ; move right, stopping at walls and following slopes
-        bra :++
+        bra @moved
+:       lda $12                 ; this one wants a negative distance
+        eor #$FFFF
+        sta $12
+        lda $14
+        eor #$FFFF
+        inc a
+        sta $14
+        bne :+
+        inc $12
 :       stz $0B02
         jsr $9350
-:       lda glide               ; stay on ground that falls away
+@moved: lda glide               ; stay on ground that falls away
         xba
         and #$00FF
         inc a
@@ -235,6 +244,7 @@ slide_stop:
         lda #0
         sta sliding
         sta glide
+        sta turned
         lda #$E90E
         cmp input_handler
         bne :+
@@ -247,6 +257,16 @@ slide_stop:
         sta draw_handler
 :       rts
 
+ahead:                          ; face the way she glides
+        lda glide_dir
+        lsr a
+        lsr a                   ; 2 right, 1 left
+        eor #3
+        jsr set_pose
+        lda #$E90E              ; the buttons wait
+        sta input_handler
+        rts
+
 ; ---- the stance: her upper body over braced legs, with chips of ice flying.
 ; The pictures of the legs, the chips and their arrangement come from build.py, bank $92.
 slide_draw:
@@ -255,8 +275,7 @@ slide_draw:
         lda move_type
         and #$00FF
         bne @plain
-        lda glide
-        cmp #STANCE
+        jsl $B30000 + slide_turn
         bcs @stance
 @plain: jsr $EB52
         plp
@@ -278,52 +297,52 @@ slide_draw:
         pha
         lda frame
         pha
-        ldy #0                  ; how much lower the upper body is
+        jsl $B30000 + slide_step
+        pha
         lda held                ; aiming or shooting: as the game draws it
         and btn_shot
         bne @asis
         lda pose
         cmp #3
         bcs @asis
-        lda sliding
-        lsr a
-        beq :+
-        ldy #3
-:       lda facing
+        lda facing
         and #$0004
         lsr a
         lsr a
         clc
-        adc #$0053              ; twisted, looking over the shoulder
+        adc #$0053
         sta pose
+        asl a
+        tax
         stz frame
+        jsr $8C1F               ; place on the screen
+        lda 1,s
+        tax
+        jsl $B30000 + slide_body
         bra @body
 @asis:  jsr $C663               ; the cannon
-        ldy #0
-@body:  phy
+        lda pose
+        asl a
+        tax
+        jsr $8C1F
+        ldx oam_x
+        ldy oam_y
+@body:  phx
+        phy
         jsl $928000             ; pictures of both halves
         lda pose
         asl a
         tax
-        phx
-        jsr $8C1F               ; place on the screen
-        plx
         lda $929263,x
         clc
         adc frame
-        pha
-        lda oam_y
-        clc
-        adc 3,s
-        tay
-        ldx oam_x
-        pla
-        jsl $8189AE
-        ldy #.loword(LEGS)
+        ply
         plx
-        beq :+
-        ldy #.loword(LEGS + 7)
-:       sty $0721               ; other legs
+        jsl $8189AE
+        pla
+        clc
+        adc #.loword(SLIDE_STEPS)
+        sta $0721               ; other legs
         pla
         sta frame
         pla
@@ -357,3 +376,89 @@ chips:  ldy #.loword(CHIP_TILES)
         tay
         lda #$0200
         jmp put
+
+; These two only count, so they live where there is room.
+.segment "BANKB3"
+slide_turn:                     ; carry: draw the stance
+        lda glide               ; go one step towards the stance for this moment
+        cmp #STANCE
+        bcs :+
+        lda turned
+        sbc #1                  ; two back, the carry is clear
+        beq @none
+        bmi @none
+        bra @step
+:       lda sliding
+        lsr a
+        lda #6
+        bcs :+
+        lda #16
+:       cmp turned
+        beq @yes
+        lda turned
+        bcc :+
+        inc a
+        bra @step
+:       dec a
+@step:  sta turned
+@yes:   sec
+        rtl
+@none:  clc
+        rtl
+
+slide_step:                     ; A: place of the picture in SLIDE_STEPS
+        lda turned              ; which picture: 3 to 6 and 11 to 14 repeat
+        lsr a
+        cmp #3
+        bcc @one
+        bne :+
+        lda clock
+        lsr a
+        lsr a
+        lsr a
+        and #3
+        clc
+        adc #3
+        bra @one
+:       clc
+        adc #3
+        cmp #11
+        bcc @one
+        lda clock
+        lsr a
+        and #3
+        clc
+        adc #11
+@one:   asl a
+        asl a
+        asl a                   ; 16 bytes each: 7 for the legs, then pose, frame, x and y of the upper body
+        asl a
+        rtl
+
+slide_body:                     ; her upper body for picture X: sets pose and frame, X and Y: place on the screen
+        lda f:$920000 + SLIDE_STEPS + 9,x
+        sta frame
+        lda facing              ; the poses for the left follow those for the right
+        and #$0004
+        lsr a
+        lsr a
+        clc
+        adc f:$920000 + SLIDE_STEPS + 7,x
+        sta pose
+        lda facing
+        bit #$0004
+        beq :+
+        lda oam_x
+        sec
+        sbc f:$920000 + SLIDE_STEPS + 11,x
+        bra :++
+:       lda oam_x
+        clc
+        adc f:$920000 + SLIDE_STEPS + 11,x
+:       pha
+        lda oam_y
+        clc
+        adc f:$920000 + SLIDE_STEPS + 13,x
+        tay
+        plx
+        rtl

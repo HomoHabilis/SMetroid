@@ -162,13 +162,13 @@ def lava_cave():
 
 
 def den():
-    """The one-eyed flyer's chamber, one screen. The hatch is on the left."""
+    """The one-eyed flyer's chamber, one screen. The hatch on the left is drawn by build.py."""
     ball = ("orb", 8, 4)
     r = Room("den", "metal", 1, 1, (0x2A, 5), (3, 0), items=[],
-             enemies=[("watcher", 8, 4.5), ball, ball, ball, ("hatch", 1.5, 8)],
+             enemies=[("watcher", 8, 4.5), ball, ball, ball],
              doors=[("ice", "left", 0, 2, 0)], still=True)
-    r.air(2, 3, 14, 13)
-    r.air(0, 6, 2, 10)
+    r.air(3, 3, 14, 13)
+    r.air(0, 6, 3, 10)
     r.solid(2, 10, 4, 13)
     r.slope(4, 10, DOWN)
     r.slope(4, 11, FULL, DOWN)
