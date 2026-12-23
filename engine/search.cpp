@@ -36,7 +36,7 @@ enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STA
 enum Act { AC_RUN, AC_JUMP, AC_SHOOT, AC_AIM, AC_WALLJUMP, AC_MORPH, AC_UNMORPH, AC_BOMB, AC_WEAPON, AC_IDLE,
            AC_ELEVATOR, AC_GRAPPLE, AC_LONGRUN, AC_REJUMP, AC_SPARK, AC_FIGHT, AC_N };
 const int MAXSEG = 24;
-const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa, CLIMB = 0xfff9, LEAP = 0xfff8;  // plans that are worked out while playing
+const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa, CLIMB = 0xfff9, LEAP = 0xfff8, CHARGE = 0xfff7;  // plans that are worked out while playing
 }  // namespace
 
 extern "C" struct Params {
@@ -387,6 +387,7 @@ float heuristic(uint64_t th) {
   float jump = u16(0x9a2) & 0x100 ? 10 : 5, gain = 0;
   if (mt == 4 || mt == 8 || mt == 0x11 || mt == 7 || mt == 9 || mt == 0x12 || mt == 0x13) gain = rising ? 2 : 0;
   else if (!air || ((mt == 3 || mt == 0x14) && wall_near(x, y))) gain = jump;
+  if (air && !rising && (mt == 3 || mt == 0x14) && u16(0x9a2) & 0x200) gain = jump;  // Space Jump: up again from here
   bool wet = ty > liquid_row();
   if (wet) gain = std::min(gain, 3.0f);
   if (rising && !wet) {
@@ -411,6 +412,17 @@ float heuristic(uint64_t th) {
   return best - 0.75f * ups;
 }
 
+// Type of the block a tile belongs to: the other parts of large blocks and door caps refer to one corner.
+int block_type(int i, int w, int n) {
+  for (int hop = 0; hop < 8; hop++) {
+    int t = W[0x10002 + 2 * i + 1] >> 4, b = (int8_t)W[0x16402 + i];
+    int k = t == 5 ? i + b : t == 0xd ? i + b * w : i;
+    if (k == i || k < 0 || k >= n) return t;
+    i = k;
+  }
+  return 5;
+}
+
 // Which way the distance map points from here, used to favour fitting macros.
 struct Hint { int dx = 0, dy = 0; bool tight = false, shot = false; int sx = 0, sy = 0; } hint;  // sx, sy: tiles to a block to shoot
 void update_hint(uint64_t th) {
@@ -427,7 +439,7 @@ void update_hint(uint64_t th) {
   for (int k = 0; k < 11; k++) {
     int i = y * m.w + x, bx = x, by = y;
     if (k < 4) hint.tight |= m.tight[i];
-    if (int t = W[0x10002 + 2 * i + 1] >> 4; !hint.shot && k && (t == 0xc || (t == 5 && W[0x16402 + i] && W[0x10002 + 2 * (i - 1) + 1] >> 4 == 0xc)))
+    if (!hint.shot && k && block_type(i, m.w, m.w * m.h) == 0xc)
       hint.shot = true, hint.sx = x - x0, hint.sy = y - y0;
     if (x > 0 && m.d[i - 1] < m.d[by * m.w + bx]) bx = x - 1, by = y;
     if (x < m.w - 1 && m.d[i + 1] < m.d[by * m.w + bx]) bx = x + 1, by = y;
@@ -697,7 +709,7 @@ struct Plan {
   Seg s[MAXSEG];
   int n = 0;
   void add(int btn, int len) {
-    if (len > 0 && n && s[n - 1].btn == btn && btn < LEAP) s[n - 1].n += len;
+    if (len > 0 && n && s[n - 1].btn == btn && btn < CHARGE) s[n - 1].n += len;
     else if (len > 0 && n < MAXSEG) s[n++] = {(uint16_t)btn, (uint16_t)len};
   }
 };
@@ -929,6 +941,7 @@ void make_macro(Plan &p) {
       break;
     }
     case AC_LONGRUN: {
+      if (eq & 0x2000 && rng.chance(0.4f)) { p.add(CHARGE, 1); break; }
       int r = pick_dir(0) | B;
       p.add(r, rng.range(20, eq & 0x2000 ? 140 : 90));
       if (rng.chance(0.4f)) { p.add(r | A, rng.range(3, 30)); p.add(r, rng.range(1, 30)); }
@@ -1318,6 +1331,20 @@ Status fly(Plan &done) {
   return r;
 }
 
+// Build up the speed boost over a short distance: it grows whenever the running animation starts again with the
+// run button held, so Samus holds it at just those moments and stays slow until then.
+Status charge(Plan &done) {
+  Status r = RUNNING;
+  int d = pick_dir(0), hold = u16(0xcd0) && !u16(0x9d2) ? X : 0, x = s16(0xaf6), still = 0;
+  auto step = [&](int btn) { sm_step(btn, 1, 0), r = status(), done.add(btn, 1); };
+  for (int k = 0; k < 160 && r == RUNNING && !u16(0xb36) && (u8(0xb3f) & 7) < 4 && still < 24; k++) {
+    step(d | hold | (u16(0xa96) == 9 && u16(0xa94) <= 2 ? B : 0));
+    still = s16(0xaf6) == x ? still + 1 : 0, x = s16(0xaf6);
+  }
+  for (int k = (u8(0xb3f) & 7) < 4 ? 0 : rng.range(1, 60); k > 0 && r == RUNNING; k--) step(d | hold | B);
+  return r;
+}
+
 // Wall jump up one wall, over and over: away from it, jump, and back to it, each time as the rise ends.
 Status climb(Plan &done) {
   Status r = RUNNING;
@@ -1509,8 +1536,8 @@ void worker(int idx, double t0) {
           if ((r = status()) != RUNNING) break;
         }
       }
-      if (p.n && p.s[0].btn >= LEAP && p.s[0].btn != SWITCH) {
-        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : p.s[0].btn == CLIMB ? climb(done) : p.s[0].btn == LEAP ? leap(done) : fly(done);
+      if (p.n && p.s[0].btn >= CHARGE && p.s[0].btn != SWITCH) {
+        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : p.s[0].btn == CLIMB ? climb(done) : p.s[0].btn == LEAP ? leap(done) : p.s[0].btn == CHARGE ? charge(done) : fly(done);
         p.n = 0;
         for (int i = 0; i < done.n; i++) frames += done.s[i].n, ran += done.s[i].n;
       }

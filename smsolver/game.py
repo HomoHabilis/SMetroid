@@ -103,7 +103,8 @@ class Game(Emu):
 
     def runways(self, shortest=16):
         """Long stretches of floor in this room, longest first: (tiles, way to run, [(x, y) of each tile, start
-        first], blocks to break first). Blocks that a boosted run breaks by itself do not count."""
+        first], blocks to break first). Blocks that a boosted run breaks by itself do not count.
+        Small pits on the way are hopped over: self.pits has the (way, x) where they begin."""
         t, bts = (v.copy() for v in self.tiles())
         h, w = t.shape
         for _ in range(3):  # the other parts of a larger block refer to its first tile
@@ -118,21 +119,36 @@ class Game(Emu):
         slope = t == 1
         stand = np.zeros((h, w), bool)  # room for Samus with her feet in this tile
         stand[2:-1] = (free | slope)[2:-1] & free[1:-2] & (free | slope)[:-3] & (~free[3:] | slope[2:-1])
-        out = []
+        out, self.pits = [], set()
+        clear = free | slope
         for way in (1, -1):
             length = np.zeros((h, w), int)
-            follow = np.zeros((h, w), int)
+            follow, hops = np.zeros((h, w), int), {}
             for x in range(w - 2, -1, -1) if way > 0 else range(1, w):
                 for y in np.nonzero(stand[:, x])[0]:
                     near = [(length[v, x + way] + 1, v) for v in (y, y - 1, y + 1) if 0 <= v < h and stand[v, x + way]]
+                    if not near:
+                        for k in range(3, 7):
+                            u = x + k * way
+                            land = [v for v in (y, y - 1, y + 1) if 0 <= u < w and 0 <= v < h and stand[v, u]]
+                            if land and length[land[0], u] > 1 and all(clear[y - 4:y + 1, x + j * way].all() for j in range(k + 1)):
+                                hops[y, x] = k, land[0]
+                                near = [(length[land[0], u] + k, y)]
+                                break
                     length[y, x], follow[y, x] = max(near, key=lambda n: n[0]) if near else (1, y)
             for y, x in zip(*np.nonzero(length >= shortest)):
                 if any(0 <= v < h and 0 <= x - way < w and stand[v, x - way] and follow[v, x - way] == y for v in (y - 1, y, y + 1)):
                     continue  # part of a longer one
                 path, v, u = [], y, x
-                for _ in range(length[y, x]):
+                while len(path) < length[y, x]:
                     path.append((int(u), int(v)))
-                    v, u = follow[v, u], u + way
+                    if (v, u) in hops:
+                        k, to = hops[v, u]
+                        self.pits.add((way, int(u)))
+                        path += [(int(u + j * way), int(v)) for j in range(1, k)]
+                        v, u = to, u + k * way
+                    else:
+                        v, u = follow[v, u], u + way
                 solid = [(u, v - k) for u, v in path for k in range(3) if blocks[v - k, u]]
                 out.append((len(path), way, path, solid))
         return sorted(out, key=lambda r: -r[0])
@@ -281,10 +297,12 @@ class Game(Emu):
                           and not fast[path[k + 1][1] - 2:path[k + 1][1] + 1, path[k + 1][0]].any()]
             options += [(way, path[k:], [b for b in solid if (b[0] - path[k][0]) * way >= 0])
                         for k in cuts if length - k >= 16]
-        slow = lambda path: any(fast[y - 2:y + 1, x].any() for x, y in path[:20])  # it would stop her before the boost
+        slow = lambda path: any(fast[y - 2:y + 1, x].any() for x, y in path[:17])  # it would stop her before the boost
         options = [o for o in options if not slow(o[1])] or options
         began = time.time()
-        for way, path, solid in sorted(options, key=lambda o: -len(o[1]))[:tries]:
+        # The boost itself takes less than 20 tiles, so for blocks that need it the nearest runway will do.
+        near = lambda o: abs(o[1][0][0] - (self.x >> 4)) + abs(o[1][0][1] - (self.y >> 4))
+        for way, path, solid in sorted(options, key=lambda o: (len(o[1]) < 20, near(o)) if fast.any() else -len(o[1]))[:tries]:
             if time.time() - began > 2 * seconds:
                 break
             if any(self.in_lane(path)):
@@ -338,14 +356,23 @@ class Game(Emu):
         run, room, tries = 0x8000 | (0x100 if way > 0 else 0x200), self.room, []
         spots = [x for x, _ in path[len(path) // 3:]]
         far = [path[-1][0] + 2 * way]
+        t, bts = self.tiles()
+        short = bool(self.items & 0x2000 and ((t == 0xB) & ((bts & 0xF) >= 0xE)).any())  # blocks that need the boost, not a high speed
         for take_off, hold in [(x, 250) for x in far + spots[::-max(2, len(spots) // 12)][::-1]] + [(x, h) for x in far + spots[-1:-9:-4] for h in (12, 0)]:
             if until and tries and time.time() > until:
                 break
+            hop = 0
             for k in range(600):
                 if self.gs != 8 or self.room != room or (self.x - 16 * take_off) * way >= 0:
                     break
                 was = self.x
-                self.play(run)
+                if not short and (way, self.x >> 4) in self.pits and not self.u16(0xB36):
+                    hop = 10
+                press = run | 0x80 * (hop > 0)
+                if short and self.u8(0xB3F) & 7 < 4 and not (self.u16(0xA96) == 9 and self.u16(0xA94) <= 2):
+                    press &= ~0x8000  # the boost only grows at these moments, and until then she had better be slow
+                self.play(press)
+                hop -= 1
                 if self.x == was and k > 30:
                     break  # stopped by something
             for t in range(250):  # until she lands or bumps into something
