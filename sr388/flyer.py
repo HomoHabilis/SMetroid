@@ -29,11 +29,27 @@ def hide(r, deep=1.):
     r.tint = np.where(soft, r.tint + rough * .07 * deep, r.tint)
 
 
+def masses(r, n=5):
+    """Light on the large forms alone: the height map smoothed over n pixels, so that whole parts turn away into shadow."""
+    k = r.k
+    z, on = np.where(r.z > OFF, r.z, 0.), (r.z > OFF).astype(float)
+    kernel = np.hanning(2 * n * k + 3)[1:-1]
+    for axis in (0, 1):
+        z, on = (np.apply_along_axis(np.convolve, axis, a, kernel, "same") for a in (z, on))
+    z = z / np.maximum(on, 1e-6)
+    gy, gx = np.gradient(z, 1 / k)
+    lit = (.80 * gy + .60) / np.sqrt(gx * gx * .8 + gy * gy + 1)
+    return lit.reshape(r.h, k, r.w, k).mean((1, 3))
+
+
 def paint(r):
     hide(r)
-    v, kind, edge, cover = r.light(direction=(0, -.86, .50), ambient=.17, diffuse=.72, shine=.30, gloss=26, shadow=.42)
-    y = np.arange(SIZE)[:, None]
-    v = v * np.clip(1.10 - np.maximum(y - EYE[1], 0) / 190, .8, 1.1)              # the light hangs above
+    v, kind, edge, cover = r.light(direction=(0, -.86, .50), ambient=.13, diffuse=.80, shine=.34, gloss=26, shadow=.55)
+    y, x = np.mgrid[:SIZE, :SIZE] + .5
+    v = v * np.clip(.50 + .80 * masses(r), .36, 1.25)
+    v = v * np.clip(1.08 - np.maximum(y - EYE[1], 0) / 95, .55, 1.08)              # the light hangs above
+    v = v * np.clip(1.10 - np.maximum(np.abs(x - EYE[0]) - 14, 0) / 90, .7, 1)
+    v = np.where(v > .52, .52 + (v - .52) * .62, v)                               # few places are really bright
     b = np.hstack([tiled(BAYER, SIZE, SIZE // 2), tiled(BAYER, SIZE, SIZE // 2)[:, ::-1]])
     t = v * 9.4 + b * .9
     shell = np.array([1, 1, 15, 3, 4, 5, 6, 7, 8, 9])[np.clip(np.rint(t), 1, 9).astype(int)]

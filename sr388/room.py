@@ -126,7 +126,7 @@ def lava_cave():
     fire = ("fire", 4, 2)
     r = Room("lava", "lava", 3, 2, (0x15, 5), (4, 0),
              items=[(4, 7, ENERGY), (40, 24, SPIDER), (42, 8, MISSILE)],
-             enemies=[("plant", 37.5, 15.5, 1, 0), fire, ("plant", 21.5, 25.5, 1, 60), fire, ("plant", 25.5, 25.5, 0, 100), fire],
+             enemies=[("plant", 37, 15.5, 1, 0), fire, ("plant", 21, 25.5, 1, 60), fire, ("plant", 26, 25.5, 0, 100), fire],
              doors=[("ice", "left", 1, 2, 1)], lava=456, scroll=(0x81, 0x11))
     r.air(2, 3, 46, 31)
     r.solid(2, 26, 10, 31)           # inside the doorway

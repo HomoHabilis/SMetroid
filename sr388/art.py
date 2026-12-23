@@ -4,8 +4,9 @@ from PIL import Image, ImageDraw
 
 import flyer
 import metal
+import plant
 import terrain
-from noise import dither, fractal, rgb, tiled
+from noise import BAYER, dither, fractal, rgb, tiled
 from metal import METAL
 from terrain import ICE, STONE, spike
 
@@ -15,8 +16,8 @@ ROCK = rgb("000000", "080a10", "0e1118", "161a22", "1f252c", "2a3338", "364347",
            "6a7f7f", "788e8d", "879d9b", "97adaa", "a9bfbb", "121820")
 GLOW = rgb("000000", "020102", "160404", "2a0705", "400c06", "571307", "6f1c08", "88280a", "a0370d", "b84812",
            "cb5b18", "da7020", "02040f", "050920", "090f30", "0c0608")
-PLANT = rgb("000000", "160c04", "2c2408", "5a5a10", "8c8418", "bcb028", "ece468", "701008", "c82018", "ffb0a0", "f08020",
-            "f8d060", "304010", "482008", "a09830", "fffff0")
+PLANT = rgb("000000", "120a08", "26200c", "40380f", "605a18", "867e24", "b0a83c", "dcd478", "4a0c08", "8c1c0c", "cc3c10", "f07820",
+            "ffbc48", "fff0b0", "b49468", "f0dcb4")
 FIRE = rgb("000000", "601008", "902008", "c03808", "e05810", "f88020", "ffa838", "ffd060", "fff0a0", "ffffff", "401008",
            "200804", "b04818", "d87828", "ffc050", "ffe890")
 WATCHER = rgb("000000", "120a14", "2e2030", "4a3848", "6a5264", "8a7080", "ab909c", "ccb2b8", "e8d4d4", "fff6f0", "203468",
@@ -224,27 +225,6 @@ def icicle():
     return sheet
 
 
-def plant():
-    """A wall plant with a red eye, looking right: shut and open, 16 x 16 each."""
-    sheet = np.zeros((16, 32), np.uint8)
-    for i, gape in enumerate((1, 4)):
-        im = Image.new("P", (16, 16))
-        d = ImageDraw.Draw(im)
-        d.polygon([(0, 15), (1, 9), (4, 10), (7, 15)], fill=3, outline=1)             # leaves at the wall
-        d.polygon([(0, 0), (1, 6), (4, 5), (5, 0)], fill=3, outline=1)
-        d.line([(2, 14), (3, 11)], fill=5)
-        d.line([(1, 1), (2, 4)], fill=5)
-        d.polygon([(2, 7), (6, 7 + gape // 2), (15, 7 + gape), (9, 11 + gape // 2), (4, 12)], fill=4, outline=1)   # lower beak
-        d.polygon([(2, 8), (3, 3), (8, 2), (15, 7 - gape), (7, 8 - gape // 2)], fill=5, outline=1)                 # upper beak
-        d.line([(8, 3), (13, 6 - gape // 2)], fill=6)
-        d.ellipse([3, 3, 8, 8], fill=8, outline=1)
-        d.point([(5, 4), (6, 4), (5, 5)], fill=9)
-        if gape > 2:
-            d.line([(8, 8), (11, 8)], fill=10)
-        sheet[:, i * 16:i * 16 + 16] = np.array(im)
-    return np.pad(sheet, ((0, 0), (0, 96)))
-
-
 def fire():
     """Two frames of a flying flame, 32 x 16 each, and three of it bursting. Flies right."""
     sheet = np.zeros((16, 128), np.uint8)
@@ -270,7 +250,11 @@ def orb():
     y, x = np.mgrid[:16, :16] + .5
     r = np.hypot(x - 8, y - 8)
     for i, size in enumerate((5.2, 6.6)):
-        sheet[:, i * 16:i * 16 + 16] = np.where(r < size, np.clip(9 - (r * 9 / size).astype(int), 1, 9), 0)
+        curl = np.sin(3 * np.arctan2(y - 8, x - 8) + r * 1.1 + i * 2.1)                # arms of fire winding round a white core
+        heat = 9.6 - r * 9 / size + curl * np.clip(r / 4, 0, 1) * 1.5 + tiled(BAYER, 16, 16) * .8
+        ball = np.array([11, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9])[np.clip(np.rint(heat), 0, 10).astype(int)]
+        ball = np.where((heat > 5) & (heat < 8) & (curl < -.5), 13, np.where((heat > 2) & (heat < 4) & (curl > .4), 12, ball))
+        sheet[:, i * 16:i * 16 + 16] = np.where(r < size + .5 * curl, ball, 0)
     for i, (a, b) in enumerate(((2, 6.5), (4.5, 7.5), (6.5, 8))):
         sheet[:, 32 + i * 16:48 + i * 16] = np.where((r >= a) & (r < b) & ((x.astype(int) + y.astype(int)) % (i + 1) == 0), 7 - i * 2, 0)
     return sheet
@@ -301,6 +285,24 @@ def slices(frames):
 
 def watcher_sheet():
     return slices(list(flyer.layers().values()))[0]
+
+
+def plant_sheet():
+    return slices(plant.frames())[0]
+
+
+def plant_maps():
+    """Assembly source of the plant's sprite maps, looking right and left. The enemy's position is 16 pixels off its wall."""
+    out = []
+    for i, m in enumerate(slices(plant.frames())[1]):
+        for side in "rl":
+            out.append(f"m_plant{i}{side}: .word {len(m)}")
+            for x, y, t, f in m:
+                x += plant.W // 2 - plant.WALL - 16
+                if side == "l":
+                    x, f = -x - 16, f ^ 0x4000
+                out.append(f"        .word ${0x8000 | x & 0x1FF:04X}\n        .byte ${(y - plant.H // 2) & 255:02X}\n        .word ${0x2100 | t | f:04X}")
+    return "\n".join(out) + "\n"
 
 
 def watcher_maps():

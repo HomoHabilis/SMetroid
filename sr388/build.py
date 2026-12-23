@@ -128,6 +128,7 @@ def assemble(rom, symbols):
     with tempfile.TemporaryDirectory() as tmp:
         open(f"{tmp}/l.cfg", "w").write(cfg)
         open(f"{tmp}/watcher.inc", "w").write(art.watcher_maps())
+        open(f"{tmp}/plant.inc", "w").write(art.plant_maps())
         objs = []
         for src in ("hang", "spider", "slide", "start", "icicle", "plant", "watcher"):
             objs.append(f"{tmp}/{src}.o")
@@ -206,7 +207,7 @@ IN_B3 = {"watch_init", "orb_init"}      # the code of the others is in bank $A3
 # kind: picture, colours, health, damage, half width, half height, sound when hurt, properties, header entries for the code
 ENEMIES = {
     "icicle": (art.icicle, art.ICE, 10, 15, 5, 14, 0x21, 0x2800, "icicle_init", "icicle_main", 0x802D),
-    "plant": (art.plant, art.PLANT, 40, 15, 7, 7, 0x21, 0x2000, "plant_init", "plant_main", 0x802D),
+    "plant": (art.plant_sheet, art.PLANT, 40, 15, 12, 11, 0x21, 0x2000, "plant_init", "plant_main", 0x802D),
     "fire": (art.fire, art.FIRE, 20, 20, 6, 5, 0x21, 0x2D00, "fire_init", "fire_main", 0x804C),
     "watcher": (art.watcher_sheet, art.WATCHER, 11000, 20, 20, 22, 0x59, 0x2800, "watch_init", "watch_main", 0x802D, "watch_touch"),
     "orb": (art.orb, art.ORB, 20, 15, 5, 5, 0x21, 0x2D00, "orb_init", "orb_main", "orb_shot"),

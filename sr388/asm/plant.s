@@ -56,9 +56,8 @@ plant_main:
         bne @end
         turn open_r, open_l
 @end:   rtl
-@fire:  lda #170
+@fire:  lda #250               ; longer than a fireball lives
         sta count,x
-        turn shut_r, shut_l
         lda $0AF6               ; only with Samus around
         sec
         sbc e_x,x
@@ -66,9 +65,10 @@ plant_main:
         eor #$FFFF
         inc a
 :       cmp #232
-        bcs @end
+        bcs @quiet
         lda state+BALL,x
-        bne @end
+        bne @quiet
+        turn spit_r, spit_l
         lda #1
         sta state+BALL,x
         lda left,x
@@ -76,14 +76,16 @@ plant_main:
         bne :+
         lda e_x,x
         clc
-        adc #14
+        adc #20
         bra :++
 :       lda e_x,x
         sec
-        sbc #14
+        sbc #20
 :       sta e_x+BALL,x
         lda e_y,x
         sta e_y+BALL,x
+        rtl
+@quiet: turn shut_r, shut_l
         rtl
 
 fire_init:
@@ -140,10 +142,12 @@ fire_main:
         show burst
         rtl
 
-shut_r: .word $0010, .loword(m_shut_r), $812F
-shut_l: .word $0010, .loword(m_shut_l), $812F
-open_r: .word $0010, .loword(m_open_r), $812F
-open_l: .word $0010, .loword(m_open_l), $812F
+spit_r: .word $000A, .loword(m_plant4r), $0008, .loword(m_plant3r), $0006, .loword(m_plant2r)          ; and on with the next list
+shut_r: .word $001C, .loword(m_plant0r), $0012, .loword(m_plant1r), $80ED, .loword(shut_r)
+open_r: .word $0004, .loword(m_plant1r), $000C, .loword(m_plant2r), $0014, .loword(m_plant3r), $812F
+spit_l: .word $000A, .loword(m_plant4l), $0008, .loword(m_plant3l), $0006, .loword(m_plant2l)          ; and on with the next list
+shut_l: .word $001C, .loword(m_plant0l), $0012, .loword(m_plant1l), $80ED, .loword(shut_l)
+open_l: .word $0004, .loword(m_plant1l), $000C, .loword(m_plant2l), $0014, .loword(m_plant3l), $812F
 hidden: .word $0010, .loword(m_none), $812F
 flame_r: .word $0004, .loword(m_f0r), $0004, .loword(m_f1r), $80ED, .loword(flame_r)
 flame_l: .word $0004, .loword(m_f0l), $0004, .loword(m_f1l), $80ED, .loword(flame_l)
@@ -155,14 +159,7 @@ burst:  .word $0004, .loword(m_b0), $0005, .loword(m_b1), $0005, .loword(m_b2), 
         .word $2100 | (tile) | (flip)
 .endmacro
 m_none: .word 0
-m_shut_r: .word 1
-        big -8, -8, $00, 0
-m_shut_l: .word 1
-        big -8, -8, $00, $4000
-m_open_r: .word 1
-        big -8, -8, $02, 0
-m_open_l: .word 1
-        big -8, -8, $02, $4000
+.include "plant.inc"
 m_f0r:  .word 2                 ; the fireball's own tiles: 32x16 flames, bursts
         big -16, -8, $00, 0
         big 0, -8, $02, 0

@@ -29,7 +29,7 @@ chamber of a miniboss. A new game starts in the ice cave.
     python3 sr388/build.py ROM.sfc OUTDIR          # sr388.sfc, sr388.ips, a picture of each room
 
 `room.py` holds each room's collision map, doors, items and enemies. The pictures are drawn to fit whatever shape it
-describes: `terrain.py` ice and rock, `metal.py` the chamber and its hatch, `flyer.py` the miniboss, `art.py` the rest.
+describes: `terrain.py` ice and rock, `metal.py` the chamber and its hatch, `flyer.py` the miniboss, `plant.py` the fire plants, `art.py` the rest.
 
 `play/` is a web page with touch buttons that patches and runs the player's own ROM. After `engine/build.sh` and
 `player/build.sh`, `play/pack.sh sr388/sr388.ips OUTDIR` collects its files.

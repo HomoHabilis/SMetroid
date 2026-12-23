@@ -18,7 +18,7 @@ SUBJECTS = ("surfaces", "sprites", "moves", "layout", "difficulty", "fun")
 LAST, RIGHT = 10, 9         # trusted when 9 of its last 10 guesses on a subject were right
 CHECK = 5                   # even then, one question in five is still asked
 # measure: (limit before anyone judged, whether a high value is the bad one)
-LIMITS = {"detail": (25, False), "flat": (60, True), "clash": (4, True), "gap": (3, True)}
+LIMITS = {"detail": (25, False), "tones": (20, False), "shadow": (30, False), "clash": (4, True), "gap": (3, True)}
 
 
 def load(path):

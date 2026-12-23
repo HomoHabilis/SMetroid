@@ -14,7 +14,7 @@ import live
 import pictures
 import route
 import verdicts
-
+BIG = 2000                                              # pixels of an enemy that has forms to shade
 
 
 def measure(path, only=None):
@@ -129,10 +129,17 @@ def grade(path, original, moves=("hang",), only=None, judged=()):
         looks[f"room {p:04X}"] = q = {k: round(graphics.percentile(m[k], [r[k] for r in ref_rooms.values()])) for k in m if k != "pixels"}
         if q["detail"] < limit["detail"]:
             faults.append(("graphics", f"room {p:04X}: surfaces plainer than in {100 - q['detail']}% of the original's rooms"))
+    big = [r for r in ref_enemies.values() if r["pixels"] > BIG]
     for h, m in mine_enemies.items():
-        looks[f"enemy {h:04X}"] = q = {k: round(graphics.percentile(m[k], [r[k] for r in ref_enemies.values()])) for k in m if k not in ("pixels", "size")}
-        if q["flat"] > limit["flat"]:
-            faults.append(("graphics", f"enemy {h:04X}: flatter shading than {q['flat']}% of the original's enemies"))
+        looks[f"enemy {h:04X}"] = q = {
+            "tones": round(graphics.percentile(m["colours"], [r["colours"] for r in ref_enemies.values()])),
+            "size": round(graphics.percentile(m["pixels"], [r["pixels"] for r in ref_enemies.values()]))}
+        if q["tones"] < limit["tones"]:
+            faults.append(("graphics", f"enemy {h:04X}: fewer shades than {100 - q['tones']}% of the original's enemies"))
+        if m["pixels"] > BIG:
+            q["shadow"] = round(graphics.percentile(m["dark"], [r["dark"] for r in big]))
+            if q["shadow"] < limit["shadow"]:
+                faults.append(("graphics", f"enemy {h:04X}: less of it in shadow than {100 - q['shadow']}% of the original's large enemies, looks flat"))
     s = played[first]["samus"]
     if s:
         looks["samus"] = s
