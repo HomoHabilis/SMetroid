@@ -1,0 +1,759 @@
+// Parallel savestate search. Workers are forked from the emulator process, so raw snapshots
+// (which contain pointers) can be shared between them through one shared-memory arena.
+//
+// Each node is a savestate plus the inputs that led to it. Nodes are grouped into cells (coarse
+// position, pose, speed, and what has changed in the room); each cell keeps its cheapest node.
+// Workers repeatedly take the most promising cell, play one random macro action from it, and
+// file the result. "Promising" = short tile distance to the goal, few previous tries.
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <pthread.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <unordered_map>
+#include <vector>
+
+extern "C" {
+uint8_t *sm_wram();
+void sm_step(uint16_t, int, int);
+size_t sm_snap_size();
+void sm_save(uint8_t *);
+void sm_load(const uint8_t *);
+}
+
+namespace {
+enum { B = 0x8000, Y = 0x4000, SEL = 0x2000, START = 0x1000, UP = 0x800, DN = 0x400, LT = 0x200, RT = 0x100,
+       A = 0x80, X = 0x40, L = 0x20, R = 0x10 };
+
+enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STATE = 6, G_REFILL = 7 };
+enum Act { AC_RUN, AC_JUMP, AC_SHOOT, AC_AIM, AC_WALLJUMP, AC_MORPH, AC_UNMORPH, AC_BOMB, AC_WEAPON, AC_IDLE,
+           AC_ELEVATOR, AC_GRAPPLE, AC_LONGRUN, AC_REJUMP, AC_SPARK, AC_FIGHT, AC_N };
+const int MAXSEG = 8;
+}  // namespace
+
+extern "C" struct Params {
+  int32_t goal, goal_arg;       // door pointer, item index, area<<8|mask, event index
+  int32_t rect[4];              // G_REGION: x0,y0,x1,y1 in pixels
+  int32_t workers;
+  float max_seconds;
+  int32_t max_nodes;
+  int32_t solutions;            // stop after this many
+  float extra_seconds;          // keep improving this long after the first solution
+  uint64_t seed;
+  float w_hurt;                 // tiles of distance per % of remaining health lost
+  float w_dist, w_visit, w_damage, w_ammo, w_frame, w_noise, w_boss, w_region;
+  int32_t cell_px, fight;       // fight: cells follow enemy health instead of position
+  int32_t weapon_mask;          // HUD items worth selecting, bit per 09D2 value
+  float act[AC_N];              // macro weights
+  int32_t enemy_slot;           // whose health counts in a fight
+  int32_t kill;                 // the way out opens once enough enemies are dead
+  int32_t lock_arg;             // PLM argument of the coloured door in the way, or -1
+  int32_t elev[3];              // elevator platform x, y in pixels and button to ride it (0: none)
+};
+
+extern "C" struct Result {
+  int32_t found, nodes, cells, frames_out, n_inputs;
+  int64_t frames_run;
+  float seconds, best_h;
+  int32_t best_x, best_y, hp;
+};
+
+namespace {
+struct Seg { uint16_t btn; uint16_t n; };
+struct Node {
+  int32_t parent;
+  int32_t frames;
+  float cost, h;
+  uint64_t blob;
+  uint32_t blob_len;
+  uint32_t visits;
+  int32_t epoch;   // of the distance map behind h
+  int32_t region;  // coarse position, for spreading effort over the room
+  Seg seg[MAXSEG];
+};
+struct Cell { uint64_t key; int32_t node; };
+struct HeapItem { float p; int32_t node; };
+
+const int PAGE = 512;
+struct Shared {
+  pthread_mutex_t mu;
+  std::atomic<uint64_t> arena_top;
+  std::atomic<int64_t> frames;
+  std::atomic<int> stop;
+  uint32_t region_visits[4096];
+  int n_nodes, n_cells, n_heap, n_sol, best_sol;
+  float best_cost, best_h;
+  int best_x, best_y;
+  double t_first;
+};
+
+Shared *S;
+Node *nodes;
+Cell *cells;
+HeapItem *heap;
+uint8_t *arena;
+uint8_t *root;
+uint64_t arena_cap = 0;
+int max_nodes = 0;
+uint32_t cell_cap = 0;
+size_t snap;
+std::vector<int32_t> targets;
+Params P;
+
+double now() {
+  timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec + t.tv_nsec * 1e-9;
+}
+template <class T> T *shalloc(size_t n) {
+  void *p = mmap(nullptr, n * sizeof(T), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  return p == MAP_FAILED ? nullptr : (T *)p;
+}
+
+struct Rng {
+  uint64_t s;
+  uint32_t next() {
+    s ^= s << 13; s ^= s >> 7; s ^= s << 17;
+    return (uint32_t)(s >> 32);
+  }
+  int below(int n) { return next() % n; }
+  int range(int a, int b) { return a + below(b - a + 1); }
+  float unit() { return next() / 4294967296.0f; }
+  bool chance(float p) { return unit() < p; }
+} rng;
+
+uint8_t *W;
+inline int u8(int a) { return W[a & 0x1ffff]; }
+inline int u16(int a) { return W[a & 0x1ffff] | W[(a & 0x1ffff) + 1] << 8; }
+inline int s16(int a) { return (int16_t)u16(a); }
+
+// ---- distance map -------------------------------------------------------------------------
+struct DistMap { int w, h; std::vector<uint16_t> d; std::vector<uint8_t> tight; };
+std::unordered_map<uint64_t, DistMap> dist_cache;
+
+uint64_t hash_tiles() {
+  int n = u16(0x7a5) * u16(0x7a7);
+  uint64_t h = 1469598103934665603ull;
+  const uint8_t *t = W + 0x10002;
+  for (int i = 0; i < n; i++) {
+    uint64_t ty = t[2 * i + 1] >> 4;
+    h = (h ^ ty) * 1099511628211ull;
+  }
+  return h;
+}
+
+// Learned part of the distance map: effort already spent around a tile makes routes through it
+// more expensive, so a search stuck at a dead end or a too-high ledge turns to other routes.
+int g_epoch = 0;
+uint32_t g_effort[4096];
+inline int region_of(int px, int py) { return ((py >> 5 & 511) * 131 + (px >> 5)) & 4095; }
+
+struct Caps { int items, supers, pbs; };
+
+// ty: 2 bytes per tile (block type in the top 4 bits of the second byte), bt: 1 byte per tile.
+int tile_cost(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const Caps &cap) {
+  int type = 0, bts = 0;
+  for (int hop = 0; hop < 8; hop++) {
+    type = ty[2 * i + 1] >> 4;
+    bts = bt[i];
+    if (type == 5 && bts) i += (int8_t)bts;
+    else if (type == 0xd && bts) i += (int8_t)bts * w;
+    else break;
+    if (i < 0 || i >= n) return 200;
+  }
+  bool morph = cap.items & 4, bombs = cap.items & 0x1000, speed = cap.items & 0x2000;
+  switch (type) {
+    case 0: case 1: case 3: case 4: case 6: case 7: case 9: return 1;
+    case 2: return 6;
+    case 5: case 0xd: return 1;
+    case 0xb: return bts >= 0xe && bts <= 0xf ? (speed ? 20 : 200) : bts < 8 ? 3 : 200;
+    case 0xc:
+      if (bts < 8) return 3;
+      if (bts < 0xa) return cap.pbs ? 8 : 200;
+      if (bts < 0xc) return cap.supers ? 5 : 200;
+      return bts >= 0x40 && bts < 0x46 ? 4 : 60;
+    case 0xf: return bts < 8 ? (morph && (bombs || cap.pbs) ? 8 : 150) : 200;
+    default: return 200;
+  }
+}
+
+void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, const int32_t *tgt, int n_tgt, bool strict = false, bool learned = false) {
+  int n = m.w * m.h;
+  bool morph = cap.items & 4;
+  std::vector<uint8_t> c(n), c2;
+  for (int i = 0; i < n; i++) c[i] = tile_cost(ty, bt, i, m.w, n, cap);
+  c2 = c;
+  m.tight.assign(n, 0);
+  for (int x = 0; x < m.w; x++)
+    for (int y = 0; y < m.h; y++) {
+      int i = y * m.w + x;
+      if (c[i] >= 60) continue;
+      int run = 1;
+      for (int k = 1; k < 3 && y - k >= 0 && c[i - k * m.w] < 60; k++) run++;
+      for (int k = 1; k < 3 && y + k < m.h && c[i + k * m.w] < 60; k++) run++;
+      m.tight[i] = run < 2;
+      if (run < 2) c2[i] = std::min(200, c[i] + (morph ? 2 : 90));
+      else if (run < 3) c2[i] = c[i] + 1;
+      bool lw = x == 0 || c[i - 1] >= 60, rw = x == m.w - 1 || c[i + 1] >= 60;
+      if (lw && rw && run >= 2) c2[i] = std::min(59, c2[i] + 12);  // one-tile shaft: hard to thread
+    }
+  if (learned)
+    for (int i = 0; i < n; i++)
+      c2[i] = std::min<int>(230, c2[i] + std::min<uint32_t>(40, g_effort[region_of(i % m.w * 16, i / m.w * 16)] / 12));
+  m.d.assign(n, 60000);
+  std::vector<std::vector<int>> q(256);
+  int left = 0;
+  for (int j = 0; j < n_tgt; j++) {
+    int t = tgt[j];
+    if (t >= 0 && t < n) { m.d[t] = 0; q[0].push_back(t); left++; }
+  }
+  for (int d = 0; left > 0 && d < 59000; d++) {
+    auto &b = q[d & 255];
+    for (size_t j = 0; j < b.size(); j++) {
+      int i = b[j];
+      left--;
+      if (m.d[i] != d) continue;
+      int x = i % m.w, y = i / m.w;
+      const int nb[4] = {x > 0 ? i - 1 : -1, x < m.w - 1 ? i + 1 : -1, y > 0 ? i - m.w : -1, y < m.h - 1 ? i + m.w : -1};
+      int nd = d == 0 ? 1 : d + c2[i];  // cost of crossing tile i on the way to the goal
+      for (int k : nb) if (k >= 0 && !(strict && c2[k] >= 60) && nd < m.d[k]) { m.d[k] = nd; q[nd & 255].push_back(k); left++; }
+    }
+    b.clear();
+  }
+}
+
+const DistMap &dist_map(uint64_t th) {
+  Caps cap = {u16(0x9a4), u16(0x9ca), u16(0x9ce)};
+  uint64_t key = th ^ (uint64_t)(cap.items * 4 + (cap.supers > 0) * 2 + (cap.pbs > 0)) * 0x9E3779B97F4A7C15ull;
+  auto it = dist_cache.find(key);
+  if (it != dist_cache.end()) return it->second;
+  if (dist_cache.size() > 3000) dist_cache.clear();
+  DistMap &m = dist_cache[key];
+  m.w = u16(0x7a5);
+  m.h = u16(0x7a7);
+  flood(m, W + 0x10002, W + 0x16402, cap, targets.data(), targets.size(), false, true);
+  return m;
+}
+
+float heuristic(uint64_t th) {
+  if (targets.empty()) return 0;
+  const DistMap &m = dist_map(th);
+  int x = s16(0xaf6), y = s16(0xafa);
+  int tx = std::clamp(x >> 4, 0, m.w - 1), ty = std::clamp(y >> 4, 0, m.h - 1);
+  int best = 60000;
+  int r = (u16(0xb00) - 1) >> 4;
+  for (int dy = -r; dy <= r; dy++) {
+    int yy = ty + dy;
+    if (yy >= 0 && yy < m.h) best = std::min<int>(best, m.d[yy * m.w + tx]);
+  }
+  return best;
+}
+
+// Which way the distance map points from here, used to favour fitting macros.
+struct Hint { int dx = 0, dy = 0; bool tight = false; } hint;
+void update_hint(uint64_t th) {
+  hint = Hint();
+  if (targets.empty()) return;
+  const DistMap &m = dist_map(th);
+  int x = std::clamp(s16(0xaf6) >> 4, 0, m.w - 1), y = std::clamp(s16(0xafa) >> 4, 0, m.h - 1), x0 = x, y0 = y;
+  int r = (u16(0xb00) - 1) >> 4;
+  for (int dy = -r, yb = y; dy <= r; dy++) {
+    int yy = yb + dy;
+    if (yy >= 0 && yy < m.h && m.d[yy * m.w + x] < m.d[y * m.w + x]) y = yy;
+  }
+  for (int k = 0; k < 4; k++) {
+    int i = y * m.w + x, bx = x, by = y;
+    hint.tight |= m.tight[i];
+    if (x > 0 && m.d[i - 1] < m.d[by * m.w + bx]) bx = x - 1, by = y;
+    if (x < m.w - 1 && m.d[i + 1] < m.d[by * m.w + bx]) bx = x + 1, by = y;
+    if (y > 0 && m.d[i - m.w] < m.d[by * m.w + bx]) bx = x, by = y - 1;
+    if (y < m.h - 1 && m.d[i + m.w] < m.d[by * m.w + bx]) bx = x, by = y + 1;
+    x = bx, y = by;
+  }
+  hint.dx = x - x0;
+  hint.dy = y - y0;
+}
+
+// ---- goal / failure tests ------------------------------------------------------------------
+// How far health / missiles are below the wanted amounts (rect[0], rect[1]), 0..2.
+float refill_left() {
+  float e = P.rect[0] ? std::max(0, P.rect[0] - u16(0x9c2)) / (float)P.rect[0] : 0;
+  float m = P.rect[1] ? std::max(0, P.rect[1] - u16(0x9c6)) / (float)P.rect[1] : 0;
+  return e + m;
+}
+
+enum Status { RUNNING, WON, LOST };
+Status status() {
+  int gs = u16(0x998);
+  if (P.goal == G_STATE && gs == P.goal_arg) return WON;
+  if (P.goal == G_ITEM && (u8(0xd870 + (P.goal_arg >> 3)) >> (P.goal_arg & 7) & 1)) return WON;
+  if (P.goal == G_BOSS && (u8(0xd828 + (P.goal_arg >> 8)) & (P.goal_arg & 0xff))) return WON;
+  if (P.goal == G_EVENT && (u8(0xd820 + (P.goal_arg >> 3)) >> (P.goal_arg & 7) & 1)) return WON;
+  if (P.elev[2] && gs == 8 && u16(0xe18) == 1) return WON;  // riding
+  if (gs >= 9 && gs <= 0xb) return P.goal == G_DOOR && u16(0x78d) == P.goal_arg ? WON : LOST;
+  if (gs != 8) return LOST;
+  if (P.fight && u16(0xf8c + 0x40 * P.enemy_slot) == 0) return WON;
+  if (u16(0x9c2) == 0 || u16(0x9c2) > 0x7fff) return LOST;
+  if (P.goal == G_REFILL && refill_left() <= 0) return WON;
+  if (P.goal == G_REGION) {
+    int x = s16(0xaf6), y = s16(0xafa);
+    if (x >= P.rect[0] && x < P.rect[2] && y >= P.rect[1] && y < P.rect[3]) return WON;
+  }
+  return RUNNING;
+}
+
+int enemy_hp() { return u16(0xf8c + 0x40 * P.enemy_slot); }
+
+// Coloured door still closed: hits it still needs (red doors take five missiles).
+int lock_hits_left() {
+  for (int i = 0; i < 40; i++) {
+    int id = u16(0x1c37 + 2 * i);
+    if (id >= 0xc85a && id < 0xc8a2 && u16(0x1dc7 + 2 * i) == P.lock_arg) return std::max(1, 5 - u8(0x1d77 + 2 * i));
+  }
+  return 0;
+}
+
+// For doors that stay shut until enemies are dead: enemies left, then distance to the closest.
+float kill_cost() {
+  int left = u16(0xe52) - u16(0xe50);
+  if (left <= 0 && P.goal != G_REFILL) return 0;
+  left = std::max(left, 0);
+  float best = 400;
+  int hp = 0;
+  for (int i = 0; i < 32; i++) {
+    int e = 0xf78 + 64 * i;
+    if (!u16(e) || !u16(e + 0x14)) continue;
+    float d = (abs(s16(e + 2) - s16(0xaf6)) + abs(s16(e + 6) - s16(0xafa))) / 16.0f;
+    if (d < best) best = d, hp = u16(e + 0x14);
+  }
+  return 60 * left + best + 0.1f * std::min(hp, 200);
+}
+
+uint64_t cell_key(uint64_t th, int frames) {
+  int x = s16(0xaf6), y = s16(0xafa), mt = u8(0xa1f);
+  int pose = mt == 4 || mt == 8 || mt == 0x11 ? 1 : mt == 3 || mt == 0x14 ? 2 : mt == 0x16 ? 3 : mt == 2 || mt == 6 ? 4 : 0;
+  int vy = u16(0xb2e) ? (u16(0xb36) == 1 ? 1 : 2) : 0;
+  int vx = u16(0xb42) + u16(0xb46);
+  int vb = vx >= 6 ? 3 : vx >= 4 ? 2 : vx >= 2 ? 1 : 0;
+  uint64_t k = P.fight ? (x / 32) | (uint64_t)(y / 32) << 12 : (x / P.cell_px) | (uint64_t)(y / P.cell_px) << 12;
+  k = k << 3 | pose;
+  k = k << 2 | vy;
+  k = k << 2 | vb;
+  k = k << 1 | (u8(0xa1e) == 8);
+  k = k << 3 | (u16(0x9d2) & 7);
+  k = k << 1 | (u16(0xa68) > 0);
+  if (P.lock_arg >= 0) k ^= (uint64_t)(lock_hits_left() * 1000 + u16(0x9c6) + 1) * 0x94D049BB133111EBull;
+  k ^= th * 0x9E3779B97F4A7C15ull;
+  k ^= (uint64_t)(u16(0xe50) + 1) * 0xD6E8FEB86659FD93ull;  // enemies killed (opens grey doors)
+  if (P.goal == G_REFILL) k ^= (uint64_t)(int)(refill_left() * 40 + 1) * 0x94D049BB133111EBull;
+  if (P.fight) k ^= (uint64_t)(enemy_hp() / 20 + 7) * 0xA0761D6478BD642Full + (uint64_t)(frames / 60) * 0xE7037ED1A0B428DBull;
+  else k ^= (uint64_t)(u16(0xcd2) > 0) * 0xE7037ED1A0B428DBull;  // bomb out
+  for (int i = 0; i < 20; i++) k = (k ^ u8(0xd870 + i)) * 0x100000001b3ull;
+  k ^= k >> 29;
+  return k ? k : 1;
+}
+
+// ---- macro actions -------------------------------------------------------------------------
+struct Plan {
+  Seg s[MAXSEG];
+  int n = 0;
+  void add(int btn, int len) {
+    if (len > 0 && n < MAXSEG) s[n++] = {(uint16_t)btn, (uint16_t)len};
+  }
+};
+
+int pick_dir(float none = 0.15f) {
+  if (rng.chance(none)) return 0;
+  if (hint.dx && rng.chance(0.4f)) return hint.dx < 0 ? LT : RT;
+  return rng.chance(0.5f) ? LT : RT;
+}
+
+void make_plan(Plan &p) {
+  int mt = u8(0xa1f), eq = u16(0x9a2);
+  bool balled = mt == 4 || mt == 8 || mt == 0x11 || mt == 7 || mt == 9 || mt == 0x12 || mt == 0x13;
+  float w[AC_N], sum = 0;
+  for (int i = 0; i < AC_N; i++) w[i] = P.act[i];
+  if (!(eq & 4)) w[AC_MORPH] = w[AC_UNMORPH] = w[AC_BOMB] = 0;
+  if (balled) { w[AC_AIM] = w[AC_MORPH] = w[AC_WALLJUMP] = w[AC_GRAPPLE] = w[AC_SPARK] = 0; w[AC_SHOOT] *= 0.3f; w[AC_BOMB] *= 3; w[AC_FIGHT] *= 0.2f; }
+  else w[AC_UNMORPH] = w[AC_BOMB] = 0;
+  if (!(eq & 0x4000)) w[AC_GRAPPLE] = 0;
+  if (!(eq & 0x2000)) w[AC_SPARK] = 0;
+  if (!P.weapon_mask) w[AC_WEAPON] = 0;
+  if (hint.tight) {
+    if (balled) { w[AC_UNMORPH] *= 0.2f; w[AC_RUN] *= 2; }
+    else w[AC_MORPH] *= 6;
+  } else if (balled && !hint.tight) w[AC_UNMORPH] *= 3;
+  if (hint.dy < 0) { w[AC_JUMP] *= 1.5f; w[AC_WALLJUMP] *= 2.5f; }
+  else w[AC_WALLJUMP] *= 0.5f;
+  for (float v : w) sum += v;
+  float t = rng.unit() * sum;
+  int a = 0;
+  while (a < AC_N - 1 && (t -= w[a]) >= 0) a++;
+  if (P.elev[2] && abs(s16(0xaf6) - P.elev[0]) < 14 && abs(s16(0xafa) - P.elev[1]) < 48 && rng.chance(0.4f)) {
+    p.add(0, rng.range(1, 6));
+    p.add(P.elev[2], rng.range(4, 14));
+    return;
+  }
+  int d = pick_dir(), dash = rng.chance(0.6f) ? B : 0;
+  int aim = 0;
+  switch (a) {
+    case AC_RUN: p.add(pick_dir(0) | dash, rng.range(3, 20)); break;
+    case AC_JUMP: p.add(d | dash | A, rng.range(4, 34)); break;
+    case AC_SHOOT: p.add(d | dash | X | (rng.chance(0.3f) ? A : 0), rng.range(2, 4)); p.add(d | dash, rng.range(2, 12)); break;
+    case AC_AIM: {
+      const int aims[5] = {UP, R, L, DN, UP};
+      aim = aims[rng.below(5)];
+      int j = rng.chance(0.4f) ? A : 0;
+      int dd = rng.chance(0.4f) ? d : 0;
+      if (rng.chance(0.3f)) p.add(d, 2);
+      p.add(aim | dd | j, rng.range(1, 6));
+      p.add(aim | dd | j | X, 3);
+      p.add(aim | dd | j, rng.range(1, 10));
+      break;
+    }
+    case AC_WALLJUMP: {
+      int away = rng.chance(0.5f) ? LT : RT;
+      if (rng.chance(0.3f)) p.add((away ^ (LT | RT)) | A, rng.range(4, 16));
+      p.add(away, rng.range(1, 5));
+      p.add(away | A, rng.range(4, 14));
+      if (rng.chance(0.7f)) p.add((away ^ (LT | RT)) | A, rng.range(4, 24));
+      break;
+    }
+    case AC_MORPH: {
+      int hold = rng.chance(0.5f) ? A : 0;  // keep rising while morphing in the air
+      if (!hold || rng.chance(0.3f)) p.add(hold, 1);
+      p.add(DN | hold, rng.range(1, 6));
+      p.add(hold, rng.range(1, 2));
+      p.add(DN | hold, rng.range(1, 6));
+      p.add(d | (rng.chance(0.5f) ? hold : 0), rng.range(0, 24));
+      break;
+    }
+    case AC_UNMORPH: p.add(0, 1); p.add(UP, rng.range(2, 8)); if (rng.chance(0.6f)) { p.add(0, 2); p.add(UP, 3); } break;
+    case AC_BOMB: p.add(X, 2); p.add(rng.chance(0.6f) ? 0 : d, rng.range(2, 50)); if (rng.chance(0.4f)) p.add(d, rng.range(4, 20)); break;
+    case AC_WEAPON: p.add(0xffff, 1); break;  // expanded while playing
+    case AC_IDLE: p.add(0, rng.range(2, 24)); break;
+    case AC_ELEVATOR: p.add(0, 1); p.add(rng.chance(0.5f) ? DN : UP, rng.range(6, 30)); break;
+    case AC_GRAPPLE: {
+      const int aims[3] = {UP, R, 0};
+      aim = aims[rng.below(3)];
+      p.add(d | aim, rng.range(1, 6));
+      p.add(d | aim | X, rng.range(4, 12));
+      p.add(d | X, rng.range(4, 50));
+      if (rng.chance(0.5f)) p.add(d, rng.range(2, 16));
+      break;
+    }
+    case AC_LONGRUN: p.add(pick_dir(0) | B, rng.range(20, 90)); break;
+    case AC_REJUMP: { int k = rng.range(1, 3); while (k--) { p.add(d, rng.range(1, 4)); p.add(d | A, rng.range(3, 24)); } break; }
+    case AC_SPARK: p.add(DN, rng.range(3, 8)); p.add(0, rng.range(1, 8)); p.add(A, 3); p.add(A | (rng.chance(0.5f) ? UP : d), rng.range(10, 60)); break;
+    case AC_FIGHT: {
+      const int aims[4] = {0, UP, R, L};
+      aim = aims[rng.below(4)];
+      int j = rng.chance(0.4f) ? A : 0, k = rng.range(1, 3);
+      if (d && rng.chance(0.5f)) p.add(d, 2);
+      while (k--) { p.add((rng.chance(0.4f) ? d : 0) | aim | j | X, rng.range(2, 4)); p.add((rng.chance(0.4f) ? d : 0) | aim | j, rng.range(2, 9)); }
+      break;
+    }
+  }
+}
+
+int want_weapon() {
+  int opts[6], n = 0;
+  for (int i = 0; i < 6; i++) if (P.weapon_mask >> i & 1) {
+    if (i == 1 && !u16(0x9c6)) continue;
+    if (i == 2 && !u16(0x9ca)) continue;
+    if (i == 3 && !u16(0x9ce)) continue;
+    if (i == 4 && !(u16(0x9a2) & 0x4000)) continue;
+    opts[n++] = i;
+  }
+  return n ? opts[rng.below(n)] : -1;
+}
+
+// ---- shared structures ---------------------------------------------------------------------
+void lock() { pthread_mutex_lock(&S->mu); }
+void unlock() { pthread_mutex_unlock(&S->mu); }
+bool hless(const HeapItem &a, const HeapItem &b) { return a.p > b.p; }
+void hpush(HeapItem it) {
+  if (S->n_heap >= max_nodes * 2) return;
+  heap[S->n_heap++] = it;
+  std::push_heap(heap, heap + S->n_heap, hless);
+}
+float prio(const Node &n) {
+  return P.w_dist * n.h + P.w_visit * (0.2f + 1.3f * rng.unit()) * n.visits + P.w_region * S->region_visits[n.region] + P.w_frame * n.cost + P.w_noise * rng.unit();
+}
+
+uint64_t store(const uint8_t *st, uint32_t &len) {
+  static std::vector<uint8_t> buf;
+  size_t np = (snap + PAGE - 1) / PAGE, bm = (np + 7) / 8;
+  buf.resize(bm + snap + PAGE);
+  memset(buf.data(), 0, bm);
+  size_t o = bm;
+  for (size_t i = 0; i < np; i++) {
+    size_t n = std::min<size_t>(PAGE, snap - i * PAGE);
+    if (memcmp(st + i * PAGE, root + i * PAGE, n)) {
+      buf[i >> 3] |= 1 << (i & 7);
+      memcpy(&buf[o], st + i * PAGE, n);
+      o += n;
+    }
+  }
+  uint64_t at = S->arena_top.fetch_add(o);
+  if (at + o > arena_cap) return ~0ull;
+  memcpy(arena + at, buf.data(), o);
+  len = o;
+  return at;
+}
+void fetch(const Node &nd, uint8_t *st) {
+  size_t np = (snap + PAGE - 1) / PAGE, bm = (np + 7) / 8;
+  const uint8_t *b = arena + nd.blob, *q = b + bm;
+  for (size_t i = 0; i < np; i++) {
+    size_t n = std::min<size_t>(PAGE, snap - i * PAGE);
+    if (b[i >> 3] >> (i & 7) & 1) { memcpy(st + i * PAGE, q, n); q += n; }
+    else memcpy(st + i * PAGE, root + i * PAGE, n);
+  }
+}
+
+float g_root_cost_hp, g_root_ammo;
+float ammo() { return u16(0x9c6) + 3 * u16(0x9ca) + 5 * u16(0x9ce); }
+float node_cost(int frames) {
+  return frames + P.w_damage * (g_root_cost_hp - u16(0x9c2)) + P.w_ammo * (g_root_ammo - ammo());
+}
+
+// Estimated work left, in tiles.
+float estimate(uint64_t th) {
+  float h = heuristic(th);
+  if (P.kill) { float k = kill_cost(); if (k > 0) h = 0.1f * h + 100 + k; }
+  if (P.lock_arg >= 0) h += 12 * lock_hits_left();
+  h += P.w_hurt * 100 * std::max(0.0f, g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp;
+  if (P.goal == G_REFILL) h += 60 * refill_left() + (targets.empty() ? 0.3f * kill_cost() : 0);
+  if (P.fight) h = P.w_boss * enemy_hp() + 0.1f * P.w_damage * (g_root_cost_hp - u16(0x9c2));
+  return h;
+}
+
+// Returns the new node's id, or -1 if it was not worth keeping.
+int file_node(int parent, const Plan &played, int frames, bool won, std::vector<uint8_t> &st) {
+  uint64_t th = hash_tiles(), key = won ? 0 : cell_key(th, frames);
+  float cost = node_cost(frames);
+  float h = won ? 0 : estimate(th);
+  Cell *c = nullptr;
+  if (!won) {
+    lock();
+    uint32_t i = key & (cell_cap - 1);
+    while (cells[i].key && cells[i].key != key) i = (i + 1) & (cell_cap - 1);
+    bool take = !cells[i].key || nodes[cells[i].node].cost > cost + 2;
+    unlock();
+    if (!take) return -1;
+  }
+  Node nd{};
+  nd.parent = parent;
+  nd.frames = frames;
+  nd.cost = cost;
+  nd.h = h;
+  nd.region = region_of(s16(0xaf6), s16(0xafa));
+  nd.epoch = g_epoch;
+  for (int i = 0; i < MAXSEG; i++) nd.seg[i] = i < played.n ? played.s[i] : Seg{0, 0};
+  sm_save(st.data());
+  nd.blob = store(st.data(), nd.blob_len);
+  if (nd.blob == ~0ull) { S->stop = 1; return -1; }
+  lock();
+  if (S->n_nodes >= max_nodes) { S->stop = 1; unlock(); return -1; }
+  int id = S->n_nodes;
+  if (won) {
+    S->n_nodes++;
+    nodes[id] = nd;
+    if (S->best_sol < 0 || cost < S->best_cost) { S->best_sol = id; S->best_cost = cost; }
+    if (S->n_sol++ == 0) S->t_first = now();
+    if (S->n_sol >= P.solutions) S->stop = 1;
+  } else {
+    uint32_t i = key & (cell_cap - 1);
+    while (cells[i].key && cells[i].key != key) i = (i + 1) & (cell_cap - 1);
+    c = &cells[i];
+    if (c->key && nodes[c->node].cost <= cost + 2) { unlock(); return -1; }
+    if (c->key) {
+      nd.visits = nodes[c->node].visits / 2;
+      nodes[c->node].visits = 1u << 30;  // superseded: skipped when popped
+    } else {
+      c->key = key;
+      S->n_cells++;
+    }
+    S->n_nodes++;
+    nodes[id] = nd;
+    c->node = id;
+    hpush({prio(nd), id});
+    if (h < S->best_h) { S->best_h = h; S->best_x = s16(0xaf6); S->best_y = s16(0xafa); }
+  }
+  unlock();
+  return id;
+}
+
+void worker(int idx, double t0) {
+  rng.s = P.seed * 0x9E3779B97F4A7C15ull + idx * 7919 + 12345;
+  for (int i = 0; i < 8; i++) rng.next();
+  std::vector<uint8_t> st(snap);
+  while (!S->stop.load(std::memory_order_relaxed)) {
+    double t = now() - t0;
+    if (t > P.max_seconds) break;
+    if ((int)(t / 1.5) != g_epoch) {
+      g_epoch = t / 1.5;
+      memcpy(g_effort, S->region_visits, sizeof g_effort);
+      dist_cache.clear();
+    }
+    lock();
+    if (S->n_sol && now() - S->t_first > P.extra_seconds) { S->stop = 1; unlock(); break; }
+    int id = -1;
+    while (S->n_heap > 0) {
+      std::pop_heap(heap, heap + S->n_heap, hless);
+      HeapItem it = heap[--S->n_heap];
+      id = it.node;
+      if (nodes[id].visits < (1u << 30)) {
+        float p = prio(nodes[id]);
+        if (p <= it.p + 4 || !S->n_heap || p <= heap[0].p) break;
+        hpush({p, id});  // its region has been tried a lot since it was queued
+      }
+      id = -1;
+    }
+    if (id < 0) { unlock(); usleep(500); continue; }
+    nodes[id].visits++;
+    S->region_visits[nodes[id].region]++;
+    hpush({prio(nodes[id]), id});
+    Node nd = nodes[id];
+    unlock();
+    if (S->n_sol && nd.cost >= S->best_cost) continue;
+
+    fetch(nd, st.data());
+    sm_load(st.data());
+    if (nd.epoch != g_epoch) {
+      float h = estimate(hash_tiles());
+      lock();
+      nodes[id].h = h;
+      nodes[id].epoch = g_epoch;
+      bool later = h > nd.h + 4 && S->n_heap > 1;
+      if (later && nodes[id].visits < (1u << 30)) hpush({prio(nodes[id]), id});
+      unlock();
+      if (later) continue;
+    }
+    int parent = id, frames = nd.frames, ran = 0;
+    // A short chain of macros per load: cheap, and carries momentum through.
+    update_hint(hash_tiles());
+    int chain = rng.chance(0.3f) ? 3 : 1;
+    while (chain-- > 0) {
+      Plan p, done;
+      make_plan(p);
+      Status r = RUNNING;
+      if (p.n && p.s[0].btn == 0xffff) {
+        int want = want_weapon();
+        p.n = 0;
+        if (want < 0) break;
+        for (int k = 0; k < 6 && u16(0x9d2) != want; k++) {
+          if (done.n + 2 > MAXSEG) break;
+          sm_step(SEL, 2, 0); sm_step(0, 2, 0); frames += 4; ran += 4;
+          done.add(SEL, 2); done.add(0, 2);
+          if ((r = status()) != RUNNING) break;
+        }
+      }
+      for (int i = 0; i < p.n && r == RUNNING; i++) {
+        int k = 0;
+        for (; k < p.s[i].n && r == RUNNING; k++) {
+          sm_step(p.s[i].btn, 1, 0);
+          r = status();
+        }
+        done.add(p.s[i].btn, k);
+        frames += k;
+        ran += k;
+      }
+      if (r == LOST || !done.n) break;
+      parent = file_node(parent, done, frames, r == WON, st);
+      if (r == WON || parent < 0) break;
+    }
+    S->frames += ran;
+  }
+}
+}  // namespace
+
+extern "C" {
+// arena_mb: shared memory for savestates. Call once, before the first search.
+int search_init(int64_t arena_mb, int nodes_max) {
+  snap = sm_snap_size();
+  arena_cap = (uint64_t)arena_mb << 20;
+  max_nodes = nodes_max;
+  cell_cap = 1;
+  while (cell_cap < (uint32_t)nodes_max * 2) cell_cap <<= 1;
+  S = shalloc<Shared>(1);
+  nodes = shalloc<Node>(max_nodes);
+  cells = shalloc<Cell>(cell_cap);
+  heap = shalloc<HeapItem>((size_t)max_nodes * 2);
+  arena = shalloc<uint8_t>(arena_cap);
+  root = shalloc<uint8_t>(snap);
+  return S && nodes && cells && heap && arena && root ? 0 : 1;
+}
+
+// Tile distances for a map that is not loaded in the emulator (used by the route planner).
+void flood_static(int w, int h, const uint8_t *ty, const uint8_t *bt, int items, int supers, int pbs,
+                  const int32_t *tgt, int n_tgt, int strict, uint16_t *out) {
+  DistMap m{w, h, {}};
+  flood(m, ty, bt, Caps{items, supers, pbs}, tgt, n_tgt, strict);
+  memcpy(out, m.d.data(), 2 * (size_t)w * h);
+}
+
+// Search from the emulator's current state. On success out[] receives one button word per frame.
+int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *out, int out_cap, Result *res) {
+  P = *params;
+  W = sm_wram();
+  targets.assign(tgt, tgt + n_tgt);
+  dist_cache.clear();
+  g_epoch = 0;
+  memset(g_effort, 0, sizeof g_effort);
+  madvise(arena, arena_cap, MADV_REMOVE);
+  madvise(cells, sizeof(Cell) * (size_t)cell_cap, MADV_REMOVE);
+  memset((void *)S, 0, sizeof *S);
+  pthread_mutexattr_t ma;
+  pthread_mutexattr_init(&ma);
+  pthread_mutexattr_setpshared(&ma, PTHREAD_PROCESS_SHARED);
+  pthread_mutex_init(&S->mu, &ma);
+  S->best_sol = -1;
+  S->best_h = 1e9;
+  sm_save(root);
+  g_root_cost_hp = u16(0x9c2);
+  g_root_ammo = ammo();
+  std::vector<uint8_t> st(snap);
+  rng.s = P.seed + 99;
+  file_node(-1, Plan(), 0, false, st);
+  double t0 = now();
+  std::vector<pid_t> kids;
+  for (int i = 0; i < P.workers; i++) {
+    pid_t pid = fork();
+    if (pid == 0) { worker(i, t0); _exit(0); }
+    kids.push_back(pid);
+  }
+  for (pid_t k : kids) waitpid(k, nullptr, 0);
+  sm_load(root);
+
+  memset(res, 0, sizeof *res);
+  res->seconds = now() - t0;
+  res->nodes = S->n_nodes;
+  res->cells = S->n_cells;
+  res->frames_run = S->frames;
+  res->best_h = S->best_h;
+  res->best_x = S->best_x;
+  res->best_y = S->best_y;
+  if (S->best_sol < 0) return 0;
+  std::vector<uint16_t> seq;
+  for (int id = S->best_sol; id > 0; id = nodes[id].parent) {
+    std::vector<uint16_t> part;
+    for (const Seg &s : nodes[id].seg) part.insert(part.end(), s.n, s.btn);
+    seq.insert(seq.begin(), part.begin(), part.end());
+  }
+  res->found = 1;
+  res->n_inputs = std::min<int>(seq.size(), out_cap);
+  res->frames_out = seq.size();
+  memcpy(out, seq.data(), res->n_inputs * 2);
+  return 1;
+}
+}
+
+// Effort per 32-pixel square of the last search, for debugging (see region_of()).
+extern "C" uint32_t search_effort(int px, int py) { return S->region_visits[region_of(px, py)]; }

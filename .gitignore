@@ -1,0 +1,9 @@
+engine/build/
+__pycache__/
+*.sfc
+*.smc
+*.zip
+*.state
+*.srm
+/data/
+/runs/

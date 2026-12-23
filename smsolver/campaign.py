@@ -1,0 +1,191 @@
+"""Plays the game: pick a goal, plan a route, search each room, learn from failures."""
+import argparse
+import os
+import time
+
+from .emu import DOWN
+from .game import Game, describe
+from .world import World
+
+# How much detour (in tiles) an item is worth. Anything not listed is only taken when close by.
+VALUE = dict(morph=20000, missile=300, bombs=12000, super=600, pb=600, charge=1500, ice=4000, hijump=3000, speed=5000,
+             wave=1000, spazer=600, varia=9000, gravity=9000, spacejump=5000, plasma=2500, grapple=2500, screw=4000,
+             energy=900, reserve=100, springball=0, xray=-500)
+FIRST = dict(missile=6000, super=8000, pb=9000)
+
+
+class Campaign:
+    def __init__(self, game, out, log=print):
+        self.g, self.w, self.out, self.log = game, World(game), out, log
+        self.t0 = time.time()
+        self.n = 0
+        self.hopeless = {}
+
+    def say(self, *a):
+        self.log(f"[{time.time() - self.t0:6.0f}s]", *a, flush=True)
+
+    def save(self, tag):
+        self.n += 1
+        self.g.checkpoint(os.path.join(self.out, f"{self.n:03d}_{tag}.npz"))
+
+    def item_value(self, it):
+        g, k = self.g, it["kind"]
+        v = VALUE.get(k, 0)
+        cap = dict(missile=0x9C8, super=0x9CC, pb=0x9D0).get(k)
+        if cap and not g.u16(cap):
+            v += FIRST[k]
+        return v - self.hopeless.get(it["id"], 0)
+
+    def choose(self, best):
+        opts = []
+        for n, (c, _) in best.items():
+            if n[0] == "item":
+                it = self.w.items[n[1]]
+                opts.append((c - self.item_value(it), n))
+            elif n[0] == "boss":
+                opts.append((c - 4000 + self.hopeless.get(n, 0), n))
+        return min(opts) if opts else None
+
+    def weapons(self):
+        g = self.g
+        m = 1
+        m |= 2 * bool(g.u16(0x9C6)) | 4 * bool(g.u16(0x9CA)) | 8 * bool(g.u16(0x9CE))
+        return m if m != 1 else 0
+
+    def refill_wish(self, best):
+        """A refill stop worth making now, as (score, node), or None."""
+        g = self.g
+        low_hp = g.hp < 0.45 * g.u16(0x9C4)
+        low_mis = g.u16(0x9C8) and g.u16(0x9C6) < min(5, g.u16(0x9C8))
+        opts = []
+        for n, (c, _) in best.items():
+            if n[0] == "station":
+                kind = self.w.stations[n[1:]]
+                if kind == "ship" and (low_hp or low_mis) or kind == "energy" and low_hp or kind == "missile" and low_mis:
+                    opts.append((c + self.hopeless.get(n, 0), n))
+        return min(opts) if opts else None
+
+    def step_station(self, node, prev, seconds):
+        g, kind = self.g, self.w.stations[node[1:]]
+        room, x, y = self.w.rooms[node[1]], node[2], node[3]
+        w = room.w * 16
+        if kind == "ship":
+            r = g.attempts("region", rect=(x * 16 - 6, y * 16 - 24, x * 16 + 6, y * 16 + 24), targets=[y * w + x], seconds=seconds)
+            if r.found:
+                g.play(0, 30)
+                g.play(DOWN, 12)
+                g.play(0, 300)
+                g.settle()
+        else:
+            want = (g.u16(0x9C4), 0, 0, 0) if kind == "energy" else (0, g.u16(0x9C8), 0, 0)
+            r = g.attempts("refill", rect=want, targets=[y * w + x - 1, y * w + x + 1], seconds=seconds)
+            g.settle()
+        self.say(f"  REFILL {kind} in {room.ptr:04X}", describe(r), g.info())
+        if not r.found or g.hp < g.u16(0x9C4) and kind != "missile":
+            self.hopeless[node] = self.hopeless.get(node, 0) + 1500
+        return bool(r.found)
+
+    def boss_awake(self):
+        g = self.g
+        return any(g.u16(0xF78 + 64 * k) and g.u16(0xF8C + 64 * k) >= 700 for k in range(8))
+
+    def step_boss(self, node, prev, seconds):
+        g, room = self.g, self.w.rooms[self.g.room]
+        bit = self.w.boss(room)
+        if not bit:
+            return True
+        for _ in range(60):  # let it appear
+            slot = max(range(8), key=lambda k: g.u16(0xF8C + 64 * k) * (g.u16(0xF78 + 64 * k) != 0))
+            if g.u16(0xF8C + 64 * slot) >= 200:
+                break
+            g.play(0, 10)
+        for i in range(3):
+            r = g.run_search("boss", bit, fight=1, seconds=30 + 30 * i, solutions=3, w_boss=80 / max(g.u16(0xF8C + 64 * slot), 1),
+                             weapons=self.weapons(), enemy_slot=slot, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
+            self.say(f"  BOSS in {room.ptr:04X} hp {g.u16(0xF8C + 64 * slot)}", describe(r), g.info())
+            if r.found:
+                break
+        else:
+            self.hopeless[node] = self.hopeless.get(node, 0) + 5000
+            return False
+        for _ in range(200):
+            if g.boss_bits(bit >> 8) & bit & 0xFF:
+                break
+            g.play(0, 10)
+        g.settle()
+        self.save(f"boss{room.ptr:04X}")
+        return bool(g.boss_bits(bit >> 8) & bit & 0xFF)
+
+    def step_door(self, node, prev, seconds):
+        g, w = self.g, self.w
+        room = w.rooms[g.room]
+        idx = [d.ptr for d in room.doors].index(node[1])
+        lock, plm, kw = w.lock_cost(room, idx), w.lock(room, idx), {}
+        if lock == w.KILL:
+            kw = dict(kill=1, acts=dict(fight=4))
+        elif plm:
+            kw = dict(lock_arg=plm.arg, weapons=self.weapons(), acts=dict(weapon=1.5, shoot=4))
+        r = g.goto_door(node[1], seconds=seconds, **kw)
+        self.say(f"  {room.ptr:04X} -> {w.rom.door(node[1]).dest:04X}", describe(r), f"hp={g.hp}")
+        if not r.found:
+            k = (room.ptr, prev, node)
+            w.penalty[k] = w.penalty.get(k, 0) + 1500
+        return bool(r.found)
+
+    def step_item(self, node, prev, seconds):
+        g, w = self.g, self.w
+        it, room = w.items[node[1]], w.rooms[g.room]
+        r = g.attempts("item", it["id"], targets=[it["y"] * room.w * 16 + it["x"]], seconds=seconds, weapons=self.weapons())
+        self.say(f"  ITEM {it['kind']} #{it['id']} in {room.ptr:04X}", describe(r))
+        if r.found:
+            g.settle()
+            self.say("   ", g.info())
+            self.save(f"{it['kind']}{it['id']}")
+        else:
+            self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + 4000
+        return bool(r.found)
+
+    def run(self, until, seconds=20):
+        came = ("at",)
+        while time.time() - self.t0 < until:
+            if self.w.boss(self.w.rooms[self.g.room]) and self.boss_awake():
+                self.step_boss(("boss", self.g.room), None, seconds)
+            best = self.w.explore()
+            c = self.choose(best)
+            if not c:
+                self.say("nothing reachable", self.g.info())
+                return
+            fill = self.refill_wish(best)
+            if fill and fill[0] < 2500:
+                c = fill
+            path = self.w.path(best, c[1])
+            goal = self.w.items[c[1][1]] if c[1][0] == "item" else c[1]
+            self.say(f"goal {goal} score {c[0]} steps {len(path)}")
+            steps = dict(door=self.step_door, item=self.step_item, station=self.step_station, boss=self.step_boss)
+            for i, node in enumerate(path):
+                if not steps[node[0]](node, came if i == 0 else path[i - 1], seconds):
+                    came = ("at",)
+                    break
+                came = node
+                if node[0] == "door" and c[1][0] != "station" and self.g.hp < 0.3 * self.g.u16(0x9C4):
+                    break  # think again: a refill may be close
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--start", help="checkpoint to resume")
+    ap.add_argument("--out", default="data/run")
+    ap.add_argument("--time", type=float, default=100)
+    ap.add_argument("--seed", type=int, default=1)
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    g = Game()
+    g.seed = a.seed * 1000
+    g.restore(a.start)
+    c = Campaign(g, a.out)
+    c.run(a.time)
+    c.save("end")
+
+
+if __name__ == "__main__":
+    main()

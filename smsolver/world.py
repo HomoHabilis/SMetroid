@@ -1,0 +1,255 @@
+"""Room graph and route planner. Works from ROM data plus the live save data in RAM."""
+import ctypes as C
+import heapq
+
+import numpy as np
+
+ITEMS = ["energy", "missile", "super", "pb", "bombs", "charge", "ice", "hijump", "speed", "wave", "spazer",
+         "springball", "varia", "gravity", "xray", "plasma", "grapple", "spacejump", "screw", "morph", "reserve"]
+ITEM_BASE_PAL = 0xEEDD  # US ROM: 0xEED7
+
+
+def decompress(d, o):
+    """Super Metroid's LZ format."""
+    out = bytearray()
+    while d[o] != 0xFF:
+        c, n = d[o] >> 5, (d[o] & 31) + 1
+        if c == 7:
+            c, n = d[o] >> 2 & 7, ((d[o] & 3) << 8 | d[o + 1]) + 1
+            o += 1
+        o += 1
+        if c == 0:
+            out += d[o:o + n]
+            o += n
+        elif c == 1:
+            out += d[o:o + 1] * n
+            o += 1
+        elif c == 2:
+            out += (d[o:o + 2] * (n // 2 + 1))[:n]
+            o += 2
+        elif c == 3:
+            out += bytes((d[o] + i) & 255 for i in range(n))
+            o += 1
+        else:
+            if c in (4, 5):
+                s = d[o] | d[o + 1] << 8
+                o += 2
+            else:
+                s = len(out) - d[o]
+                o += 1
+            inv = 255 if c in (5, 7) else 0
+            for i in range(n):
+                out.append(out[s + i] ^ inv)
+    return bytes(out)
+
+
+class World:
+    KILL = 61  # lock_cost of a door that opens once the room's enemies are dead
+    BOSS = 400  # ... once the boss in this room is dead
+
+    def __init__(self, game):
+        self.g = game
+        self.rom = game.map
+        self.rooms = self.rom.all_rooms()
+        self.penalty = {}  # (room, entry, exit) -> extra cost learned from failed searches
+        self._lv = {}
+        f = game.lib.flood_static
+        f.argtypes = [C.c_int, C.c_int, C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_void_p]
+        self.item_base = ITEM_BASE_PAL if game.pal else 0xEED7
+        self.items = self._items()
+        self.stations = self._stations()
+
+    # -- static data -------------------------------------------------------------------------
+    def state(self, room):
+        """Room variant that would load with the current save data."""
+        g, eq = self.g, self.g.items
+        for s in room.states:
+            c = s.cond
+            ok = (c == 0xE5E6 or c == 0xE612 and g.event(s.arg) or c == 0xE629 and g.boss_bits(room.area) & s.arg or
+                  c == 0xE5FF and g.boss_bits(room.area) & 1 or c == 0xE640 and eq & 4 or
+                  c == 0xE652 and eq & 4 and g.u16(0x9C8) or c == 0xE669 and g.u16(0x9D0) or c == 0xE678 and eq & 0x2000)
+            if ok:
+                return s
+
+    def level(self, room, state):
+        k = state.level
+        if k not in self._lv:
+            d = decompress(self.rom.d, self.rom.off(k >> 16, k & 0xFFFF))
+            n = room.w * room.h * 256
+            self._lv[k] = (np.frombuffer(d[2:2 + 2 * n], np.uint8), np.frombuffer(d[2 + 2 * n:2 + 3 * n], np.uint8))
+        return self._lv[k]
+
+    def _items(self):
+        out = {}
+        for r in self.rooms.values():
+            for s in r.states:
+                for p in self.rom.plms(s):
+                    k = p.id - self.item_base
+                    if 0 <= k < 63 * 4 and k % 4 == 0:
+                        out[p.arg & 0xFF] = dict(id=p.arg & 0xFF, kind=ITEMS[k // 4 % 21], form=k // 84, room=r.ptr, x=p.x, y=p.y)
+        return out
+
+    def _stations(self):
+        """Places that refill health or missiles: {(room, x, y): kind}."""
+        out = {(0x91F8, 72, 67): "ship"}
+        for r in self.rooms.values():
+            for s in r.states:
+                for p in self.rom.plms(s):
+                    if p.id in (0xB6DF, 0xB6EB):
+                        out[(r.ptr, p.x, p.y)] = "energy" if p.id == 0xB6DF else "missile"
+        return out
+
+    def door_tiles(self, room, idx):
+        ty, bt = self.level(room, self.state(room))
+        i = np.nonzero((ty[1::2] >> 4 == 9) & ((bt & 0x7F) == idx))[0]
+        return i
+
+    def exit_tiles(self, room, idx):
+        """Where Samus must be to use a door (standing on the platform, for elevators)."""
+        if room.doors[idx].elevator and room.platform is not None:
+            return self.door_tiles(room, room.platform) - room.w * 16
+        return self.door_tiles(room, idx)
+
+    def entry_tiles(self, door):
+        """Tiles in door.dest where Samus arrives."""
+        room = self.rooms[door.dest]
+        w = room.w * 16
+        if door.elevator and room.platform is not None:
+            return [int(t) - w for t in self.door_tiles(room, room.platform)]
+        best = []
+        for k, d in enumerate(room.doors):
+            if not d.dest:
+                continue
+            t = self.door_tiles(room, k)
+            t = [int(v) for v in t if (v % w) // 16 == door.screen[0] and v // w // 16 == door.screen[1]]
+            opposite = (d.direction ^ 1) & 3 == door.direction & 3
+            if t and opposite:
+                best = t
+        if best:
+            return best
+        cx, cy = door.cap
+        if cx or cy:
+            return [min(cy + 1, room.h * 16 - 1) * w + cx]
+        return [(door.screen[1] * 16 + 8) * w + door.screen[0] * 16 + 8]
+
+    def lock(self, room, idx):
+        """The closed coloured/grey door PLM guarding a door, or None."""
+        w = room.w * 16
+        tiles = [int(t) for t in self.door_tiles(room, idx)]
+        for p in self.rom.plms(self.state(room)):
+            if 0xC842 <= p.id < 0xC8A2 and any(abs(t % w - p.x) <= 5 and abs(t // w - p.y) <= 5 for t in tiles):
+                a = p.arg & 0xFF
+                return None if self.g.u8(0xD8B0 + (a >> 3)) >> (a & 7) & 1 else p
+        return None
+
+    def boss(self, room):
+        """(area << 8 | mask) of the living boss of this room, or None."""
+        st = self.state(room)
+        kinds = {p.arg >> 10 & 31 for p in self.rom.plms(st) if 0xC842 <= p.id < 0xC85A}
+        kinds = [k for k in kinds if k < 3 and not self.g.boss_bits(room.area) >> k & 1]
+        if not kinds or max(self.enemy_hp(st), default=0) < 800:
+            return None
+        return room.area << 8 | 1 << kinds[0]
+
+    def enemy_hp(self, state):
+        out, a = [], state.enemies
+        while (e := self.rom.u16(0xA1, a)) != 0xFFFF and len(out) < 32:
+            out.append(self.rom.u16(0xA0, e + 4))
+            a += 16
+        return out
+
+    def lock_cost(self, room, idx):
+        """Extra cost of a closed door, None if it cannot be opened now."""
+        g, p = self.g, self.lock(room, idx)
+        if not p:
+            return 0
+        if p.id < 0xC85A:  # grey: opens on a condition
+            kind = p.arg >> 10 & 31
+            if kind == 3:
+                return self.KILL
+            if kind < 3 and g.boss_bits(room.area) >> kind & 1:
+                return 0
+            return self.BOSS if self.boss(room) else None
+        if p.id < 0xC872:
+            return 15 if g.u16(0x9D0) else None
+        if p.id < 0xC88A:
+            return 8 if g.u16(0x9CC) else None
+        return 8 if g.u16(0x9C6) >= 5 or g.u16(0x9CA) else None
+
+    # -- planning ----------------------------------------------------------------------------
+    def flood(self, room, targets, live=False, strict=True):
+        g = self.g
+        if live:
+            t, b = g.tiles()
+            ty, bt = (t.astype(np.uint16) << 12).view(np.uint8), b
+        else:
+            ty, bt = self.level(room, self.state(room))
+        ty, bt = np.ascontiguousarray(ty), np.ascontiguousarray(bt)
+        w, h = room.w * 16, room.h * 16
+        tg = np.asarray(targets, np.int32)
+        out = np.empty(w * h, np.uint16)
+        g.lib.flood_static(w, h, ty.ctypes.data, bt.ctypes.data, g.items, g.u16(0x9CC), g.u16(0x9D0),
+                           tg.ctypes.data, tg.size, int(strict), out.ctypes.data)
+        return out
+
+    def explore(self, max_cost=20000, strict=True):
+        """Cheapest path from Samus to every door and item: {node: (cost, previous node)}.
+
+        Nodes are ("at",) for the start, ("door", ptr) for having gone through a door, ("item", id).
+        """
+        g = self.g
+        room0 = self.rooms[g.room]
+        start = [min(max(g.y >> 4, 0), room0.h * 16 - 1) * room0.w * 16 + min(max(g.x >> 4, 0), room0.w * 16 - 1)]
+        best = {("at",): (0, None)}
+        pq = [(0, ("at",))]
+        by_room = {}
+        for it in self.items.values():
+            by_room.setdefault(it["room"], []).append(it)
+        while pq:
+            c, node = heapq.heappop(pq)
+            if c > best[node][0] or node[0] in ("item", "station", "boss") or c > max_cost:
+                continue
+            if node[0] == "at":
+                room, src, live = room0, start, True
+            else:
+                d = self.rom.door(node[1])
+                room, src, live = self.rooms[d.dest], self.entry_tiles(d), False
+            dist = self.flood(room, src, live, strict)
+
+            def push(n, tiles, extra):
+                if not len(tiles):
+                    return
+                v = int(dist[tiles].min())
+                if v >= 59000:
+                    return
+                v += c + extra + self.penalty.get((room.ptr, node, n), 0)
+                if n not in best or v < best[n][0]:
+                    best[n] = (v, node)
+                    heapq.heappush(pq, (v, n))
+
+            for k, d in enumerate(room.doors):
+                if not d.dest:
+                    continue
+                lock = self.lock_cost(room, k)
+                if lock is not None:
+                    push(("door", d.ptr), self.exit_tiles(room, k), 12 + lock)
+            if self.boss(room):
+                k = ("boss", room.ptr)
+                if k not in best or c + 100 < best[k][0]:
+                    best[k] = (c + 100, node)
+            for (rp, x, y), kind in self.stations.items():
+                if rp == room.ptr:
+                    near = [(y + dy) * room.w * 16 + x + dx for dy in (0, 1) for dx in (-1, 0, 1)]
+                    push(("station", rp, x, y), np.array(near), 5)
+            for it in by_room.get(room.ptr, ()):
+                if not g.has_item(it["id"]):
+                    push(("item", it["id"]), np.array([it["y"] * room.w * 16 + it["x"]]), 5)
+        return best
+
+    @staticmethod
+    def path(best, node):
+        out = []
+        while node is not None and node[0] != "at":
+            out.append(node)
+            node = best[node][1]
+        return out[::-1]

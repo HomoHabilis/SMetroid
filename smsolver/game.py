@@ -1,0 +1,200 @@
+"""Super Metroid on top of Emu: RAM meanings, input recording, and room-level searches."""
+import ctypes as C
+import json
+import os
+
+import numpy as np
+
+from .emu import A, DOWN, LEFT, RIGHT, START, UP, Emu
+from .rooms import Rom
+
+ACTS = ["run", "jump", "shoot", "aim", "walljump", "morph", "unmorph", "bomb", "weapon", "idle", "elevator",
+        "grapple", "longrun", "rejump", "spark", "fight"]
+DEFAULT_ACTS = dict(run=3, jump=4, shoot=2, aim=1, walljump=1, morph=0.5, unmorph=0.4, bomb=1, weapon=0.4, idle=0.4,
+                    elevator=0.05, grapple=0.4, longrun=0.5, rejump=0.6, spark=0.1, fight=0)
+GOAL = dict(door=1, item=2, boss=3, event=4, region=5, state=6, refill=7)
+
+
+class Params(C.Structure):
+    _fields_ = [("goal", C.c_int32), ("goal_arg", C.c_int32), ("rect", C.c_int32 * 4), ("workers", C.c_int32),
+                ("max_seconds", C.c_float), ("max_nodes", C.c_int32), ("solutions", C.c_int32),
+                ("extra_seconds", C.c_float), ("seed", C.c_uint64), ("w_hurt", C.c_float), ("w_dist", C.c_float), ("w_visit", C.c_float),
+                ("w_damage", C.c_float), ("w_ammo", C.c_float), ("w_frame", C.c_float), ("w_noise", C.c_float),
+                ("w_boss", C.c_float), ("w_region", C.c_float), ("cell_px", C.c_int32), ("fight", C.c_int32), ("weapon_mask", C.c_int32),
+                ("act", C.c_float * len(ACTS)), ("enemy_slot", C.c_int32), ("kill", C.c_int32), ("lock_arg", C.c_int32), ("elev", C.c_int32 * 3)]
+
+
+class Result(C.Structure):
+    _fields_ = [("found", C.c_int32), ("nodes", C.c_int32), ("cells", C.c_int32), ("frames_out", C.c_int32),
+                ("n_inputs", C.c_int32), ("frames_run", C.c_int64), ("seconds", C.c_float), ("best_h", C.c_float),
+                ("best_x", C.c_int32), ("best_y", C.c_int32), ("hp", C.c_int32)]
+
+
+class Game(Emu):
+    def __init__(self, rom=None, arena_mb=7000, max_nodes=600000, **kw):
+        super().__init__(rom, **kw)
+        self.map = Rom(self.rom.tobytes())
+        self.inputs = []  # every frame since power-on
+        self.lib.search_run.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p, C.c_int, C.c_void_p]
+        self.lib.search_init.argtypes = [C.c_int64, C.c_int]
+        self.max_nodes = max_nodes
+        if self.lib.search_init(arena_mb, max_nodes):
+            raise RuntimeError("no memory for search arena")
+        self.seed = 1
+
+    # -- recording ---------------------------------------------------------------------------
+    def play(self, buttons=0, n=1):
+        self.inputs += [buttons] * n
+        self.step(buttons, n)
+
+    def checkpoint(self, path):
+        with open(path, "wb") as f:
+            np.savez_compressed(f, state=np.frombuffer(self.freeze(), np.uint8), inputs=np.array(self.inputs, np.uint16))
+
+    def restore(self, path):
+        z = np.load(path)
+        self.unfreeze(z["state"].tobytes())
+        self.inputs = z["inputs"].tolist()
+
+    # -- state -------------------------------------------------------------------------------
+    gs = property(lambda s: s.u16(0x998))
+    room = property(lambda s: s.u16(0x79B))
+    x = property(lambda s: s.s16(0xAF6))
+    y = property(lambda s: s.s16(0xAFA))
+    hp = property(lambda s: s.u16(0x9C2))
+    items = property(lambda s: s.u16(0x9A4))
+    beams = property(lambda s: s.u16(0x9A8))
+
+    def has_item(self, i):
+        return bool(self.u8(0xD870 + (i >> 3)) >> (i & 7) & 1)
+
+    def boss_bits(self, area):
+        return self.u8(0xD828 + area)
+
+    def event(self, i):
+        return bool(self.u8(0xD820 + (i >> 3)) >> (i & 7) & 1)
+
+    def info(self):
+        return dict(gs=hex(self.gs), room=hex(self.room), x=self.x, y=self.y, hp=f"{self.hp}/{self.u16(0x9C4)}",
+                    mis=f"{self.u16(0x9C6)}/{self.u16(0x9C8)}", sup=f"{self.u16(0x9CA)}/{self.u16(0x9CC)}",
+                    pb=f"{self.u16(0x9CE)}/{self.u16(0x9D0)}", items=hex(self.items), beams=hex(self.beams),
+                    frame=len(self.inputs))
+
+    def tiles(self):
+        w, h = self.u16(0x7A5), self.u16(0x7A7)
+        n = w * h
+        t = self.ram[0x10002:0x10002 + 2 * n].view(np.uint16).reshape(h, w)
+        return t >> 12, self.ram[0x16402:0x16402 + n].reshape(h, w)
+
+    def ascii(self):
+        t, _ = self.tiles()
+        rows = [["%x" % v if v else "." for v in r] for r in t]
+        yy, xx = self.y >> 4, self.x >> 4
+        if 0 <= yy < len(rows) and 0 <= xx < len(rows[0]):
+            rows[yy][xx] = "@"
+        return "\n".join("".join(r) for r in rows)
+
+    # -- waiting -----------------------------------------------------------------------------
+    def in_control(self):
+        """True if the game runs normally and Samus reacts to left/right."""
+        if self.gs != 8 or self.u16(0x797):
+            return False
+        s, seen = self.save(), []
+        for b in (LEFT, RIGHT):
+            self.step(b, 14)
+            seen.append((self.x, self.u16(0xA1C), self.gs))
+            self.load(s)
+        return seen[0] != seen[1] and seen[0][2] == 8
+
+    def settle(self, limit=3000, mash=True):
+        """Let transitions, fanfares and message boxes finish."""
+        for i in range(0, limit, 4):
+            if self.in_control():
+                return True
+            self.play(A if mash and self.gs == 8 and i % 32 == 0 else 0, 4)
+        return False
+
+    def boot(self):
+        """Power-on to the first moment of control, through the menus."""
+        f = 0
+        while not (self.gs == 8 and f > 3000):
+            self.play(START if (f // 5) % 16 == 0 else 0, 5)
+            f += 5
+            if f > 60000:
+                raise RuntimeError("boot stuck")
+        self.settle()
+
+    # -- search ------------------------------------------------------------------------------
+    def door_targets(self, index):
+        t, bts = self.tiles()
+        ys, xs = np.nonzero((t == 9) & ((bts & 0x7F) == index))
+        return ys * t.shape[1] + xs
+
+    def run_search(self, goal, arg=0, rect=(0, 0, 0, 0), targets=(), seconds=60, solutions=6, extra=2.0, acts=None,
+                   workers=None, w_dist=1.0, w_visit=1.0, w_damage=6.0, w_ammo=4.0, w_frame=0.01, w_noise=2.0,
+                   w_boss=0.05, w_region=0.03, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, w_hurt=0.2, commit=True):
+        p = Params()
+        p.goal, p.goal_arg = GOAL[goal], arg
+        p.rect[:] = rect
+        p.workers = workers or os.cpu_count()
+        p.max_seconds, p.max_nodes, p.solutions, p.extra_seconds = seconds, self.max_nodes, solutions, extra
+        self.seed += 1
+        p.seed = self.seed
+        p.w_dist, p.w_visit, p.w_damage, p.w_ammo = w_dist, w_visit, w_damage, w_ammo
+        p.w_frame, p.w_noise, p.w_boss, p.w_region = w_frame, w_noise, w_boss, w_region
+        p.cell_px, p.fight, p.weapon_mask, p.enemy_slot = cell_px, fight, weapons, enemy_slot
+        p.elev[:] = elev
+        p.kill, p.lock_arg, p.w_hurt = kill, lock_arg, w_hurt
+        a = dict(DEFAULT_ACTS, **(acts or {}))
+        p.act[:] = [a[k] for k in ACTS]
+        tg = np.asarray(targets, np.int32)
+        out = np.zeros(200000, np.uint16)
+        r = Result()
+        self.lib.search_run(C.byref(p), tg.ctypes.data, tg.size, out.ctypes.data, out.size, C.byref(r))
+        if r.found and commit:
+            for b in out[:r.n_inputs].tolist():
+                self.play(b)
+        return r
+
+    def attempts(self, *a, seconds=20, tries=3, **kw):
+        """Restart the search a few times: run times vary a lot, so short tries beat one long one."""
+        total = 0.0
+        for i in range(tries):
+            r = self.run_search(*a, seconds=seconds * (0.5 + 0.5 * i), **dict(dict(w_visit=(1.0, 2.0, 0.5)[i % 3],
+                                cell_px=(16, 16, 8)[i % 3]), **kw))
+            total += r.seconds
+            if r.found:
+                break
+        r.seconds = total
+        return r
+
+    def goto_door(self, door, **kw):
+        room = self.map.room(self.room)
+        idx = [d.ptr for d in room.doors].index(door)
+        targets = self.door_targets(idx)
+        if room.doors[idx].elevator:
+            pad = self.door_targets(room.platform)
+            w = room.w * 16
+            kw["elev"] = (int(pad[0]) % w * 16 + 16, int(pad[0]) // w * 16 - 24, UP if room.doors[idx].direction & 3 == 3 else DOWN)
+            targets = pad - w
+        r = self.attempts("door", door, targets=targets, **kw)
+        if r.found:
+            old = self.room
+            for _ in range(800):
+                if self.gs == 8 and self.room != old and not self.u16(0xE18):
+                    break
+                self.play(0, 4)
+            self.settle(mash=False)
+        return r
+
+    def png(self, path):
+        from PIL import Image
+        s = self.save()
+        im = Image.fromarray(self.frame()[:, :, :3])
+        self.load(s)
+        im.save(path)
+
+
+def describe(r):
+    return (f"found={r.found} {r.seconds:.1f}s nodes={r.nodes} cells={r.cells} frames_run={r.frames_run} "
+            f"solution={r.frames_out}f best_h={r.best_h:.0f} at ({r.best_x},{r.best_y})")

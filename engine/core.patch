@@ -1,0 +1,43 @@
+--- a/apu/apu.cpp
++++ b/apu/apu.cpp
+@@ -638,6 +638,12 @@
+ 			spc::ratio_denominator;
+ }
+ 
++void S9xAPUTiming (int32 *ref, uint32 *rem, bool set)
++{
++	if (set) { spc::reference_time = *ref; spc::remainder = *rem; }
++	else { *ref = spc::reference_time; *rem = spc::remainder; }
++}
++
+ uint8 S9xAPUReadPort (int port)
+ {
+ 	S9xAPUExecute ();
+--- a/apu/bapu/dsp/sdsp.cpp
++++ b/apu/bapu/dsp/sdsp.cpp
+@@ -4,6 +4,7 @@
+ namespace SNES {
+ 
+ DSP dsp;
++bool sm_no_dsp = false;
+ 
+ #include "SPC_DSP.cpp"
+ 
+--- a/apu/bapu/dsp/sdsp.hpp
++++ b/apu/bapu/dsp/sdsp.hpp
+@@ -1,6 +1,7 @@
+ #include "SPC_DSP.h"
+ #include <stdio.h>
+ 
++extern bool sm_no_dsp;
+ class DSP : public Processor {
+ public:
+   inline uint8 read(uint8 addr) {
+@@ -9,6 +10,7 @@
+   }
+ 
+   inline void synchronize (void) {
++    if (sm_no_dsp) { clock = 0; return; }
+     if (clock) {
+       spc_dsp.run (clock);
+       clock = 0;
