@@ -25,6 +25,7 @@ class Campaign:
         self.hopeless = {}
         self.stocking = False
         self.seen = set()
+        self.far_stock = None
         self.prepared = 0
 
     def say(self, *a):
@@ -77,7 +78,7 @@ class Campaign:
 
     def low(self):
         g = self.g
-        return g.hp < min(120, 0.45 * g.u16(0x9C4)) or g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8))
+        return g.hp < min(300, 0.45 * g.u16(0x9C4)) or g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8))
 
     def lacking(self, want):
         """The part of want = (health, missiles, supers, power bombs) that Samus could carry but does not have."""
@@ -114,7 +115,7 @@ class Campaign:
     def stock(self, want, limit=240, enough=None):
         """Collect health and ammunition: here, at stations and in rooms with good drops. True if complete.
 
-        enough: when true, stay in this room only."""
+        enough: what will do if nothing is close by."""
         g, w, t = self.g, self.w, time.time()
         if self.stocking:
             return False
@@ -147,7 +148,7 @@ class Campaign:
                         miss = self.drops_missing(want, room)
                         if fails.get(room.ptr, 0) < 2 and miss < 9 * kinds:
                             opts.append((c + 60 * miss + 200 * fails.get(room.ptr, 0), n))
-                if not opts:
+                if not opts or enough and min(opts)[0] > 300:
                     break
                 cost, node = min(opts)
                 path = w.path(best, node)
@@ -364,9 +365,16 @@ class Campaign:
         g, w = self.g, self.w
         w.note_openings()
         room = w.rooms[g.room]
-        idx = [d.ptr for d in room.doors].index(node[1])
+        idx = next((i for i, d in enumerate(room.doors) if d.ptr == node[1]), None)
+        if idx is None:  # carried on to another room, as in the tube of Maridia
+            return False
         lock, plm, kw = w.lock_cost(room, idx), w.lock(room, idx), dict(weapons=self.weapons(), w_ammo=60.0)
         if lock == w.KILL:
+            foes = [k for k in range(8) if g.u16(0xF78 + 64 * k) and 900 < g.u16(0xF8C + 64 * k) < 30000]
+            for slot in foes:  # tough guards are fought like bosses, one by one
+                if not self.fight(0, slot, limit=150):
+                    w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
+                    return False
             kw = dict(kw, kill=1, acts=dict(fight=4))
         elif plm and not w.grey(plm):
             if lock == 500:
@@ -385,7 +393,8 @@ class Campaign:
             return False
         hp = g.hp
         fails = w.penalty.get((room.ptr, None, node), 0) // 1000
-        if fails:  # the way that needs no ammunition may be too hard: try the ones that do
+        if fails or g.u16(0x9CE) > 3 and (g.tiles()[0] == 0xF).any():
+            # the way that needs no ammunition may be too hard, and bombs only reach so far
             kw = dict(kw, weapons=kw["weapons"] | self.weapons(True, True), w_ammo=min(kw["w_ammo"], 10.0))
         walk = lambda: g.goto_door(node[1], seconds=seconds, tries=3 + (fails > 0), first=3 * (fails > 0), **kw)
         run = lambda: g.goto_door(node[1], by=g.run_up, seconds=seconds, **dict(kw, weapons=kw["weapons"] | self.weapons(False, True)))
@@ -393,10 +402,23 @@ class Campaign:
         if g.items & 0x2000 and not room.doors[idx].elevator:
             t, bts = g.tiles()  # blocks in the way that only a boosted run breaks?
             ways = [run, walk] if ((t == 0xB) & ((bts & 0xF) >= 0xE)).any() else [walk, run]
+        start, n = g.save(), len(g.inputs)
         for way in ways:
             r = way()
             if r.found:
                 break
+        for _ in range(2):  # too costly: see whether another try gets hurt less
+            if not r.found or hp - g.hp < 0.15 * g.u16(0x9C4):
+                break
+            best, moves, left = g.save(), g.inputs[n:], g.hp
+            g.load(start)
+            del g.inputs[n:]
+            again = way()
+            if again.found and g.hp > left:
+                r = again
+            else:
+                g.load(best)
+                g.inputs[n:] = moves
         self.say(f"  {room.ptr:04X} -> {w.rom.door(node[1]).dest:04X}", describe(r), f"hp={g.hp}")
         k = (room.ptr, prev, node)
         if not r.found:
@@ -443,7 +465,7 @@ class Campaign:
             best = self.w.explore()
             c = self.choose(best)
             if self.low() and not (c and best[c[1]][0] < 100 and g.hp > 60):  # unless the goal is close
-                self.stock((min(250, int(0.7 * g.u16(0x9C4))), 10, 1, 0), enough=lambda: not self.low())
+                self.stock((min(500, int(0.7 * g.u16(0x9C4))), 10, 1, 0), enough=lambda: not self.low())
                 came = ("at",)
                 best = self.w.explore()
                 c = self.choose(best)
@@ -465,6 +487,11 @@ class Campaign:
                 if len(g.inputs) != n:
                     came = ("at",)
                     continue
+            if fights and len(path) >= 5 and g.hp < 0.6 * g.u16(0x9C4) and self.far_stock != fights[0].ptr:
+                self.far_stock = fights[0].ptr  # health is easier to find before the last stretch
+                self.stock((int(0.85 * g.u16(0x9C4)), 0, 0, 0))
+                came = ("at",)
+                continue
             for i, node in enumerate(path):
                 ok = self.guarded(steps[node[0]], node, came if i == 0 else path[i - 1], seconds)
                 if not ok:

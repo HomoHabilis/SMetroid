@@ -35,8 +35,8 @@ enum { B = 0x8000, Y = 0x4000, SEL = 0x2000, START = 0x1000, UP = 0x800, DN = 0x
 enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STATE = 6, G_REFILL = 7 };
 enum Act { AC_RUN, AC_JUMP, AC_SHOOT, AC_AIM, AC_WALLJUMP, AC_MORPH, AC_UNMORPH, AC_BOMB, AC_WEAPON, AC_IDLE,
            AC_ELEVATOR, AC_GRAPPLE, AC_LONGRUN, AC_REJUMP, AC_SPARK, AC_FIGHT, AC_N };
-const int MAXSEG = 8;
-const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd;  // plans that are worked out while playing
+const int MAXSEG = 24;
+const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb;  // plans that are worked out while playing
 }  // namespace
 
 extern "C" struct Params {
@@ -292,6 +292,9 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
   if (learned)
     for (int i = 0; i < n; i++)
       c2[i] = std::min<int>(230, c2[i] + std::min<uint32_t>(150, g_effort[region_of(i % m.w * 16, i / m.w * 16)] / 8));
+  if (learned)  // blocks to bomb in a ceiling take a trick, so having done it is worth a lot
+    for (int i = 0; i + m.w < n; i++)
+      if (int t = ty[2 * i + 1] >> 4; c[i] == 8 && t != 0xc && c[i + m.w] == 1 && ty[2 * (i + m.w) + 1] >> 4 == 0) c2[i] = std::min(230, c2[i] + 40);
   std::vector<uint8_t> deep(n);
   if (learned) out_of_reach(m, c, ty, cap.items, deep);
   m.d.assign(n, 60000);
@@ -901,6 +904,17 @@ bool balled_up() {
 }
 
 // Charge beam: hold the shot through movement macros, release it at a target when full.
+// Whether a power bomb laid here would break something.
+bool blast_helps() {
+  int w = u16(0x7a5), h = u16(0x7a7), x = s16(0xaf6) >> 4, y = s16(0xafa) >> 4;
+  for (int ty = std::max(0, y - 6); ty <= std::min(h - 1, y + 6); ty++)
+    for (int tx = std::max(0, x - 8); tx <= std::min(w - 1, x + 8); tx++) {
+      int t = W[0x10002 + 2 * (ty * w + tx) + 1] >> 4, b = W[0x16402 + ty * w + tx];
+      if ((t == 0xf && b < 8) || (t == 0xc && (b == 8 || b == 9))) return true;
+    }
+  return false;
+}
+
 void make_plan(Plan &p) {
   int cc = u16(0xcd0), ex, ey, mt = u8(0xa1f);
   bool can = (u16(0x9a6) & 0x1000) && u16(0x9d2) == 0 && mt != 4 && mt != 8 && mt != 0x11;
@@ -911,6 +925,14 @@ void make_plan(Plan &p) {
     return;
   }
   if (P.fight && P.weak[2] && foe && !balled_up() && rng.chance(0.15f)) { p.add(SNIPE, 1); return; }
+  if ((P.weapon_mask & 8) && !P.fight && u16(0x9ce) && (u16(0x9a2) & 4) && !u16(0x592) && rng.chance(0.06f) && blast_helps()) {
+    p.add(BLAST, 1);
+    return;
+  }
+  if ((u16(0x9a2) & 0x200) && !balled_up() && !hanging() && (mt == 3 || !u16(0xb36)) && rng.chance(P.fight ? 0.05f : mt == 3 ? 0.4f : 0.12f)) {
+    p.add(FLY, 1);
+    return;
+  }
   bool open = !P.fight || !P.weak[2] || weak_exposed();
   if (can && foe && cc >= 60 && rng.chance(!open ? 0.1f : P.fight && P.weak[2] ? 0.8f : 0.5f)) {
     int d = ex < 0 ? LT : RT, aim = abs(ey) < 24 ? 0 : ey < -2 * abs(ex) ? UP : ey < 0 ? R : L;
@@ -1162,6 +1184,53 @@ Status swing(Plan &done) {
   return r;
 }
 
+// Jump on and on in mid-air with the Space Jump, which works again each time Samus falls fast enough.
+Status fly(Plan &done) {
+  Status r = RUNNING;
+  auto play = [&](int btn, int most, auto until) {
+    int k = 0;
+    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    done.add(btn, k);
+  };
+  auto never = [] { return false; };
+  int d = pick_dir(0), hold = u16(0xcd0) && !u16(0x9d2) ? X : 0, hops = rng.range(1, 5), hp = u16(0x9c2);
+  int speed = rng.chance(0.6f) ? 0x290 : rng.range(0x290, 0x4a0);  // falling further before the next jump keeps lower
+  if (!u16(0xb36)) play(d | hold, 3, never), play(d | A | hold, 4, never);
+  while (hops-- && r == RUNNING && (int)u16(0x9c2) >= hp) {
+    play(d | A | hold, 80, [&] { return u8(0xa1f) != 3 || (u16(0xb36) == 2 && u16(0xb2d) >= speed); });
+    if (u8(0xa1f) != 3 || r != RUNNING) break;
+    if (rng.chance(0.2f)) d = d == LT ? RT : LT;
+    play(d | hold, 1, never);
+    play(d | A | hold, rng.range(2, 12), never);
+  }
+  return r;
+}
+
+// Lay a power bomb, in mid-air too, and see what it opens.
+Status blast(Plan &done) {
+  Status r = RUNNING;
+  auto play = [&](int btn, int most, auto until) {
+    int k = 0;
+    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    done.add(btn, k);
+  };
+  auto never = [] { return false; };
+  for (int at = u16(0x9d2); at != 3 && done.n + 7 < MAXSEG && r == RUNNING;) {
+    play(SEL, 2, never), play(0, 2, never);
+    if (u16(0x9d2) == at || (at = u16(0x9d2)) == 0) break;
+  }
+  if (u16(0x9d2) != 3) return r;
+  for (int k = 0; k < 3 && !balled_up() && done.n + 5 < MAXSEG; k++) play(DN, 2, never), play(0, 2, balled_up);
+  if (!balled_up()) return r;
+  int left = u16(0x9ce);
+  play(X, 6, [&] { return (int)u16(0x9ce) < left; });
+  if ((int)u16(0x9ce) == left) return r;
+  int way = rng.chance(0.5f) ? 0 : rng.chance(0.5f) ? LT : RT;
+  play(way, 60, never);
+  play(0, 300, [] { return !u16(0x592); });
+  return r;
+}
+
 void worker(int idx, double t0) {
   rng.s = P.seed * 0x9E3779B97F4A7C15ull + idx * 7919 + 12345;
   for (int i = 0; i < 8; i++) rng.next();
@@ -1227,8 +1296,8 @@ void worker(int idx, double t0) {
           if ((r = status()) != RUNNING) break;
         }
       }
-      if (p.n && (p.s[0].btn == SNIPE || p.s[0].btn == SWING)) {
-        r = p.s[0].btn == SNIPE ? snipe(done) : swing(done);
+      if (p.n && p.s[0].btn >= FLY && p.s[0].btn != SWITCH) {
+        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : fly(done);
         p.n = 0;
         for (int i = 0; i < done.n; i++) frames += done.s[i].n, ran += done.s[i].n;
       }
