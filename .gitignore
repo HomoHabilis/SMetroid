@@ -7,3 +7,4 @@ __pycache__/
 *.srm
 /data/
 /runs/
+player/build/
