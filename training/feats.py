@@ -31,7 +31,7 @@ def one(ds):
 _T=None
 def TT():
     global _T
-    if _T is None: _T={(t['visit'],t['door']):t for t in pickle.load(open(D+'tasks.pkl','rb'))}
+    if _T is None: _T={(t['visit'],t['door']):t for t in pickle.load(open(D+TASKS,'rb'))}
     return _T
 def run(inp,outp):
     t0=time.time(); ds=[d for x in pickle.load(open(inp,'rb')) for d in x['demos']]

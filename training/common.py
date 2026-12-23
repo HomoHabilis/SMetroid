@@ -21,10 +21,11 @@ def start(t,mut=None):
 def solve(g,t,seconds,targets=None,**kw):
     n=len(g.inputs)
     kw=dict(dict(solutions=3,extra=.5,hurt_seconds=1.5,workers=1,weapons=1,quant=4),**kw)
+    walls=kw.pop('walls',True)
     # Wall jumps are a shortcut: look for a way without them first, and use them only if there is none.
     s0=g.save()
     r=g.run_search('door',t['door'],targets=t['targets'],seconds=seconds,**dict(kw,acts=dict(kw.get('acts') or {},walljump=0.0)))
-    if not r.found and kw.pop('walls',True):
+    if not r.found and walls:
         g.load(s0); del g.inputs[n:]
         r=g.run_search('door',t['door'],targets=t['targets'],seconds=seconds,**kw)
     b=np.array(g.inputs[n:],np.uint16)
@@ -32,3 +33,6 @@ def solve(g,t,seconds,targets=None,**kw):
 def fresh():
     """Pool initializer: search memory is shared between forks, so every worker needs its own."""
     if _g is not None and _g.lib.search_init(900,60000): raise RuntimeError('no memory')
+TASKS=os.environ.get('SM_TASKS') or 'tasks.pkl'
+# How the teacher plays in stage 2: shots mostly where the way is blocked or an enemy is near, the network choosing some moves.
+AIMED=dict(shoot=0.1,aim=0.1,fight=0.25)

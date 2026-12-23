@@ -2,17 +2,20 @@
 from common import *
 from multiprocessing import Pool
 import random
+HEAVY=10**7
 def mutate(seed):
-    """Moves blocks around: a few small platforms added, a few small holes made, away from doors and room edges."""
+    """Moves blocks around: small platforms added, small holes made, away from doors and room edges.
+    Seeds from HEAVY upwards change far more: about four times as many pieces, larger ones, and closer to doors and to Samus."""
     def f(g):
+        heavy=seed>=HEAVY; near=2 if heavy else 4
         r=np.random.RandomState(seed); w,h=g.u16(0x7a5),g.u16(0x7a7); n=w*h
         lv=g.ram[0x10002:0x10002+2*n].view(np.uint16).reshape(h,w); bt=g.ram[0x16402:0x16402+n].reshape(h,w)
         ty=lv>>12; safe=np.ones((h,w),bool); safe[:3]=safe[-3:]=False; safe[:,:3]=safe[:,-3:]=False
         ys,xs=np.nonzero(ty==9)
-        for y,x in zip(ys,xs): safe[max(0,y-4):y+5,max(0,x-5):x+6]=False
-        sx,sy=g.x>>4,g.y>>4; safe[max(0,sy-4):sy+5,max(0,sx-5):sx+6]=False
-        for _ in range(max(3,n//250)):
-            L=r.randint(1,6);H=r.randint(1,3)
+        for y,x in zip(ys,xs): safe[max(0,y-near):y+near+1,max(0,x-near-1):x+near+2]=False
+        sx,sy=g.x>>4,g.y>>4; safe[max(0,sy-near):sy+near+1,max(0,sx-near-1):sx+near+2]=False
+        for _ in range(max(12,n//60) if heavy else max(3,n//250)):
+            L=r.randint(1,10 if heavy else 6);H=r.randint(1,5 if heavy else 3)
             if r.rand()<.25: L,H=H,L
             x,y=r.randint(0,w-L),r.randint(0,h-H); box=(slice(y,y+H),slice(x,x+L))
             if not safe[box].all(): continue
