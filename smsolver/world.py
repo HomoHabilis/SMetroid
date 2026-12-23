@@ -47,7 +47,7 @@ def decompress(d, o):
 class World:
     KILL = 61  # lock_cost of a door that opens once the room's enemies are dead
     HEAT = 12  # how much longer a tile of way feels in a hot room
-    WET = 5  # ... and under water without the Gravity Suit
+    WET = 12 # ... and under water without the Gravity Suit
     BOSS = 400  # ... once the boss in this room is dead
 
     def __init__(self, game):
@@ -385,7 +385,7 @@ class World:
                 lock = self.lock_cost(room, k)
                 if lock is not None and not (unlocked and lock in (8, 500)):
                     out = self.exit_tiles(room, k)
-                    if live and lock and len(out) and dist[out].min() >= 59000:  # closed for now
+                    if live and len(out) and dist[out].min() >= 59000:  # closed for now, or just closing
                         keep, dist = dist, self.flood(room, src, False, strict)
                         push(("door", d.ptr), out, 12 + lock)
                         dist = keep

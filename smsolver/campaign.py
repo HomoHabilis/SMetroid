@@ -80,7 +80,9 @@ class Campaign:
             if n[0] == "item":
                 v = self.item_value(self.w.items[n[1]])
             elif n[0] == "boss":
-                v = 8000 - self.hopeless.get(n, 0)
+                room = self.w.rooms[n[1]]  # the strongest ones last, when she has found more
+                hp = max(self.w.enemy_hp(self.w.state(room)), default=0)
+                v = 8000 - min(hp, 20000) // 4 - self.hopeless.get(n, 0)
             elif n[0] == "secret" and self.g.u16(0x9CE) > 1:
                 v = 5000 - self.hopeless.get(n, 0)
             else:
