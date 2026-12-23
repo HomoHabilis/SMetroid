@@ -30,6 +30,7 @@ class Campaign:
         self.deep = None  # the boss at the end of a long way that Samus has come
         self.last = 0
         self.scenes = 0
+        self.endured = set()  # doors where a scene has been looked for already
         self.stands = 0
         self.barren = {}  # rooms where hunting for drops gave nothing: how often in a row
         self.brave = False
@@ -226,6 +227,8 @@ class Campaign:
             dead = g.hp == 0 or g.gs not in (8, 0xC)
             if not dead and (not ok or g.hp > 0.25 * g.u16(0x9C4) or g.hp > 0.6 * hp0):
                 return ok
+            if ok and not dead and node[0] == "boss" and g.hp > 60:
+                return ok  # health is found again faster than a boss is beaten again
             if dead:
                 self.say("  died, rewinding", g.info())
             elif best is None or g.hp > best[0]:
@@ -686,6 +689,10 @@ class Campaign:
                 r = q
             if r.found:
                 break
+            if way is ways[0] and node not in self.endured and not w.hot(room):  # quicker to rule out than the other ways
+                self.endured.add(node)
+                if self.endure(node, w.exit_tiles(room, idx) % (room.w * 16) * 16, kw):
+                    return True
         took = time.time() - began
         for _ in range(2):  # too costly: see whether another try gets hurt less
             if not r.found or took > seconds or hp - g.hp < 0.15 * g.u16(0x9C4):
