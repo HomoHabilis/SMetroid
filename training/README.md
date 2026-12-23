@@ -46,7 +46,7 @@ Needs `pip install numpy torch`. No GPU was used.
 | The same plus heavily altered rooms (chosen) | 88% | 87% |
 
 - Continuing from the previous weights gained little; a fresh network on all examples gained most. The fresh networks also trained for longer (660 s against 480 s).
-- Play needed to pass a validation crossing, median: search 1,169 frames and 32 saved positions; search with the network at 70% of the moves 368 frames and 13; network alone 1 try. Measured with the "rounds 1 to 3" network.
+- Play needed to pass a validation crossing, median: search 1,169 frames and 32 saved positions; search with the network at 70% of the moves 306 frames and 11; network alone 1 try (mean 1.6).
 
 ## Trial results (European ROM, 63 crossings in 29 unseen rooms)
 
