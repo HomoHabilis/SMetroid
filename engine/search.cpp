@@ -63,6 +63,7 @@ extern "C" struct Params {
   int32_t via, n_via;           // a door on the way whose room beyond is searched too (0: none), and how
                                 // many of the targets lead to it; the rest are in the room beyond
   int32_t push;                 // the boss cannot be hurt, only driven back from this x position (negative: to the left, 0: normal)
+  int32_t resume;               // start with what the last search learned about hard places
   int32_t elev[3];              // elevator platform x, y in pixels and button to ride it (0: none)
 };
 
@@ -161,7 +162,7 @@ uint64_t hash_tiles() {
 // Learned part of the distance map: effort already spent around a tile makes routes through it
 // more expensive, so a search stuck at a dead end or a too-high ledge turns to other routes.
 int g_epoch = 0;
-uint32_t g_effort[4096];
+uint32_t g_effort[4096], last_visits[4096];
 int g_root_room;
 inline bool beyond() { return P.via && u16(0x79b) != g_root_room; }  // past the door on the way
 inline int region_of(int px, int py) { return ((py >> 5 & 511) * 131 + (px >> 5) + (beyond() ? 1777 : 0)) & 4095; }
@@ -1252,6 +1253,10 @@ int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *ou
   pthread_mutexattr_init(&ma);
   pthread_mutexattr_setpshared(&ma, PTHREAD_PROCESS_SHARED);
   pthread_mutex_init(&S->mu, &ma);
+  if (P.resume) {
+    for (size_t i = 0; i < sizeof last_visits / sizeof *last_visits; i++) S->region_visits[i] = last_visits[i] / 2;
+    memcpy(g_effort, S->region_visits, sizeof g_effort);
+  }
   S->best_sol = -1;
   S->best_h = S->partial_h = 1e9;
   S->best_refill = P.goal == G_REFILL ? refill_left() : 0;
@@ -1273,6 +1278,7 @@ int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *ou
     kids.push_back(pid);
   }
   for (pid_t k : kids) waitpid(k, nullptr, 0);
+  memcpy(last_visits, S->region_visits, sizeof last_visits);
   sm_load(root);
 
   memset(res, 0, sizeof *res);

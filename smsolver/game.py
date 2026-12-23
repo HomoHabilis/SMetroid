@@ -21,7 +21,7 @@ class Params(C.Structure):
                 ("extra_seconds", C.c_float), ("hurt_seconds", C.c_float), ("seed", C.c_uint64), ("w_hurt", C.c_float), ("w_dist", C.c_float), ("w_visit", C.c_float),
                 ("w_damage", C.c_float), ("w_ammo", C.c_float), ("w_frame", C.c_float), ("w_noise", C.c_float),
                 ("w_boss", C.c_float), ("w_region", C.c_float), ("w_kill", C.c_float), ("cell_px", C.c_int32), ("fight", C.c_int32), ("weapon_mask", C.c_int32),
-                ("act", C.c_float * len(ACTS)), ("enemy_slot", C.c_int32), ("kill", C.c_int32), ("lock_arg", C.c_int32), ("stage", C.c_int32), ("weak", C.c_int32 * 3), ("via", C.c_int32), ("n_via", C.c_int32), ("push", C.c_int32), ("elev", C.c_int32 * 3)]
+                ("act", C.c_float * len(ACTS)), ("enemy_slot", C.c_int32), ("kill", C.c_int32), ("lock_arg", C.c_int32), ("stage", C.c_int32), ("weak", C.c_int32 * 3), ("via", C.c_int32), ("n_via", C.c_int32), ("push", C.c_int32), ("resume", C.c_int32), ("elev", C.c_int32 * 3)]
 
 
 class Result(C.Structure):
@@ -221,7 +221,8 @@ class Game(Emu):
 
     def run_search(self, goal, arg=0, rect=(0, 0, 0, 0), targets=(), seconds=60, solutions=6, extra=2.0, acts=None,
                    workers=None, w_dist=1.0, w_visit=1.0, w_damage=6.0, w_ammo=4.0, w_frame=0.01, w_noise=2.0,
-                   w_boss=0.05, w_region=0.03, w_kill=0.02, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, stage=0, weak=(0, 0, 0), w_hurt=0.5, hurt_seconds=8.0, commit=True, partial=False, via=0, n_via=0, push=0):
+                   w_boss=0.05, w_region=0.03, w_kill=0.02, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, stage=0, weak=(0, 0, 0), w_hurt=0.5, hurt_seconds=8.0, commit=True, partial=False, via=0, n_via=0, push=0,
+                   resume=False):
         p = Params()
         p.goal, p.goal_arg = GOAL[goal], arg
         p.rect[:] = rect
@@ -236,7 +237,7 @@ class Game(Emu):
         p.w_kill = w_kill
         p.elev[:] = elev
         p.weak[:] = weak
-        p.via, p.n_via, p.push = via, n_via, push
+        p.via, p.n_via, p.push, p.resume = via, n_via, push, int(resume)
         p.kill, p.lock_arg, p.w_hurt, p.stage = kill, lock_arg, w_hurt, stage
         a = dict(DEFAULT_ACTS, **(acts or {}))
         p.act[:] = [a[k] for k in ACTS]
@@ -292,17 +293,17 @@ class Game(Emu):
         self.load(now)
         return hits[-1] if hits else (0, 0, 0)
 
-    def attempts(self, *a, seconds=20, tries=3, **kw):
+    def attempts(self, *a, seconds=20, tries=3, first=0, **kw):
         """Restart the search a few times: run times vary a lot, so short tries beat one long one.
 
         A try that ends well on the way is kept and the next ones go on from there; if they all fail,
-        Samus is back where she started."""
-        start, n, total, i = self.save(), len(self.inputs), 0.0, 0
+        Samus is back where she started. first: skip that many of the shorter ones."""
+        start, n, total, i = self.save(), len(self.inputs), 0.0, first
         kept = None  # (what the kept part looked like, state before it, its input count)
         while True:
             before, n_before = self.save(), len(self.inputs)
             boost = dict(dict(longrun=2.0), **kw.get("acts", {})) if i % 2 and self.items & 0x2000 else kw.get("acts")
-            r = self.run_search(*a, seconds=seconds * (0.5, 0.5, 1.0, 1.5)[min(i, 3)], partial=True,
+            r = self.run_search(*a, seconds=seconds * (0.5, 0.5, 1.0, 3.5)[min(i, 3)], partial=True, resume=total > 0,
                                 **dict(dict(w_visit=(1.0, 2.0, 0.5)[i % 3], cell_px=(16, 16, 8)[i % 3]), **dict(kw, acts=boost)))
             total += r.seconds
             if self.verbose:
