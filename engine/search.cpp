@@ -97,7 +97,7 @@ struct Shared {
   std::atomic<int> stop;
   uint32_t region_visits[4096];
   int n_nodes, n_cells, n_heap, n_sol, best_sol;
-  float best_cost, best_h, best_loss, best_refill;
+  float best_cost, best_h, partial_h, best_loss, best_refill;
   int best_partial;
   int best_x, best_y;
   double t_first;
@@ -255,6 +255,14 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
   if (learned)
     for (int i = 0; i < n; i++)
       c2[i] = std::min<int>(230, c2[i] + std::min<uint32_t>(40, g_effort[region_of(i % m.w * 16, i / m.w * 16)] / 12));
+  // Under water jumps are low: rising more than three tiles above the floor is a way only on paper.
+  std::vector<uint8_t> deep(n);
+  if (learned)
+    for (int x = 0; x < m.w; x++)
+      for (int y = m.h - 1, floor = m.h; y > liquid_row(); y--) {
+        if (c[y * m.w + x] >= 60) floor = y;
+        deep[y * m.w + x] = floor - y > 4;
+      }
   m.d.assign(n, 60000);
   std::vector<std::vector<int>> q(256);
   int left = 0;
@@ -278,7 +286,8 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
         // Gates let Samus through in one direction only.
         int going = j2 > 1 ? 0 : (j2 == 0) == forward ? 1 : 2, gt = k >= 0 ? m.gate[forward ? k : i] : 0;
         if (going && (gt == 1 || gt == 2) && gt != going) continue;
-        if (k >= 0 && !(strict && c2[k] >= 60) && nd < m.d[k]) { m.d[k] = nd; q[nd & 255].push_back(k); left++; }
+        int to = nd + (k >= 0 && j2 == 3 && !forward && deep[k] ? 20 : 0);
+        if (k >= 0 && !(strict && c2[k] >= 60) && to < m.d[k]) { m.d[k] = to; q[to & 255].push_back(k); left++; }
       }
     }
     b.clear();
@@ -1021,7 +1030,10 @@ int file_node(int parent, const Plan &played, int frames, bool won, std::vector<
     c->node = id;
     hpush({prio(nd), id});
     if (P.goal == G_REFILL && refill_left() < S->best_refill - 0.02f) { S->best_refill = refill_left(); S->best_partial = id; }
-    if (h < S->best_h) { S->best_h = h; if (P.goal != G_REFILL && P.goal != G_BOSS) S->best_partial = id; S->best_x = s16(0xaf6); S->best_y = s16(0xafa); }
+    if (h < S->best_h) S->best_h = h, S->best_x = s16(0xaf6), S->best_y = s16(0xafa);
+    // Worth keeping if all else fails: on firm ground and still able to open the door.
+    if (P.goal != G_REFILL && P.goal != G_BOSS && h < S->partial_h && !u16(0xb36) && !(P.lock_arg >= 0 && ammo_wasted() >= 3))
+      S->partial_h = h, S->best_partial = id;
   }
   unlock();
   return id;
@@ -1211,7 +1223,7 @@ int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *ou
   pthread_mutexattr_setpshared(&ma, PTHREAD_PROCESS_SHARED);
   pthread_mutex_init(&S->mu, &ma);
   S->best_sol = -1;
-  S->best_h = 1e9;
+  S->best_h = S->partial_h = 1e9;
   S->best_refill = P.goal == G_REFILL ? refill_left() : 0;
   sm_save(root);
   g_root_cost_hp = u16(0x9c2);
@@ -1238,7 +1250,7 @@ int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *ou
   res->nodes = S->n_nodes;
   res->cells = S->n_cells;
   res->frames_run = S->frames;
-  res->best_h = S->best_h;
+  res->best_h = S->best_sol < 0 && S->partial_h < 1e9 ? S->partial_h : S->best_h;
   res->start_h = start_h;
   res->best_x = S->best_x;
   res->best_y = S->best_y;

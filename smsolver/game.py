@@ -40,6 +40,7 @@ class Game(Emu):
         self.max_nodes = max_nodes
         if self.lib.search_init(arena_mb, max_nodes):
             raise RuntimeError("no memory for search arena")
+        self.verbose = bool(os.environ.get("SM_VERBOSE"))
         self.seed = 1
 
     # -- recording ---------------------------------------------------------------------------
@@ -304,6 +305,8 @@ class Game(Emu):
             r = self.run_search(*a, seconds=seconds * (0.5, 0.5, 1.0, 1.5)[min(i, 3)], partial=True,
                                 **dict(dict(w_visit=(1.0, 2.0, 0.5)[i % 3], cell_px=(16, 16, 8)[i % 3]), **dict(kw, acts=boost)))
             total += r.seconds
+            if self.verbose:
+                print(f"      try {i} from {r.start_h:.0f}:", describe(r), f"now at {self.x},{self.y}", flush=True)
             if r.found:
                 break
             if kept and r.start_h > kept[0] + 15:  # that part only looked good, its speed is gone
