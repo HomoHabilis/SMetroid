@@ -613,7 +613,8 @@ class Campaign:
         ways = [walk]
         if g.items & 0x2000 and not room.doors[idx].elevator:
             t, bts = g.tiles()  # blocks in the way that only a boosted run breaks?
-            ways = [run, walk] if ((t == 0xB) & ((bts & 0xF) >= 0xE)).any() else [walk, run]
+            brief = lambda: g.goto_door(node[1], seconds=seconds / 2, tries=1, **kw)  # they may not be in the way at all
+            ways = [brief, run, walk] if ((t == 0xB) & ((bts & 0xF) >= 0xE)).any() else [walk, run]
         if not room.doors[idx].elevator and len(g.ledges(w.exit_tiles(room, idx)) or ()) > 1:
             ways.append(lambda: g.goto_door(node[1], by=g.by_ledges, seconds=seconds / 2, **kw))
         start, n = g.save(), len(g.inputs)
