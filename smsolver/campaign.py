@@ -37,7 +37,13 @@ class Campaign:
     def say(self, *a):
         self.log(f"[{time.time() - self.t0:6.0f}s]", *a, flush=True)
 
+    def tally(self):
+        """Note the seconds, the frames of the game so far, and all frames emulated by this run."""
+        with open(os.path.join(self.out, "frames.tsv"), "a") as f:
+            f.write(f"{time.time() - self.t0:.0f}\t{len(self.g.inputs)}\t{self.g.emulated}\n")
+
     def save(self, tag):
+        self.tally()
         self.n += 1
         path = os.path.join(self.out, f"{self.n:03d}_{tag}")
         self.g.checkpoint(path + ".npz")
@@ -673,13 +679,15 @@ class Campaign:
         start, n = g.save(), len(g.inputs)
         r = None
         for way in ways:
+            began = time.time()
             q = way()
             if q.found or not r:
                 r = q
             if r.found:
                 break
+        took = time.time() - began
         for _ in range(2):  # too costly: see whether another try gets hurt less
-            if not r.found or hp - g.hp < 0.15 * g.u16(0x9C4):
+            if not r.found or took > seconds or hp - g.hp < 0.15 * g.u16(0x9C4):
                 break
             best, moves, left = g.save(), g.inputs[n:], g.hp
             g.load(start)
@@ -744,6 +752,7 @@ class Campaign:
                 self.seen.add(g.room)
                 self.save(f"room{g.room:04X}")
             self.w.feel_heat()
+            self.tally()
             best = self.w.explore()
             c = self.choose(best)
             if self.low() and not self.brave and not (c and self.close(best[c[1]][0], len(self.w.path(best, c[1])))):  # unless the goal is close

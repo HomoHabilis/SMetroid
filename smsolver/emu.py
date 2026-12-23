@@ -35,7 +35,10 @@ class Emu:
         self.pal = bool(l.sm_is_pal())
         self.snap_size = l.sm_snap_size()
 
+    emulated = 0  # frames run in total, failed attempts included
+
     def step(self, buttons=0, n=1, render=False):
+        self.emulated += n
         self.lib.sm_step(buttons, n, int(render))
 
     def save(self):
