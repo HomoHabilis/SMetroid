@@ -82,6 +82,11 @@ class Game(Emu):
         """Whether the clock of a self-destruction is running."""
         return bool(self.u8(0x943) & 0x7F)
 
+    @property
+    def won(self):
+        """Whether the ending has begun."""
+        return self.gs in (0x26, 0x27)
+
     def info(self):
         return dict(gs=hex(self.gs), room=hex(self.room), x=self.x, y=self.y, hp=f"{self.hp}/{self.u16(0x9C4)}",
                     mis=f"{self.u16(0x9C6)}/{self.u16(0x9C8)}", sup=f"{self.u16(0x9CA)}/{self.u16(0x9CC)}",

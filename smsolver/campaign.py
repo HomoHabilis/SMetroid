@@ -27,6 +27,7 @@ class Campaign:
         self.seen = set()
         self.far_stock = None
         self.prepared = 0
+        self.stands = 0
 
     def say(self, *a):
         self.log(f"[{time.time() - self.t0:6.0f}s]", *a, flush=True)
@@ -181,6 +182,8 @@ class Campaign:
         best = None
         for _ in range(3):
             ok = step(node, prev, seconds)
+            if g.won:
+                return True
             dead = g.hp == 0 or g.gs not in (8, 0xC)
             if not dead and (not ok or g.hp > 0.25 * g.u16(0x9C4) or g.hp > 0.6 * hp0):
                 return ok
@@ -206,7 +209,10 @@ class Campaign:
                 g.play(0, 30)
                 g.play(DOWN, 12)
                 g.play(0, 300)
-                g.settle()
+                g.settle()  # or until the ending has begun
+                if g.won:
+                    self.say("THE END", g.info())
+                    return True
         else:
             want = (g.u16(0x9C4), 0) if kind == "energy" else (0, g.u16(0x9C8))
             solid = g.tiles()[0].ravel() == 8  # two machines side by side are open on one side each
@@ -312,6 +318,47 @@ class Campaign:
             fails = 0 if r.found else fails + 1
         return fails < 6
 
+    def formidable(self):
+        """Slots of enemies in the room as strong as a last boss."""
+        g = self.g
+        if g.countdown:
+            return []
+        main = [k for k in range(8) if g.u16(0xF78 + 64 * k) and 3000 <= g.u16(0xF8C + 64 * k) < 30000]
+        return main if sum(g.u16(0xF8C + 64 * k) for k in main) >= 10000 else []
+
+    def last_stand(self):
+        """Fight a boss that no lock or save flag tells about: shoot down what stands before it, fetch
+        ammunition when it runs short, then beat every form. False if there is none here, or it is too strong."""
+        g = self.g
+        main = self.formidable()
+        if self.w.boss(self.w.rooms[g.room]) or not main or self.stands > 12:
+            return False
+        self.stands += 1
+        full = (int(0.78 * g.u16(0x9C4)), int(0.9 * g.u16(0x9C8)), 0, 0)
+        while guards := self.guards(main):
+            if g.u16(0x9C6) < 15 and self.stock(full, limit=120):
+                return True  # come back with more
+            if not self.fight(0, guards[0], limit=60, guard=True):
+                return bool(self.stock(full, limit=120))
+            self.save("guard")
+            g.play(0, 20)
+        if g.u16(0x9C6) < full[1] - 10 and self.stock(full, limit=120):
+            return True
+        slot = min(main, key=lambda k: g.u16(0xF8C + 64 * k))  # the part that can die
+        start, n = g.save(), len(g.inputs)
+        self.approach(slot)
+        while self.fight(0, slot, limit=100):
+            self.save("form")
+            if not self.next_form(slot):
+                break
+        if g.u16(0xF8C + 64 * slot):
+            g.load(start)
+            del g.inputs[n:]
+            return self.stands < 6  # plan and try again
+        if not g.countdown:
+            self.watch()
+        return True
+
     def next_form(self, slot, seconds=20):
         """Get to the moment a beaten boss is up again with full health, or is gone: by doing nothing if that
         is survivable, as in a scene, else by staying out of trouble. False if nothing happens."""
@@ -322,6 +369,8 @@ class Campaign:
             if back() or not 0 < g.hp < 2000 or g.gs != 8:
                 break
             g.play(0, 10)
+            if g.countdown:  # that was the last one
+                return False
         idle = back() and g.hp > 0
         if idle and g.hp > 0.3 * g.u16(0x9C4):
             self.say(f"  next form in {g.room:04X} after waiting, hp={g.hp} boss={g.u16(0xF8C + 64 * slot)}")
@@ -580,9 +629,12 @@ class Campaign:
 
     def run(self, until, seconds=30):
         came, g = ("at",), self.g
-        while time.time() - self.t0 < until:
+        while time.time() - self.t0 < until and not g.won:
             if self.w.boss(self.w.rooms[g.room]) and self.boss_awake():
                 self.step_boss(("boss", g.room), None, seconds)
+            if self.last_stand():
+                came = ("at",)
+                continue
             if g.room not in self.seen:
                 self.seen.add(g.room)
                 self.save(f"room{g.room:04X}")
@@ -623,6 +675,8 @@ class Campaign:
                 if not ok:
                     came = ("at",)
                     break
+                if g.won:
+                    return
                 came = node
                 if self.g.room not in self.seen:
                     self.seen.add(self.g.room)
@@ -630,7 +684,7 @@ class Campaign:
                 if self.low():
                     break  # restock first
             else:
-                if c[1][0] == "door":
+                if c[1][0] == "door" and not self.formidable():
                     self.watch()
 
 
