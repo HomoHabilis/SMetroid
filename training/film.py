@@ -22,7 +22,7 @@ for t in T:
             im=np.ctypeslib.as_array((C.c_uint8*(w.value*h.value*4)).from_address(p)).reshape(h.value,w.value,4)[:224,:256]
             if ff is None:
                 size=f'{im.shape[1]}x{im.shape[0]}'
-                ff=subprocess.Popen(['ffmpeg','-y','-loglevel','error','-f','rawvideo','-pix_fmt','rgba','-s',size,'-r','50','-i','-','-vf','scale=iw*2:ih*2:flags=neighbor','-c:v','libx264','-pix_fmt','yuv420p','-crf','20','-movflags','+faststart',out],stdin=subprocess.PIPE)
+                ff=subprocess.Popen(['ffmpeg','-y','-loglevel','error','-f','rawvideo','-pix_fmt','rgba','-s',size,'-r','50','-i','-','-vf','scale=iw*2:ih*2:flags=neighbor','-c:v','libx264','-pix_fmt','yuv420p','-crf','27','-preset','slow','-movflags','+faststart',out],stdin=subprocess.PIPE)
             ff.stdin.write(im.tobytes())
     done+=1
 if ff: ff.stdin.close(); ff.wait()

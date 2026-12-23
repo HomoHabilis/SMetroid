@@ -34,7 +34,7 @@ def train(d,out,seconds=120,init=None,val=None,lr=1e-3,bs=512,wd=1e-2,log=True,m
             print(f'  step {step}/{total} ep {step*bs/n:.1f} loss {float(ls)/lc:.3f}',end=' ');ls=lc=0
             if val is not None: print('val %.3f acc %.3f'%check(net,val),end='')
             print(flush=True)
-    net=net.cpu(); torch.save(net.state_dict(),out); np.save(out+'.npy',net.export()); return net
+    rate=step/(time.time()-t0); net=net.cpu(); net.steps_per_second=rate; torch.save(net.state_dict(),out); np.save(out+'.npy',net.export()); return net
 def check(net,d,m=20000):
     dev=next(net.parameters()).device
     with torch.no_grad():

@@ -14,6 +14,7 @@ Needs `pip install numpy torch`. No GPU was used.
 | `feats.py IN OUT` | Replays the examples and records what the network would have seen |
 | `variants.py` | Trains and tests variants |
 | `ev.py WEIGHTS TRIES NAME [test/train] [TEMPERATURES]` | Plays without rewinding. `macros` as WEIGHTS: the search's hand-written moves |
+| `colab_test.ipynb`, `round.py`, `film.py` | Colab notebook: one timed training round and a video of the network playing. It asks for the ROM and a private data file |
 | `altered.py` | The same on unseen rooms with moved blocks |
 | `guide.py`, `guide2.py` | The network choosing moves inside the search |
 | `dagger.py`, `simplify.py` | Corrections of the network's own failures; removal of needless buttons |

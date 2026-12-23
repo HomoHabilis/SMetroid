@@ -13,15 +13,14 @@ t_feat=run('feats.py',D+'round.pkl',D+'round.npz')
 print(f'\n2/3 The network trains (up to {fit} s)',flush=True)
 sys.argv=['round']; sys.path.insert(0,here)
 from train import load,train
-d=load([D+'round.npz']); n=len(d['act']); t=time.time(); train(d,D+'w_round',fit); t_fit=time.time()-t
-steps=min(30*n//512+1,10**9)
+d=load([D+'round.npz']); n=len(d['act']); t=time.time(); rate=train(d,D+'w_round',fit).steps_per_second; t_fit=time.time()-t
 print('\n3/3 It plays rooms it never trained on, without rewinding',flush=True)
 t_play=run('ev.py',D+'w_round.npy',4,'after this short round:','test')
-r=dict(cores=os.cpu_count(),gpu=gpu,decisions_per_minute=round(made/t_make*60),replayed_per_minute=round(n/t_feat*60),training_seconds=round(t_fit),test_seconds=round(t_play),samples=n)
+r=dict(cores=os.cpu_count(),gpu=gpu,decisions_per_minute=round(made/t_make*60),replayed_per_minute=round(n/t_feat*60),training_seconds=round(t_fit),steps_per_second=round(rate,1),test_seconds=round(t_play),samples=n)
 ref=os.path.join(here,'round_reference.json'); json.dump(r,open(D+'round.json','w'))
 print('\nRESULT',json.dumps(r))
 if os.path.exists(ref):
     q=json.load(open(ref))
     print(f"Making examples: {r['decisions_per_minute']/q['decisions_per_minute']:.1f} times the speed of the trial's machine ({q['cores']} cores, no GPU)")
     print(f"Replaying them:  {r['replayed_per_minute']/q['replayed_per_minute']:.1f} times")
-    print(f"Training:        {(n/r['training_seconds'])/(q['samples']/q['training_seconds']):.1f} times")
+    print(f"Training:        {r['steps_per_second']/q['steps_per_second']:.1f} times")
