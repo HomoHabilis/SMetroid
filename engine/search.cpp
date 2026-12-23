@@ -468,6 +468,7 @@ bool weak_exposed() {
 
 // Whether Samus's beam, bombs or missiles hurt enemy number i, from its species' weakness table.
 bool vulnerable(int i) {
+  if (u16(0xf78 + 64 * i + 0xe) & 0x400) return false;  // nothing touches it, as elevators
   int id = u16(0xf78 + 64 * i);
   if (!id) return false;
   int table = rom16(0xa0, id + 0x3c);
