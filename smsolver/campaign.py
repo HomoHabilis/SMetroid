@@ -88,14 +88,14 @@ class Campaign:
         return sum(min(9, (w - g.u16(a)) / max(q, 0.01)) for w, a, q in zip(self.lacking(want), self.AMOUNTS, gain) if w)
 
     def farm(self, want):
-        """Kill enemies in this room for what is wanted, one drop at a time. Returns True if anything was found."""
+        """Kill enemies in this room for what is wanted, one drop at a time. Returns True if it was worth it."""
         g, before, t = self.g, [self.g.u16(a) for a in self.AMOUNTS], time.time()
         while any(lack := self.lacking(want)):
             if not any(g.u16(0xF78 + 64 * k) and 0 < g.u16(0xF8C + 64 * k) < 2000 for k in range(32)):
                 break
             full = [m if m > g.u16(a) else 0 for a, m in zip(self.AMOUNTS, map(g.u16, self.LIMITS))]
             for _ in range(2):  # luck decides: short tries beat a long one; any drop is welcome
-                r = g.run_search("refill", 1, rect=full, seconds=4, solutions=2, extra=0.3, hurt_seconds=1, w_hurt=0.3, weapons=1,
+                r = g.run_search("refill", 1, rect=full, seconds=4, solutions=2, extra=0.3, hurt_seconds=1, w_hurt=0.8, w_damage=20.0, weapons=1,
                                  w_kill=0.05, acts=dict(fight=4, shoot=3))
                 if r.found:
                     break
@@ -105,7 +105,7 @@ class Campaign:
                 break
         got = [g.u16(a) - b for a, b in zip(self.AMOUNTS, before)]
         self.say(f"  FARM in {g.room:04X} for {lack}: got {got} in {time.time() - t:.0f}s, frame {len(g.inputs)}")
-        return any(v > 0 for v in got)
+        return sum(v / w for v, w in zip(got, want) if w) > 0.12
 
     def stock(self, want, limit=240, enough=None):
         """Collect health and ammunition: here, at stations and in rooms with good drops. True if complete.
@@ -326,6 +326,9 @@ class Campaign:
         if r.found:
             g.settle()
             self.say("   ", g.info())
+            if it["kind"] not in ("missile", "super", "energy", "reserve"):  # new abilities, new chances
+                self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000}
+                self.hopeless = {}
             self.save(f"{it['kind']}{it['id']}")
         else:
             self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + max(4000, self.item_value(it))
@@ -339,12 +342,14 @@ class Campaign:
             if g.room not in self.seen:
                 self.seen.add(g.room)
                 self.save(f"room{g.room:04X}")
-            if self.low():
-                self.stock((min(250, int(0.7 * g.u16(0x9C4))), 10, 1, 0), enough=lambda: not self.low())
-                came = ("at",)
             self.w.feel_heat()
             best = self.w.explore()
             c = self.choose(best)
+            if self.low() and not (c and best[c[1]][0] < 100 and g.hp > 60):  # unless the goal is close
+                self.stock((min(250, int(0.7 * g.u16(0x9C4))), 10, 1, 0), enough=lambda: not self.low())
+                came = ("at",)
+                best = self.w.explore()
+                c = self.choose(best)
             if not c:
                 self.say("nothing reachable", g.info())
                 return

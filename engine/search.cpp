@@ -213,7 +213,16 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
   c2 = c;
   m.tight.assign(n, 0);
   m.crumble.assign(n, 0);
-  for (int i = 0; i < n; i++) m.crumble[i] = ty[2 * i + 1] >> 4 == 0xb && bt[i] < 8;
+  for (int i = 0; i < n; i++) {
+    int k = i;  // larger blocks refer to their top left corner
+    for (int hop = 0; hop < 8 && k >= 0 && k < n && bt[k]; hop++) {
+      int type = ty[2 * k + 1] >> 4;
+      if (type == 5) k += (int8_t)bt[k];
+      else if (type == 0xd) k += (int8_t)bt[k] * m.w;
+      else break;
+    }
+    m.crumble[i] = k >= 0 && k < n && ty[2 * k + 1] >> 4 == 0xb && bt[k] < 8;
+  }
   for (int x = 0; x < m.w; x++)
     for (int y = 0; y < m.h; y++) {
       int i = y * m.w + x;
@@ -326,7 +335,7 @@ float heuristic(uint64_t th) {
 }
 
 // Which way the distance map points from here, used to favour fitting macros.
-struct Hint { int dx = 0, dy = 0; bool tight = false; } hint;
+struct Hint { int dx = 0, dy = 0; bool tight = false, shot = false; int sx = 0, sy = 0; } hint;  // sx, sy: tiles to a block to shoot
 void update_hint(uint64_t th) {
   hint = Hint();
   if (targets.empty()) return;
@@ -337,15 +346,20 @@ void update_hint(uint64_t th) {
     int yy = yb + dy;
     if (yy >= 0 && yy < m.h && m.d[yy * m.w + x] < m.d[y * m.w + x]) y = yy;
   }
-  for (int k = 0; k < 4; k++) {
+  int x4 = x, y4 = y;
+  for (int k = 0; k < 11; k++) {
     int i = y * m.w + x, bx = x, by = y;
-    hint.tight |= m.tight[i];
+    if (k < 4) hint.tight |= m.tight[i];
+    if (int t = W[0x10002 + 2 * i + 1] >> 4; !hint.shot && k && (t == 0xc || (t == 5 && W[0x16402 + i] && W[0x10002 + 2 * (i - 1) + 1] >> 4 == 0xc)))
+      hint.shot = true, hint.sx = x - x0, hint.sy = y - y0;
     if (x > 0 && m.d[i - 1] < m.d[by * m.w + bx]) bx = x - 1, by = y;
     if (x < m.w - 1 && m.d[i + 1] < m.d[by * m.w + bx]) bx = x + 1, by = y;
     if (y > 0 && m.d[i - m.w] < m.d[by * m.w + bx]) bx = x, by = y - 1;
     if (y < m.h - 1 && m.d[i + m.w] < m.d[by * m.w + bx]) bx = x, by = y + 1;
     x = bx, y = by;
+    if (k == 3) x4 = x, y4 = y;
   }
+  x = x4, y = y4;
   hint.dx = x - x0;
   hint.dy = y - y0;
 }
@@ -644,6 +658,16 @@ void make_macro(Plan &p) {
   if (P.elev[2] && abs(s16(0xaf6) - P.elev[0]) < 14 && abs(s16(0xafa) - P.elev[1]) < 48 && rng.chance(0.4f)) {
     p.add(0, rng.range(1, 6));
     p.add(P.elev[2], rng.range(4, 14));
+    return;
+  }
+  if (hint.shot && !balled && rng.chance(0.25f)) {  // shoot the way free without losing speed
+    int side = hint.sx < 0 ? LT : hint.sx > 0 ? RT : 0, ay = abs(hint.sy), ax = abs(hint.sx);
+    int aim = ay * 2 < ax || !ay ? 0 : ax * 2 < ay ? (hint.sy < 0 ? UP : DN) : hint.sy < 0 ? R : L;
+    int go = (u16(0xb36) == 1 || rng.chance(0.3f) ? A : 0) | (rng.chance(0.6f) ? side : 0);
+    if (side && !aim) go |= side;
+    p.add(aim | go, rng.range(1, 4));
+    p.add(aim | go | X, 3);
+    p.add(aim | go, rng.range(2, 30));
     return;
   }
   int d = pick_dir(), dash = rng.chance(running() ? 0.95f : 0.6f) ? B : 0;

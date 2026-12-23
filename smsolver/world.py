@@ -80,7 +80,8 @@ class World:
             level = state.level
             d = decompress(self.rom.d, self.rom.off(level >> 16, level & 0xFFFF))
             n = room.w * room.h * 256
-            ty, bt = np.frombuffer(d[2:2 + 2 * n], np.uint8).copy(), np.frombuffer(d[2 + 2 * n:2 + 3 * n], np.uint8).copy()
+            at = 2 + (d[0] | d[1] << 8)  # the block types can be followed by unused ones
+            ty, bt = np.frombuffer(d[2:2 + 2 * n], np.uint8).copy(), np.frombuffer(d[at:at + n], np.uint8).copy()
             for p in self.rom.plms(state):
                 i = p.y * room.w * 16 + p.x
                 if p.id == 0xC82A:  # closed shutter gate, four tiles down
