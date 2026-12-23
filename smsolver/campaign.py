@@ -332,6 +332,8 @@ class Campaign:
         hp = g.hp
         fails = w.penalty.get((room.ptr, None, node), 0) // 1000
         r = g.goto_door(node[1], seconds=seconds, tries=3 + fails, **kw)
+        if not r.found and g.items & 0x2000 and not room.doors[idx].elevator:
+            r = g.goto_door(node[1], by=g.run_up, seconds=seconds, **dict(kw, weapons=kw["weapons"] | self.weapons(False, True)))
         self.say(f"  {room.ptr:04X} -> {w.rom.door(node[1]).dest:04X}", describe(r), f"hp={g.hp}")
         k = (room.ptr, prev, node)
         if not r.found:

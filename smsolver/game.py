@@ -86,6 +86,94 @@ class Game(Emu):
         t = self.ram[0x10002:0x10002 + 2 * n].view(np.uint16).reshape(h, w)
         return t >> 12, self.ram[0x16402:0x16402 + n].reshape(h, w)
 
+    def runways(self, shortest=16):
+        """Long stretches of floor in this room, longest first: (tiles, way to run, [(x, y) of each tile, start
+        first], blocks to break first). Blocks that a boosted run breaks by itself do not count."""
+        t, bts = self.tiles()
+        h, w = t.shape
+        boosted = (t == 0xB) & ((bts & 0xF) >= 0xE)
+        blocks = (t == 0xC) & (bts < 0x40) | (t == 0xF)
+        free = (t <= 7) & (t != 1) | boosted | blocks
+        slope = t == 1
+        stand = np.zeros((h, w), bool)  # room for Samus with her feet in this tile
+        stand[2:-1] = (free | slope)[2:-1] & free[1:-2] & (free | slope)[:-3] & (~free[3:] | slope[2:-1])
+        out = []
+        for way in (1, -1):
+            length = np.zeros((h, w), int)
+            follow = np.zeros((h, w), int)
+            for x in range(w - 2, -1, -1) if way > 0 else range(1, w):
+                for y in np.nonzero(stand[:, x])[0]:
+                    near = [(length[v, x + way] + 1, v) for v in (y, y - 1, y + 1) if 0 <= v < h and stand[v, x + way]]
+                    length[y, x], follow[y, x] = max(near, key=lambda n: n[0]) if near else (1, y)
+            for y, x in zip(*np.nonzero(length >= shortest)):
+                if any(0 <= v < h and 0 <= x - way < w and stand[v, x - way] and follow[v, x - way] == y for v in (y - 1, y, y + 1)):
+                    continue  # part of a longer one
+                path, v, u = [], y, x
+                for _ in range(length[y, x]):
+                    path.append((int(u), int(v)))
+                    v, u = follow[v, u], u + way
+                solid = [(u, v - k) for u, v in path for k in range(3) if blocks[v - k, u]]
+                out.append((len(path), way, path, solid))
+        return sorted(out, key=lambda r: -r[0])
+
+    def run_up(self, goal, *a, seconds=20, tries=3, weapons=0, **kw):
+        """Like attempts(), but first clear a runway that leads towards the targets and go to its start."""
+        start, n = self.save(), len(self.inputs)
+        w = self.u16(0x7A5)
+        middle = np.mean([int(t) % w for t in kw["targets"]])
+        ways = [r for r in self.runways() if (middle - r[2][-1][0]) * r[1] > 0]
+        r = Result()
+        for _, way, path, solid in ways[:tries]:
+            seconds_left = seconds
+            for x, y in solid + path[:1]:
+                if (x, y) in solid and self.tiles()[0][y, x] in (0, 1):
+                    continue  # gone together with another one
+                last = (x, y) == path[0]
+                box = (x - 1, y - 2, x + 2, y + 1) if last else (x - 1, y - 1, x + 2, y + 2)
+                r = self.attempts("region", int(last), rect=[16 * v for v in box], targets=[y * w + x], seconds=seconds / 2,
+                                  tries=2, weapons=weapons, w_ammo=10.0, acts=dict(weapon=1.5, shoot=4))
+                if not r.found:
+                    break
+            if r.found:
+                r = self.long_jump(way, path, goal, *a, seconds=seconds, weapons=weapons & 3, **kw)
+                if r.found:
+                    return r
+            self.load(start)
+            del self.inputs[n:]
+        return r
+
+    def long_jump(self, way, path, goal, *a, seconds=20, **kw):
+        """Run down a runway and jump off at different places; search on from each jump."""
+        start, n = self.save(), len(self.inputs)
+        run, room, tries = 0x8000 | (0x100 if way > 0 else 0x200), self.room, []
+        for take_off in [x for x, _ in path[len(path) // 3::2]]:
+            for _ in range(600):
+                if self.gs != 8 or self.room != room or (self.x - 16 * take_off) * way >= 0:
+                    break
+                self.play(run)
+            for t in range(250):  # until she lands or bumps into something
+                if self.gs != 8 or self.room != room or t > 5 and (not self.u16(0xB2E) and not self.u16(0xB2C) or not self.u16(0xB42)):
+                    break
+                self.play(run | (0x80 if self.u16(0xB36) != 2 else 0))
+            if self.gs == 8 and self.room == room:
+                state, m = self.save(), len(self.inputs)
+                r = self.run_search(goal, *a, seconds=1.0, extra=0.3, **kw)
+                if r.found:
+                    return r
+                tries.append((r.best_h, state, self.inputs[n:m]))
+            self.load(start)
+            del self.inputs[n:]
+        r = Result()
+        for _, state, inputs in sorted(tries, key=lambda t: t[0])[:4]:
+            self.load(state)
+            self.inputs += inputs
+            r = self.run_search(goal, *a, seconds=seconds / 4, **kw)
+            if r.found:
+                break
+            self.load(start)
+            del self.inputs[n:]
+        return r
+
     def ascii(self):
         t, _ = self.tiles()
         rows = [["%x" % v if v else "." for v in r] for r in t]
@@ -237,7 +325,7 @@ class Game(Emu):
         r.seconds = total
         return r
 
-    def goto_door(self, door, **kw):
+    def goto_door(self, door, by=None, **kw):
         room = self.map.room(self.room)
         idx = [d.ptr for d in room.doors].index(door)
         targets = self.door_targets(idx)
@@ -246,7 +334,7 @@ class Game(Emu):
             w = room.w * 16
             kw["elev"] = (int(pad[0]) % w * 16 + 16, int(pad[0]) // w * 16 - 24, UP if room.doors[idx].direction & 3 == 3 else DOWN)
             targets = pad - w
-        r = self.attempts("door", door, targets=targets, **kw)
+        r = (by or self.attempts)("door", door, targets=targets, **kw)
         if r.found:
             old = self.room
             for _ in range(800):
