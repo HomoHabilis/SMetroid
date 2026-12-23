@@ -685,13 +685,14 @@ class Campaign:
             return False
         if self.shut_off(near) and self.sit_in_hand(seconds):
             return False
+        gear, had = self.gear(), [g.u16(at) or it["kind"] != k for k, at in (("missile", 0x9C8), ("super", 0x9CC), ("pb", 0x9D0))]
         r = g.attempts("item", it["id"], targets=[i], seconds=seconds,
                        tries=2 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
         self.say(f"  ITEM {it['kind']} #{it['id']} in {room.ptr:04X}", describe(r))
         if r.found:
             g.settle()
             self.say("   ", g.info())
-            if it["kind"] not in ("missile", "super", "energy", "reserve"):  # new abilities, new chances
+            if self.gear() != gear or not all(had):  # new abilities, new chances
                 self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000}
                 self.hopeless = {}
             self.save(f"{it['kind']}{it['id']}")
