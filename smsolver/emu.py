@@ -21,7 +21,8 @@ class Emu:
     def __init__(self, rom=None, audio=False):
         self.lib = l = C.CDLL(LIB)
         l.sm_wram.restype = l.sm_rom.restype = l.sm_sram.restype = C.c_void_p
-        l.sm_snap_size.restype = l.sm_freeze_size.restype = C.c_size_t
+        l.sm_snap_size.restype = l.sm_freeze_size.restype = l.sm_audio.restype = C.c_size_t
+        l.sm_audio.argtypes = [C.c_void_p, C.c_size_t]
         l.sm_step.argtypes = [C.c_uint16, C.c_int, C.c_int]
         l.sm_save.argtypes = l.sm_load.argtypes = [C.c_void_p]
         l.sm_freeze.argtypes = l.sm_unfreeze.argtypes = [C.c_void_p, C.c_size_t]
@@ -37,6 +38,11 @@ class Emu:
 
     def step(self, buttons=0, n=1, render=False):
         self.lib.sm_step(buttons, n, int(render))
+
+    def audio(self):
+        """Stereo int16 samples made since the last call. Call at least once a second."""
+        b = np.empty(1 << 17, np.int16)
+        return b[: self.lib.sm_audio(b.ctypes.data, b.size)].reshape(-1, 2).copy()
 
     def save(self):
         b = np.empty(self.snap_size, np.uint8)

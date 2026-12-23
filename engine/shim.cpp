@@ -57,7 +57,11 @@ void cb_video(const void *data, unsigned w, unsigned h, size_t pitch) {
 void cb_poll() {}
 int16_t cb_input(unsigned, unsigned, unsigned, unsigned) { return 0; }
 void cb_audio(int16_t, int16_t) {}
-size_t cb_audio_batch(const int16_t *, size_t n) { return n; }
+std::vector<int16_t> g_audio;  // stereo samples waiting for sm_audio(), at most about two seconds
+size_t cb_audio_batch(const int16_t *p, size_t n) {
+  if (g_audio.size() < 1 << 17) g_audio.insert(g_audio.end(), p, p + 2 * n);
+  return n;
+}
 
 struct Region {
   void *p;
@@ -137,6 +141,14 @@ uint8_t *sm_sram() { return Memory.SRAM; }
 
 // audio=0 skips DSP sample synthesis (the sound CPU itself still runs).
 void sm_set_audio(int on) { SNES::sm_no_dsp = !on; }
+
+// Move the samples made since the last call to `out` (needs sm_set_audio(1)); returns 16-bit values written.
+size_t sm_audio(int16_t *out, size_t max) {
+  size_t n = g_audio.size() < max ? g_audio.size() : max;
+  memcpy(out, g_audio.data(), n * sizeof *out);
+  g_audio.erase(g_audio.begin(), g_audio.begin() + n);
+  return n;
+}
 
 // Run n frames holding `buttons` (SNES bit order: B Y Sel Start U D L R A X L R from bit 15).
 void sm_step(uint16_t buttons, int n, int render) {
