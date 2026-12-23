@@ -32,11 +32,11 @@ namespace {
 enum { B = 0x8000, Y = 0x4000, SEL = 0x2000, START = 0x1000, UP = 0x800, DN = 0x400, LT = 0x200, RT = 0x100,
        A = 0x80, X = 0x40, L = 0x20, R = 0x10 };
 
-enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STATE = 6, G_REFILL = 7 };
+enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STATE = 6, G_REFILL = 7, G_KILLS = 8, G_RISE = 9 };
 enum Act { AC_RUN, AC_JUMP, AC_SHOOT, AC_AIM, AC_WALLJUMP, AC_MORPH, AC_UNMORPH, AC_BOMB, AC_WEAPON, AC_IDLE,
            AC_ELEVATOR, AC_GRAPPLE, AC_LONGRUN, AC_REJUMP, AC_SPARK, AC_FIGHT, AC_N };
 const int MAXSEG = 24;
-const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb;  // plans that are worked out while playing
+const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa;  // plans that are worked out while playing
 }  // namespace
 
 extern "C" struct Params {
@@ -504,8 +504,10 @@ Status status() {
   if (g_passing) return RUNNING;
   if (gs >= 9 && gs <= 0xb) return P.goal == G_DOOR && u16(0x78d) == P.goal_arg ? WON : LOST;
   if (gs != 8) return LOST;
-  if (P.fight && enemy_hp() <= P.stage && u16(0x9c2) && u16(0x9c2) < 0x8000) return WON;
+  if (P.fight && P.goal != G_RISE && enemy_hp() <= P.stage && u16(0x9c2) && u16(0x9c2) < 0x8000) return WON;
   if (u16(0x9c2) == 0 || u16(0x9c2) > 0x7fff) return LOST;
+  if (P.goal == G_RISE && u16(0xf8c + 64 * P.enemy_slot) >= P.goal_arg) return WON;  // the boss is back in another form
+  if (P.goal == G_KILLS && u16(0xe50) >= P.goal_arg) return WON;
   if (P.goal == G_REFILL && (refill_left() <= 0 || (P.goal_arg && gained()))) return WON;
   if (P.goal == G_REGION) {
     int x = s16(0xaf6), y = s16(0xafa);
@@ -572,21 +574,26 @@ float foe_distance(int i) {
   return std::max(d, (float)std::min<int>(m.d[y * m.w + x], 1000));
 }
 
+bool frozen(int i) { return u16(0xf9e + 64 * i) > 0; }
+
 // For doors that stay shut until enemies are dead: enemies left, then distance to the closest.
 float kill_cost() {
   int left = u16(0xe52) - u16(0xe50);
   if (left <= 0 && P.goal != G_REFILL) return 0;
   left = P.goal == G_REFILL ? 0 : left;
-  float best = 400;
-  int hp = 0;
+  float best = 400, most = 0;
+  if (P.goal != G_REFILL)
+    for (int i = 0; i < 32; i++) if (u16(0xf78 + 64 * i) && vulnerable(i)) most = std::max(most, (float)u16(0xf8c + 64 * i));
   for (int i = 0; i < 32; i++) {
     int e = 0xf78 + 64 * i;
     if (!u16(e) || !u16(e + 0x14) || !vulnerable(i)) continue;
+    if (u16(e + 0x14) <= 0.05f * most) continue;  // small fry that keeps coming back
     float d = foe_distance(i);
+    if (P.goal != G_REFILL) d += 0.05f * u16(e + 0x14) - (frozen(i) ? 8 : 0);
     if (P.goal == G_REFILL) d += 5 / std::max(0.05f, drop_chance(i));
-    if (d < best) best = d, hp = u16(e + 0x14);
+    best = std::min(best, d);
   }
-  return 60 * left + best + 0.1f * std::min(hp, 200);
+  return 60 * left + best;
 }
 
 bool can_open_lock(int hits) {
@@ -608,6 +615,27 @@ float drop_distance() {
   return best;
 }
 
+// The closest enemy that has to be frozen before missiles hurt it (Metroids), or -1.
+int cold_prey() {
+  int beam = std::min(u16(0x9a6) & 15, 11), best = 200, prey = -1;
+  if (!(beam & 2) || !(u16(0x9c6) || u16(0x9ca))) return -1;
+  for (int i = 0; i < 32; i++) {
+    int e = 0xf78 + 64 * i, table = u16(e) ? rom16(0xa0, u16(e) + 0x3c) : 0;
+    if (!table || !u16(e + 0x14) || rom8(0xb4, table + beam) != 0xff || !(rom8(0xb4, table + 12) & 0x7f)) continue;
+    int d = std::max(abs(s16(e + 2) - s16(0xaf6)), abs(s16(e + 6) - s16(0xafa)));
+    if (d < best) best = d, prey = i;
+  }
+  return prey;
+}
+
+// Hits taken by things in the room that are shot open in several goes, such as Mother Brain's glass.
+int g_root_cracks;
+int cracks() {
+  int n = 0;
+  for (int i = 0; i < 40; i++) if (u16(0x1c37 + 2 * i)) n += std::min<int>(u16(0xdf0c + 2 * i), 30);
+  return n;
+}
+
 uint64_t cell_key(uint64_t th, int frames) {
   int x = s16(0xaf6), y = s16(0xafa), mt = u8(0xa1f);
   int pose = mt == 4 || mt == 8 || mt == 0x11 ? 1 : mt == 3 || mt == 0x14 ? 2 : mt == 0x16 ? 3 : mt == 0x1a ? 5 : mt == 2 || mt == 6 ? 4 : 0;
@@ -621,13 +649,17 @@ uint64_t cell_key(uint64_t th, int frames) {
   k = k << 1 | (u8(0xa1e) == 8);
   k = k << 3 | (u16(0x9d2) & 7);
   k = k << 2 | (u16(0xa68) > 0 ? 3 : (u8(0xb3f) & 7) >> 1);  // spark stored, or stages of a speed boost
+  if (int i = P.lock_arg >= 0 ? lock_plm() : -1; i >= 0 && eye_door(u16(0x1c37 + 2 * i)))  // what the eye is doing
+    k ^= (uint64_t)(u16(0x1d27 + 2 * i) + 1) * 0xBF58476D1CE4E5B9ull;
   if (P.lock_arg >= 0) k ^= (uint64_t)(lock_hits_left() * 1000 + u16(0x9c6) + 1) * 0x94D049BB133111EBull;
   k ^= th * 0x9E3779B97F4A7C15ull;
   k ^= (uint64_t)(u16(0xe50) + 1) * 0xD6E8FEB86659FD93ull;  // enemies killed (opens grey doors)
   if (!P.fight) k ^= (uint64_t)(damage_dealt() / 30) * 0xC2B2AE3D27D4EB4Full;
   if (P.goal == G_REFILL) k ^= (uint64_t)((int)(refill_left() * 40 + 1) * 2 + (drop_distance() >= 0)) * 0x94D049BB133111EBull;
+  if (int prey = cold_prey(); prey >= 0) k ^= (uint64_t)(u16(0xf8c + 64 * prey) / 50 * 2 + frozen(prey) + 1) * 0xFF51AFD7ED558CCDull;
   if (P.fight && u16(0xcd0)) k ^= u16(0xcd0) >= 60 ? 0x9FB21C651E98DF25ull : 0xD1342543DE82EF95ull;
   if (P.fight && P.weak[2] && weak_exposed()) k ^= 0x8CB92BA72F3D8DD7ull;
+  if (P.fight) k ^= (uint64_t)(cracks() + 1) * 0xC4CEB9FE1A85EC53ull;
   if (P.fight) k ^= (uint64_t)(enemy_hp() / 20 + 7) * 0xA0761D6478BD642Full + (uint64_t)(frames / 60) * 0xE7037ED1A0B428DBull;
   else k ^= (uint64_t)(u16(0xcd2) > 0) * 0xE7037ED1A0B428DBull;  // bomb out
   for (int i = 0; i < 20; i++) k = (k ^ u8(0xd870 + i)) * 0x100000001b3ull;
@@ -687,7 +719,7 @@ bool near_enemy(int &dx, int &dy) {
   int best = 200;
   for (int i = 0; i < 32; i++) {
     int e = 0xf78 + 64 * i, hp = u16(e + 0x14);
-    if (!u16(e) || !hp || hp > 30000 || !vulnerable(i)) continue;
+    if (!u16(e) || !hp || hp == 0x7fff || !vulnerable(i)) continue;
     int x = s16(e + 2) - s16(0xaf6), y = s16(e + 6) - s16(0xafa), d = std::max(abs(x), abs(y));
     if (d < best) best = d, dx = x, dy = y;
   }
@@ -933,6 +965,7 @@ void make_plan(Plan &p) {
     p.add(FLY, 1);
     return;
   }
+  if (can && !hanging() && rng.chance(0.35f) && cold_prey() >= 0) { p.add(HUNT, 1); return; }
   bool open = !P.fight || !P.weak[2] || weak_exposed();
   if (can && foe && cc >= 60 && rng.chance(!open ? 0.1f : P.fight && P.weak[2] ? 0.8f : 0.5f)) {
     int d = ex < 0 ? LT : RT, aim = abs(ey) < 24 ? 0 : ey < -2 * abs(ex) ? UP : ey < 0 ? R : L;
@@ -1046,7 +1079,7 @@ float estimate(uint64_t th) {
   }
   if (P.fight) {
     float f = std::max(0.0f, (g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp);
-    h = P.w_boss * enemy_hp() + 60 * f + 25 * f * f * f - 0.4f * std::min(ammo(), 100.0f) + aim;  // drops refill missiles
+    h = P.w_boss * enemy_hp() + 60 * f + 25 * f * f * f - 0.02f * P.w_ammo * std::min(ammo(), 100.0f) + aim - 6 * std::clamp(cracks() - g_root_cracks, 0, 30);  // drops refill missiles
   }
   if (P.fight && P.push && u16(0xf9c + 64 * P.enemy_slot)) h -= 4;  // hit, about to stagger back
   return h;
@@ -1184,6 +1217,43 @@ Status swing(Plan &done) {
   return r;
 }
 
+// One step of killing a Metroid: freeze it with the beam, or shoot a missile at it once it is frozen.
+Status hunt(Plan &done) {
+  Status r = RUNNING;
+  auto play = [&](int btn, int most, auto until) {
+    int k = 0;
+    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    done.add(btn, k);
+  };
+  auto never = [] { return false; };
+  int i = cold_prey(), e = 0xf78 + 64 * i, dx = 0, dy = 0;
+  if (i < 0) return r;
+  bool ice = frozen(i);
+  int want = !ice ? 0 : u16(0x9ca) && (P.weapon_mask & 4) ? 2 : 1;
+  for (int at = u16(0x9d2); at != want && done.n + 9 < MAXSEG && r == RUNNING;) {
+    play(SEL, 2, never), play(0, 2, never);
+    if (u16(0x9d2) == at) break;
+    at = u16(0x9d2);
+  }
+  if (u16(0x9d2) != want) return r;
+  auto lined_up = [&] {
+    dx = s16(e + 2) - s16(0xaf6), dy = s16(e + 6) - s16(0xafa) + 8;
+    return abs(dy) < 14 || abs(dx) < 12 || abs(abs(dx) - abs(dy)) < 16;
+  };
+  lined_up();
+  if (ice && !lined_up()) play(dx < 0 ? LT : RT, 60, lined_up);
+  else play(0, 90, lined_up);
+  if (!lined_up() || r != RUNNING) return r;
+  int side = dx < 0 ? LT : RT, aim = abs(dy) < 14 ? 0 : abs(dx) < 12 ? (dy < 0 ? UP : DN) : dy < 0 ? R : L;
+  if (aim == DN) return r;
+  if ((dx < 0) != (u8(0xa1e) == 4)) play(side, 2, never);
+  int hp = u16(e + 0x14);
+  play(aim, 2, never);
+  play(aim | X, 2, never);
+  play(aim, 30, [&] { return ice ? (int)u16(e + 0x14) < hp : frozen(i); });
+  return r;
+}
+
 // Jump on and on in mid-air with the Space Jump, which works again each time Samus falls fast enough.
 Status fly(Plan &done) {
   Status r = RUNNING;
@@ -1296,8 +1366,8 @@ void worker(int idx, double t0) {
           if ((r = status()) != RUNNING) break;
         }
       }
-      if (p.n && p.s[0].btn >= FLY && p.s[0].btn != SWITCH) {
-        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : fly(done);
+      if (p.n && p.s[0].btn >= HUNT && p.s[0].btn != SWITCH) {
+        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : fly(done);
         p.n = 0;
         for (int i = 0; i < done.n; i++) frames += done.s[i].n, ran += done.s[i].n;
       }
@@ -1372,6 +1442,7 @@ int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *ou
   sm_save(root);
   g_root_cost_hp = u16(0x9c2);
   for (int i = 0; i < 4; i++) g_root_stock[i] = u16(i ? 0x9c2 + 4 * i : 0x9c2);
+  g_root_cracks = cracks();
   g_root_ammo = ammo();
   g_root_enemies = enemies_total();
   map_foes();

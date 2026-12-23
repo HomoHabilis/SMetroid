@@ -332,7 +332,7 @@ class World:
 
             hot = self.hot(room)
 
-            def push(n, tiles, extra):
+            def push(n, tiles, extra):  # uses dist as it is at the time of the call
                 if not len(tiles):
                     return
                 v = int(dist[tiles].min())
@@ -353,7 +353,13 @@ class World:
                     continue
                 lock = self.lock_cost(room, k)
                 if lock is not None and not (unlocked and lock in (8, 500)):
-                    push(("door", d.ptr), self.exit_tiles(room, k), 12 + lock)
+                    out = self.exit_tiles(room, k)
+                    if live and lock and len(out) and dist[out].min() >= 59000:  # closed for now
+                        keep, dist = dist, self.flood(room, src, False, strict)
+                        push(("door", d.ptr), out, 12 + lock)
+                        dist = keep
+                    else:
+                        push(("door", d.ptr), out, 12 + lock)
             if self.boss(room):
                 k = ("boss", room.ptr)
                 if k not in best or c + 100 < best[k][0]:
@@ -370,6 +376,28 @@ class World:
                     push(("item", it["id"]), np.array([(it["y"] + b) * w + it["x"] + a for a, b in
                                                        ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1))]), 5)
         return best
+
+    def frontiers(self, best):
+        """Doors into rooms next to a part of the world no way leads to yet: {node: number of rooms beyond}."""
+        dest = lambda d: d.dest if d.dest in self.rooms else None
+        known = {self.g.room} | {dest(self.rom.door(n[1])) for n in best if n[0] == "door"}
+        size, out = {}, {}
+        for n in best:
+            if n[0] != "door" or (r := dest(self.rom.door(n[1]))) is None:
+                continue
+            for d in self.rooms[r].doors:
+                if (to := dest(d)) is None or to in known:
+                    continue
+                if to not in size:
+                    beyond, todo = {to}, [to]
+                    while todo:
+                        for e in self.rooms[todo.pop()].doors:
+                            if (k := dest(e)) is not None and k not in known and k not in beyond:
+                                beyond.add(k)
+                                todo.append(k)
+                    size[to] = len(beyond)
+                out[n] = max(out.get(n, 0), size[to])
+        return out
 
     @staticmethod
     def path(best, node):

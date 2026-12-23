@@ -13,7 +13,7 @@ ACTS = ["run", "jump", "shoot", "aim", "walljump", "morph", "unmorph", "bomb", "
         "grapple", "longrun", "rejump", "spark", "fight"]
 DEFAULT_ACTS = dict(run=3, jump=4, shoot=2, aim=1, walljump=1, morph=0.5, unmorph=0.4, bomb=1, weapon=0.4, idle=0.4,
                     elevator=0.05, grapple=0.4, longrun=0.5, rejump=0.6, spark=0.1, fight=0.8)
-GOAL = dict(door=1, item=2, boss=3, event=4, region=5, state=6, refill=7)
+GOAL = dict(door=1, item=2, boss=3, event=4, region=5, state=6, refill=7, kills=8, rise=9)
 
 
 class Params(C.Structure):

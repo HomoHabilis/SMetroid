@@ -51,6 +51,11 @@ class Campaign:
     def choose(self, best):
         """Goal with the best value for its distance; good items close by come first."""
         opts, near = [], []
+        for n, rooms in self.w.frontiers(best).items():
+            room = self.w.rom.door(n[1]).dest
+            v = 300 * rooms - self.hopeless.get(("frontier", room), 0)
+            if v > 0 and room != self.g.room:
+                opts.append((best[n][0] - v, n))
         for n, (c, _) in best.items():
             if n[0] == "item":
                 v = self.item_value(self.w.items[n[1]])
@@ -198,8 +203,10 @@ class Campaign:
                 g.settle()
         else:
             want = (g.u16(0x9C4), 0) if kind == "energy" else (0, g.u16(0x9C8))
-            r = g.attempts("region", 2, rect=(x * 16 - 24, y * 16 - 32, x * 16 + 40, y * 16 + 32),
-                           targets=[y * w + x - 1, y * w + x + 1], seconds=seconds)
+            solid = g.tiles()[0].ravel() == 8  # two machines side by side are open on one side each
+            left, right = (not solid[y * w + x + k] for k in (-2, 2))
+            r = g.attempts("region", 2, rect=(x * 16 + (-24 if left else 24), y * 16 - 32, x * 16 + (40 if right else -8), y * 16 + 32),
+                           targets=[y * w + x + k for k, ok in ((-2, left), (2, right)) if ok or left == right], seconds=seconds)
             if r.found:
                 g.play(LEFT if g.x > x * 16 + 8 else RIGHT, 60)
                 for i in range(100):  # the refill arrives after a message box
@@ -218,16 +225,19 @@ class Campaign:
         g = self.g
         return any(g.u16(0xF78 + 64 * k) and g.u16(0xF8C + 64 * k) >= 700 for k in range(8))
 
-    def fight(self, bit, slot, limit=400):
+    def fight(self, bit, slot, limit=400, guard=False):
         """Wear a boss down in stages. Each one keeps the cheapest of several ways to hurt it; a stage
         that finds none rewinds the fight by one stage, then two, and so on. Gives up after limit seconds
-        without progress."""
+        without progress. guard: something that stands still and may be replaced by the next one once dead."""
         g, t = self.g, time.time()
         at = 0xF8C + 64 * slot
         x = g.s16(at - 0x12)
         away = 1 if x > g.x else -1
-        push = away * x if g.u16(at) > 30000 else 0  # cannot be killed by shots, only driven back
-        left = lambda: 2000 - away * g.s16(at - 0x12) + push if push else g.u16(at)
+        push = away * x if g.u16(at) == 0x7FFF else 0  # cannot be killed by shots, only driven back
+        left = lambda: (2000 - away * g.s16(at - 0x12) + push if push else
+                        0 if guard and g.s16(at - 0x12) != x else g.u16(at))
+        if guard:
+            self.approach(slot)
         total = 480 if push else left()
         trail, fails, weak, lowest = [(g.save(), len(g.inputs))], 0, (0, 0, 0), left()
         while left() and not g.boss_bits(bit >> 8) & bit & 0xFF:
@@ -236,9 +246,10 @@ class Campaign:
                 del g.inputs[trail[0][1]:]
                 return False
             hp = left()
+            scarce = not push and hp / 100 > 0.4 * (g.u16(0x9C6) + 3 * g.u16(0x9CA))  # every missile counts
             r = g.run_search("boss", bit, fight=1, seconds=20 + 5 * fails, solutions=12, extra=4, hurt_seconds=6,
                              stage=max(0, hp - max(1, total // (12 + 12 * fails))), w_boss=80 / max(total, 1), weapons=self.weapons(True), enemy_slot=slot, push=push,
-                             w_frame=-0.01, w_ammo=20.0, w_damage=40.0, weak=weak, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
+                             w_frame=-0.01, w_ammo=60.0 if scarce else 20.0, w_damage=40.0, weak=weak, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
             self.say(f"  BOSS in {g.room:04X} hp {hp} -> {left()}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)} sup={g.u16(0x9CA)}")
             if r.found:
                 seen = g.weak_spot(*trail[-1], slot)
@@ -255,6 +266,66 @@ class Campaign:
                 g.load(trail[-1][0])
                 del g.inputs[trail[-1][1]:]
         return True
+
+    def approach(self, slot, seconds=10):
+        """Get within easy range of an enemy without wasting ammunition on the way."""
+        g, w = self.g, self.w.rooms[self.g.room].w * 16
+        x, y = g.s16(0xF7A + 64 * slot), g.s16(0xF7E + 64 * slot)
+        tiles, room = g.tiles()[0], self.w.rooms[g.room]
+        at = [min(max(g.y >> 4, 0), tiles.shape[0] - 1) * w + min(max(g.x >> 4, 0), w - 1)]
+        dist = self.w.flood(room, at, True)
+
+        def clear(r, c):  # nothing solid between there and a tile or two before the enemy
+            n = max(abs(r * 16 + 8 - y), abs(c * 16 + 8 - x)) // 8
+            line = [(int(r * 16 + 8 + (y - r * 16 - 8) * k / n) >> 4, int(c * 16 + 8 + (x - c * 16 - 8) * k / n) >> 4) for k in range(max(1, n - 5))]
+            return all(tiles[p] in (0, 1, 2, 5) for p in line)
+
+        spots = [(dist[r * w + c], r, c) for r in range(1, tiles.shape[0]) for c in range(w)
+                 if tiles[r, c] == 0 and 48 <= max(abs(r * 16 + 8 - y), abs(c * 16 + 8 - x)) <= 150 and
+                 min(abs(r * 16 + 8 - y), abs(abs(r * 16 + 8 - y) - abs(c * 16 + 8 - x))) <= 12 and clear(r, c)]
+        if not spots or min(spots)[0] >= 59000 or min(spots)[0] < 2:
+            return
+        _, r, c = min(spots)
+        r = g.attempts("region", 0, rect=(c * 16 - 8, r * 16 - 16, c * 16 + 24, r * 16 + 24), targets=[r * w + c], seconds=seconds, tries=2, weapons=1)
+        self.say(f"  approached {x},{y}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)}")
+
+    def guards(self, main):
+        """Slots of the things in the way that have to be shot down, closest first."""
+        g = self.g
+        return sorted((k for k in range(16) if k not in main and g.u16(0xF78 + 64 * k) and 500 <= g.u16(0xF8C + 64 * k) < 30000),
+                      key=lambda k: abs(g.s16(0xF7A + 64 * k) - g.x))
+
+    def clear(self, seconds=6):
+        """Kill the room's enemies one at a time, as far as its doors ask for it."""
+        g, fails = self.g, 0
+        while (left := g.u16(0xE52) - g.u16(0xE50)) > 0 and fails < 6 and any(
+                400 <= g.u16(0xF8C + 64 * k) < 900 for k in range(32) if g.u16(0xF78 + 64 * k)):
+            r = g.run_search("kills", g.u16(0xE50) + 1, kill=1, seconds=seconds * (1 + fails), solutions=3, extra=1, hurt_seconds=4, w_ammo=10.0,
+                             weapons=self.weapons(True), acts=dict(fight=3, shoot=2))
+            self.say(f"  KILL in {g.room:04X}, {left} left", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)} sup={g.u16(0x9CA)}")
+            fails = 0 if r.found else fails + 1
+        return fails < 6
+
+    def next_form(self, slot, seconds=20):
+        """Get to the moment a beaten boss is up again with full health, or is gone: by doing nothing if that
+        is survivable, as in a scene, else by staying out of trouble. False if nothing happens."""
+        g = self.g
+        start, n = g.save(), len(g.inputs)
+        back = lambda: g.u16(0xF8C + 64 * slot) >= 1000 and g.u8(0xA1F) != 0x1B  # not held by a scene
+        for _ in range(900):
+            if back() or not 0 < g.hp < 2000 or g.gs != 8:
+                break
+            g.play(0, 10)
+        idle = back() and g.hp > 0
+        if idle and g.hp > 0.3 * g.u16(0x9C4):
+            self.say(f"  next form in {g.room:04X} after waiting, hp={g.hp} boss={g.u16(0xF8C + 64 * slot)}")
+            return True
+        g.load(start)
+        del g.inputs[n:]
+        r = g.run_search("rise", 1000, fight=1, seconds=seconds, solutions=6, extra=2, hurt_seconds=5, w_boss=0.0, enemy_slot=slot,
+                         w_frame=-0.03, w_damage=40.0, w_ammo=20.0, weapons=1, acts=dict(fight=2))
+        self.say(f"  next form in {g.room:04X}", describe(r), f"hp={g.hp} boss={g.u16(0xF8C + 64 * slot)}")
+        return bool(r.found)
 
     def dying(self, bit, limit=3000):
         """See whether the boss dies by itself, with Samus waiting or walking to one end of the room (some
@@ -314,6 +385,49 @@ class Campaign:
         mask = kw.get("weapons", 0) | self.weapons(sup, pb)
         return dict(kw, weapons=mask, w_ammo=min(kw.get("w_ammo", 4.0), 10.0), acts=dict(kw.get("acts", {}), weapon=1.5, shoot=4))
 
+    def watch(self, limit=90):
+        """Wait up to limit seconds of the game for a way to open by itself in this room."""
+        g = self.g
+        key = ("frontier", g.room)
+        self.hopeless[key] = self.hopeless.get(key, 0) + 3000
+        start, n = g.save(), len(g.inputs)
+        look = lambda: g.tiles()[0].copy()
+        first = last = look()
+        quiet = 0
+        for _ in range(limit):
+            g.play(0, 50)
+            now = look()
+            quiet, last = 0 if (now != last).any() else quiet + 1, now
+            changed = ((first != 0) & (now == 0)).any() and g.hp
+            if g.gs != 8 or (changed and quiet >= 5):
+                break
+        self.say(f"  waited in {g.room:04X}:", "it changed" if changed else "nothing happened", g.info())
+        if changed:
+            self.save(f"changed{g.room:04X}")
+        else:
+            g.load(start)
+            del g.inputs[n:]
+
+    def endure(self, node, xs, kw, limit=70):
+        """Go as near to a door as possible and push on for limit seconds of the game, whatever happens: a
+        scene may be holding Samus back. True if she gets through the door after that."""
+        g, room = self.g, self.g.room
+        start, n = g.save(), len(g.inputs)
+        g.goto_door(node[1], by=g.run_search, seconds=5, partial=True, **kw)
+        way, hp = 0x200 if xs.min() < g.x else 0x100, g.hp
+        for _ in range(limit):
+            if g.gs == 8 and g.room == room and 0 < g.hp < 2000:
+                g.play(way, 50)
+        if g.gs == 8 and g.room == room and 0 < g.hp < 2000:
+            r = g.goto_door(node[1], seconds=10, tries=2, **dict(kw, w_hurt=0.1))
+            if r.found:
+                self.say(f"  endured a scene in {room:04X}, hp {hp} -> {g.hp}")
+                self.save(f"endured{room:04X}")
+                return True
+        g.load(start)
+        del g.inputs[n:]
+        return False
+
     def step_secret(self, node, prev, seconds):
         """See whether a power bomb brings about what this room is waiting for."""
         g, event = self.g, self.w.secrets()[node[1]]
@@ -370,7 +484,10 @@ class Campaign:
             return False
         lock, plm, kw = w.lock_cost(room, idx), w.lock(room, idx), dict(weapons=self.weapons(), w_ammo=60.0)
         if lock == w.KILL:
-            foes = [k for k in range(8) if g.u16(0xF78 + 64 * k) and 900 < g.u16(0xF8C + 64 * k) < 30000]
+            if not self.clear():
+                w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
+                return False
+            foes = [k for k in range(8) if g.u16(0xF78 + 64 * k) and 900 < g.u16(0xF8C + 64 * k) < 30000 and g.u16(0xE52) > g.u16(0xE50)]
             for slot in foes:  # tough guards are fought like bosses, one by one
                 if not self.fight(0, slot, limit=150):
                     w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
@@ -420,6 +537,8 @@ class Campaign:
                 g.load(best)
                 g.inputs[n:] = moves
         self.say(f"  {room.ptr:04X} -> {w.rom.door(node[1]).dest:04X}", describe(r), f"hp={g.hp}")
+        if not r.found and self.endure(node, w.exit_tiles(room, idx) % (room.w * 16) * 16, kw):
+            return True
         k = (room.ptr, prev, node)
         if not r.found:
             w.penalty[k] = w.penalty.get(k, 0) + 1000
@@ -487,8 +606,9 @@ class Campaign:
                 if len(g.inputs) != n:
                     came = ("at",)
                     continue
-            if fights and len(path) >= 5 and g.hp < 0.6 * g.u16(0x9C4) and self.far_stock != fights[0].ptr:
-                self.far_stock = fights[0].ptr  # health is easier to find before the last stretch
+            ahead = fights[0].ptr if fights and len(path) >= 5 else g.room if c[1][0] == "door" and c[0] < -2500 else None
+            if ahead and g.hp < 0.6 * g.u16(0x9C4) and self.far_stock != (ahead if fights else c[1]):
+                self.far_stock = ahead if fights else c[1]  # health is easier to find before the last stretch
                 self.stock((int(0.85 * g.u16(0x9C4)), 0, 0, 0))
                 came = ("at",)
                 continue
@@ -503,6 +623,9 @@ class Campaign:
                     self.save(f"room{self.g.room:04X}")
                 if self.low():
                     break  # restock first
+            else:
+                if c[1][0] == "door":
+                    self.watch()
 
 
 def main():
