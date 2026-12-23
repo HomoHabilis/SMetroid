@@ -26,7 +26,7 @@ FG_TILES = 300                                          # as many as that for th
 # name: (bank, address, room for bytes)
 SEGMENTS = {
     "HOOK_MOVE": (0x90, 0xA347, 3), "HOOK_NEW": (0x82, 0xEED9, 6), "HOOK_TILESET": (0x82, 0xDF02, 3),
-    "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA3": (0xA3, 0xF311, 0xCC0),
+    "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA3": (0xA3, 0xF311, 0xCC0), "BANKB3": (0xB3, 0xED77, 0x11C0),
 }
 # where data tables go
 FREE = {0x83: 0xAD66, 0x8F: 0xE99A, 0x92: 0xEDF4, 0xA0: 0xF7D3, 0xA1: 0xEBD1, 0xB4: 0xF4B8, 0xB8: 0x8000, **{b: 0x8000 for b in range(0xE0, 0xF0)}}
@@ -126,8 +126,9 @@ def assemble(rom, symbols):
         "".join(f"{n}: load={n}, type=ro, optional=yes;\n" for n in SEGMENTS) + "}\n"
     with tempfile.TemporaryDirectory() as tmp:
         open(f"{tmp}/l.cfg", "w").write(cfg)
+        open(f"{tmp}/watcher.inc", "w").write(art.watcher_maps())
         objs = []
-        for src in ("hang", "spider", "slide", "start", "icicle", "plant"):
+        for src in ("hang", "spider", "slide", "start", "icicle", "plant", "watcher"):
             objs.append(f"{tmp}/{src}.o")
             subprocess.run(["ca65", "-g", "--cpu", "65816", "-I", tmp, "--bin-include-dir", tmp, "-o", objs[-1],
                             *(x for k, v in symbols.items() for x in ("-D", f"{k}={v}")),
@@ -192,30 +193,38 @@ def draw_room(r):
     return level, b"".join(map(art.to_4bpp, tiles.list)), bytes(table), bytes(maps[0] + maps[1]), view
 
 
+IN_B3 = {"watch_init", "orb_init", "hatch_init"}      # the code of the others is in bank $A3
 # kind: picture, colours, health, damage, half width, half height, sound when hurt, properties, header entries for the code
 ENEMIES = {
     "icicle": (art.icicle, art.ICE, 10, 15, 5, 14, 0x21, 0x2800, "icicle_init", "icicle_main", 0x802D),
     "plant": (art.plant, art.PLANT, 40, 15, 7, 7, 0x21, 0x2000, "plant_init", "plant_main", 0x802D),
     "fire": (art.fire, art.FIRE, 20, 20, 6, 5, 0x21, 0x2D00, "fire_init", "fire_main", 0x804C),
+    "watcher": (art.watcher_sheet, art.WATCHER, 11000, 20, 20, 22, 0x59, 0x2800, "watch_init", "watch_main", 0x802D, "watch_touch"),
+    "orb": (art.orb, art.ORB, 20, 15, 5, 5, 0x21, 0x2D00, "orb_init", "orb_main", "orb_shot"),
+    "hatch": (art.hatch, art.WATCHER, 20, 0, 8, 32, 0x21, 0x2C00, "hatch_init", "hatch_main", 0x804C),
 }
 
 
 def add_enemies(rom, labels):
     ids = {}
-    a3 = 0xFFD0 - 32 * len(ENEMIES)                     # colours have to be in the bank of the code
+    tough = bytearray(rom.d[pc(0xB4, 0xEC1C):pc(0xB4, 0xEC1C) + 22])
+    tough[12] = 1                                       # missiles do half as much to the flyer
+    tough = rom.add(0xB4, tough)
+    at_end = {0xA3: 0xFFD0, 0xB3: 0xFFFF & ~31}         # colours go behind the code, they have to be in its bank
     rom.free[0xA0] = (rom.free[0xA0] + 63) // 64 * 64
-    for kind, (pic, pal, health, damage, wide, high, cry, _, init, main, shot) in ENEMIES.items():
+    for kind, (pic, pal, health, damage, wide, high, cry, _, init, main, shot, *touch) in ENEMIES.items():
         sheet = art.sheet_4bpp(pic())
         at = long(0xB8, rom.add(0xB8, sheet))    # the loader needs a bank that shows the RAM too
-        rom.put(0xA3, a3, art.bgr15(pal))
+        bank = 0xB3 if init in IN_B3 else 0xA3
+        at_end[bank] -= 32
+        rom.put(bank, at_end[bank], art.bgr15(pal))
         head = bytearray(64)
-        for o, v in {0: len(sheet), 2: a3, 4: health, 6: damage, 8: wide, 10: high, 12: 0xA3, 14: cry,
+        for o, v in {0: len(sheet), 2: at_end[bank], 4: health, 6: damage, 8: wide, 10: high, 12: bank, 14: cry,
                      0x12: labels[init], 0x14: 1, 0x18: labels[main], 0x1A: 0x800A, 0x1C: 0x804C,
-                     0x1E: 0x8041, 0x30: 0x8023, 0x32: shot, 0x3A: 0xF206, 0x3C: 0xEC1C}.items():
+                     0x1E: 0x8041, 0x30: labels[touch[0]] if touch else 0x8023, 0x32: labels.get(shot, shot), 0x3A: 0xF206, 0x3C: tough if kind == "watcher" else 0xEC1C}.items():
             head[o:o + 2] = w(v)
         head[0x36:0x3A] = at + bytes([5])
         ids[kind] = rom.add(0xA0, head)
-        a3 += 32
     return ids
 
 
@@ -239,7 +248,9 @@ def add_moves(rom):
             chip_maps += w(6)
             for x, y, picture in art.chips(t):
                 chip_maps += sprite(x - 4 if side == 1 else -x - 4, y, 0x2020 + picture + (0x4000 if side < 0 else 0))
-    return {k: rom.add(0x92, v) for k, v in dict(ARM_TILES=art.sheet_4bpp(art.arm()), ARM_MAPS=arm_maps, LEGS=legs, LEG_MAPS=leg_maps, CHIP_MAPS=chip_maps,
+    # walls, background and flyer under four strengths of the red light
+    alarm = b"".join(art.bgr15(art.alarm(p, step)) for step in range(4) for p in (art.METAL, art.DUCTS, art.WATCHER))
+    return {k: rom.add(0x92, v) for k, v in dict(ALARM=alarm, ARM_TILES=art.sheet_4bpp(art.arm()), ARM_MAPS=arm_maps, LEGS=legs, LEG_MAPS=leg_maps, CHIP_MAPS=chip_maps,
                                                  CHIP_TILES=art.sheet_4bpp(art.snow())).items()}
 
 
@@ -282,7 +293,7 @@ def build(src):
         enemy_set = rom.add(0xB4, b"".join(w(kinds[k], i + 1) for i, k in enumerate(used)) + b"\xff\xff")
         plms = rom.add(0x8F, b"".join(w(p, x | y << 8, first_item + i) for i, (x, y, p) in enumerate(r.items)) + w(0))
         first_item += len(r.items)
-        scrolls = rom.add(0x8F, bytes([2]) * (r.w * r.h))
+        scrolls = rom.add(0x8F, bytes([1 if r.still else 2]) * (r.w * r.h))
         back = rom.add(0x8F, w(4) + data[r.name]["map"] + w(0x4000) + w(2) + long(0x7E, 0x4000) + w(0x4800, 0x800)
                        + w(2) + long(0x7E, 0x4800) + w(0x4C00, 0x800) + w(0))
         fx = rom.add(0x83, w(0, -1, -1, 0) + bytes([0, 0, 2, 2, 0, 0, 0, 0]) if r.lava is None else

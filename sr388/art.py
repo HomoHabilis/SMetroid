@@ -496,8 +496,9 @@ def watcher(flap, closed):
     cover = (v > 0).mean((1, 3))
     tone = v.sum((1, 3)) / np.maximum((v > 0).sum((1, 3)), 1) / 20
     y, x = np.mgrid[:96, :96]
-    tone = tone + np.where(tone > 2.5, np.clip((40 - y) / 45 + (44 - x) / 90, -1.4, 1.2), 0) + (tone > 3) * tiled(BAYER, 96, 96) * .7
+    tone = tone + np.where(tone > 2.5, np.clip((40 - y) / 45 + (22 - np.abs(x - 47.5)) / 60, -1.4, 1.2), 0) + (tone > 3) * np.hstack([tiled(BAYER, 96, 48), tiled(BAYER, 96, 48)[:, ::-1]]) * .7
     out = np.where(cover > .45, np.clip(np.rint(tone), 1, 9), 0).astype(np.uint8)
+    out[:, 48:] = out[:, 47::-1]                         # both halves share their pictures
     # the eye: dark glass, a red pupil, a reflection
     r = np.hypot(x - 47.5, y - 36.5)
     out[r < 10.5] = 1
@@ -521,6 +522,18 @@ def orb():
     for i, (a, b) in enumerate(((2, 6.5), (4.5, 7.5), (6.5, 8))):
         sheet[:, 32 + i * 16:48 + i * 16] = np.where((r >= a) & (r < b) & ((x.astype(int) + y.astype(int)) % (i + 1) == 0), 7 - i * 2, 0)
     return sheet
+
+
+def hatch():
+    """One leaf of the chamber's hatch, 16 x 32: ribs of metal and a bright edge. Laid out as two 16 x 16 parts."""
+    y, x = np.mgrid[:32, :16]
+    curve = np.array([1, 3, 5, 6, 7, 8, 8, 9, 9, 8, 8, 7, 6, 5, 3, 1])
+    v = np.where(y % 8 < 2, 2, curve[x] - (y % 8 > 5) * 2)
+    v = np.where((y % 16 > 9) & (y % 16 < 13) & (np.abs(x - 7.5) < 3), 12, v)
+    v = np.where(y > 28, np.maximum(curve[x], 5), v)
+    v = np.where((x == 0) | (x == 15) | (y == 31), 1, np.clip(v, 1, 9)
+                 * (v < 12) + 12 * (v == 12)).astype(np.uint8)
+    return np.hstack([v[:16], v[16:], np.zeros((16, 96), np.uint8)])
 
 
 def slices(frames):
@@ -563,8 +576,9 @@ def watcher_maps():
     return "\n".join(out) + "\n"
 
 
-def plates(mask):
+def plates(room):
     """The foreground of the chamber: bright double rims around dark metal plates."""
+    mask = room.mask()
     h, w = mask.shape
     # distance to the open space, corners included
     d = np.where(mask, 40, 0)

@@ -24,6 +24,7 @@ class Room:
     doors: list                    # room it leads to, side ("left" or "right"), screen y, screen x and y it leads to
     lava: int | None = None        # height of the surface in pixels
     scroll: tuple = (0x81, 0x41)   # speed of the background
+    still: bool = False            # the camera does not move
     slippery: bool = False         # Samus slides, see asm/slide.s
 
     def __post_init__(self):
@@ -82,7 +83,7 @@ def ice_cave():
     r = Room("ice", "ice", 3, 2, (0x1B, 6), (0, 0),
              items=[(43, 9, ENERGY), (36, 27, MISSILE)],
              enemies=[("icicle", x, y + 1) for x, y in ((11.5, 3), (17, 3), (22.5, 3), (37, 3), (24.5, 14), (35, 14), (39, 14))],
-             doors=[("lava", "right", 1, 0, 1)], slippery=True)
+             doors=[("lava", "right", 1, 0, 1), ("den", "right", 0, 0, 0)], slippery=True)
     r.air(2, 3, 46, 29)
     # the way up: ledges eight blocks apart, one more than a jump reaches
     r.solid(13, 21, 21, 23)
@@ -101,6 +102,9 @@ def ice_cave():
     r.slope(33, 28, DOWN)
     r.mound(43, 10)
     r.mound(36, 28)
+    # past the energy tank to the flyer's den
+    r.solid(44, 10, 48, 13)
+    r.air(46, 6, 48, 10)
     # up to the doorway
     r.slope(39, 28, UP)
     r.slope(40, 27, UP)
@@ -157,5 +161,23 @@ def lava_cave():
     return r
 
 
-ROOMS = [ice_cave, lava_cave]
+def den():
+    """The one-eyed flyer's chamber, one screen. The hatch is on the left."""
+    ball = ("orb", 8, 4)
+    r = Room("den", "metal", 1, 1, (0x2A, 5), (3, 0), items=[],
+             enemies=[("watcher", 8, 4.5), ball, ball, ball, ("hatch", 1.5, 8)],
+             doors=[("ice", "left", 0, 2, 0)], still=True)
+    r.air(2, 3, 14, 13)
+    r.air(0, 6, 2, 10)
+    r.solid(2, 10, 4, 13)
+    r.slope(4, 10, DOWN)
+    r.slope(4, 11, FULL, DOWN)
+    r.slope(4, 12, FULL, FULL, DOWN)
+    r.solid(8, 9, 9, 10)
+    r.solid(11, 8, 13, 9)
+    r.open_doors()
+    return r
+
+
+ROOMS = [ice_cave, lava_cave, den]
 START = ("ice", 5, 28)              # room, block Samus stands in

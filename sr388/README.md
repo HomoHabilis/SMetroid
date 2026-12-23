@@ -2,8 +2,8 @@
 
 A Super Metroid hack inspired by *Metroid: SR388*, the cancelled PC fan game by Von Richter (ProjectLeaderGuy)
 and team. The graphics are drawn by `art.py` and the code is written from scratch: nothing of theirs is used,
-and no ROM is included. So far there are two test rooms, an ice cave and a lava cave, joined by a
-doorway. A new game starts in the ice cave.
+and no ROM is included. So far there are three test rooms: an ice cave, a lava cave and the
+chamber of a miniboss. A new game starts in the ice cave.
 
 `sr388.ips` is for the unheadered Japan/USA ROM (SHA-1 `da957f0d63d14cb441d215462904c4fa8519c613`).
 
@@ -16,6 +16,9 @@ doorway. A new game starts in the ice cave.
 - **Spider Ball** (`asm/spider.s`): while an aim button is held, the morph ball clings to floors, walls, ceilings and
   slopes and rolls round corners. Its item, in the lava cave, takes the place of the Spring Ball. The pause screen
   still calls it that.
+- **One-eyed flyer** (`asm/watcher.s`): a miniboss behind the ice cave's top right doorway. It throws balls of energy and
+  carries Samus off in its claws until she struggles free. The room pulses red, the hatch stays shut until it is
+  beaten, and then it stays away.
 - **Fire plants** (`asm/plant.s`): sit on walls and spit fireballs.
 - **Icicles** (`asm/icicle.s`): an enemy that shakes when Samus is below, falls, shatters and grows back.
 - **Own tilesets** (`asm/start.s`): tileset numbers from 29 on are read from a table of our own.
