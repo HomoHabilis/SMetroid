@@ -94,7 +94,7 @@ class Campaign:
             if not any(g.u16(0xF78 + 64 * k) and 0 < g.u16(0xF8C + 64 * k) < 2000 for k in range(32)):
                 break
             for _ in range(3):  # luck decides: short tries beat a long one
-                r = g.run_search("refill", 6, rect=lack, seconds=4, solutions=2, extra=0.3, hurt_seconds=1, w_hurt=0.3,
+                r = g.run_search("refill", 1, rect=lack, seconds=4, solutions=2, extra=0.3, hurt_seconds=1, w_hurt=0.3,
                                  w_kill=0.05, acts=dict(fight=4, shoot=3))
                 if r.found:
                     break
@@ -129,7 +129,7 @@ class Campaign:
                         continue
                 if enough and enough():
                     return True
-                best, opts = w.explore(max_cost=1500, unlocked=True), []
+                best, opts = w.explore(max_cost=1500, unlocked=any(self.lacking((0,) + tuple(want[1:])))), []
                 lack = self.lacking(want)
                 for n, (c, _) in best.items():
                     if n[0] == "station":
@@ -212,6 +212,34 @@ class Campaign:
         g = self.g
         return any(g.u16(0xF78 + 64 * k) and g.u16(0xF8C + 64 * k) >= 700 for k in range(8))
 
+    def fight(self, bit, slot, limit=600):
+        """Wear a boss down in stages. Each one keeps the cheapest of several ways to hurt it; a stage
+        that finds none rewinds the fight by one stage, then two, and so on."""
+        g, t = self.g, time.time()
+        at = 0xF8C + 64 * slot
+        total = g.u16(at)
+        trail, fails, weak = [(g.save(), len(g.inputs))], 0, (0, 0, 0)
+        while g.u16(at) and not g.boss_bits(bit >> 8) & bit & 0xFF:
+            if time.time() - t > limit:
+                g.load(trail[0][0])
+                del g.inputs[trail[0][1]:]
+                return False
+            hp = g.u16(at)
+            r = g.run_search("boss", bit, fight=1, seconds=20 + 5 * fails, solutions=12, extra=4, hurt_seconds=6,
+                             stage=max(0, hp - max(1, total // 12)), w_boss=80 / max(total, 1), weapons=self.weapons(True), enemy_slot=slot,
+                             w_frame=-0.01, w_ammo=20.0, w_damage=40.0, weak=weak, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
+            self.say(f"  BOSS in {g.room:04X} hp {hp} -> {g.u16(at)}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)} sup={g.u16(0x9CA)}")
+            if r.found:
+                seen = g.weak_spot(*trail[-1], slot)
+                weak = seen if seen[2] else weak
+                trail.append((g.save(), len(g.inputs)))
+            else:
+                fails += 1
+                del trail[max(1, len(trail) - fails // 2):]
+                g.load(trail[-1][0])
+                del g.inputs[trail[-1][1]:]
+        return True
+
     def step_boss(self, node, prev, seconds):
         g, room = self.g, self.w.rooms[self.g.room]
         bit = self.w.boss(room)
@@ -224,13 +252,7 @@ class Campaign:
             g.play(0, 10)
         self.prepared = 0
         self.save(f"before{room.ptr:04X}")
-        for i in range(3):
-            r = g.run_search("boss", bit, fight=1, seconds=30 + 30 * i, solutions=3, w_boss=80 / max(g.u16(0xF8C + 64 * slot), 1),
-                             weapons=self.weapons(True), enemy_slot=slot, w_frame=-0.03, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
-            self.say(f"  BOSS in {room.ptr:04X} hp {g.u16(0xF8C + 64 * slot)}", describe(r), g.info())
-            if r.found:
-                break
-        else:
+        if not self.fight(bit, slot):
             self.hopeless[node] = self.hopeless.get(node, 0) + 5000
             return False
         for _ in range(200):
@@ -282,7 +304,7 @@ class Campaign:
         if not r.found:
             w.penalty[k] = w.penalty.get(k, 0) + 1000
             w.penalty[k[0], None, node] = w.penalty.get((k[0], None, node), 0) + 1000
-        elif g.hp < hp:  # remember which ways hurt
+        elif g.hp < hp and not w.hot(room):  # remember which ways hurt
             w.penalty[k] = max(w.penalty.get(k, 0), 5 * (hp - g.hp))
         return bool(r.found)
 
@@ -319,6 +341,7 @@ class Campaign:
             if self.low():
                 self.stock((int(0.7 * g.u16(0x9C4)), 10, 1, 0), enough=lambda: not self.low())
                 came = ("at",)
+            self.w.feel_heat()
             best = self.w.explore()
             c = self.choose(best)
             if not c:
@@ -328,11 +351,11 @@ class Campaign:
             goal = self.w.items[c[1][1]] if c[1][0] == "item" else c[1]
             self.say(f"goal {goal} score {c[0]} steps {len(path)}")
             steps = dict(door=self.step_door, item=self.step_item, station=self.step_station, boss=self.step_boss)
-            if any(n[0] == "door" and self.w.boss(self.w.rooms[self.w.rom.door(n[1]).dest]) for n in path) and len(path) < 5 \
-                    and self.prepared < 3:
+            fights = [r for n in path if n[0] == "door" and self.w.boss(r := self.w.rooms[self.w.rom.door(n[1]).dest])]
+            if fights and len(path) < 5 and self.prepared < 3:
                 self.prepared += 1
-                n = len(g.inputs)
-                self.stock((int(0.9 * g.u16(0x9C4)), 30, 10, 0))
+                n, ammo = len(g.inputs), self.w.boss_needs_ammo(fights[0])
+                self.stock((int(0.85 * g.u16(0x9C4)), 30 * ammo, 10 * ammo, 0))
                 if len(g.inputs) != n:
                     came = ("at",)
                     continue

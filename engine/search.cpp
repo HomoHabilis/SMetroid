@@ -56,6 +56,8 @@ extern "C" struct Params {
   int32_t enemy_slot;           // whose health counts in a fight
   int32_t kill;                 // the way out opens once enough enemies are dead
   int32_t lock_arg;             // PLM argument of the coloured door in the way, or -1
+  int32_t stage;                // in a fight: enemy health that counts as a win, 0 for the kill
+  int32_t weak[3];              // in a fight: where hits count, relative to the enemy (x, y), and whether known
   int32_t elev[3];              // elevator platform x, y in pixels and button to ride it (0: none)
 };
 
@@ -348,7 +350,13 @@ float drop_chance(int i) {
   return p;
 }
 
-float g_root_refill;  // at the start of the search
+int g_root_stock[4];  // health, missiles, supers and power bombs at the start of the search
+bool gained() {
+  const int at[4] = {0x9c2, 0x9c6, 0x9ca, 0x9ce};
+  for (int i = 0; i < 4; i++)
+    if (P.rect[i] > g_root_stock[i] && u16(at[i]) > g_root_stock[i] + (i ? 0 : 4)) return true;
+  return false;
+}
 
 enum Status { RUNNING, WON, LOST };
 Status status() {
@@ -360,9 +368,9 @@ Status status() {
   if (P.elev[2] && gs == 8 && u16(0xe18) == 1) return WON;  // riding
   if (gs >= 9 && gs <= 0xb) return P.goal == G_DOOR && u16(0x78d) == P.goal_arg ? WON : LOST;
   if (gs != 8) return LOST;
-  if (P.fight && u16(0xf8c + 0x40 * P.enemy_slot) == 0) return WON;
+  if (P.fight && u16(0xf8c + 0x40 * P.enemy_slot) <= P.stage && u16(0x9c2) && u16(0x9c2) < 0x8000) return WON;
   if (u16(0x9c2) == 0 || u16(0x9c2) > 0x7fff) return LOST;
-  if (P.goal == G_REFILL && (refill_left() <= 0 || (P.goal_arg && refill_left() < g_root_refill - 0.01f * P.goal_arg))) return WON;
+  if (P.goal == G_REFILL && (refill_left() <= 0 || (P.goal_arg && gained()))) return WON;
   if (P.goal == G_REGION) {
     int x = s16(0xaf6), y = s16(0xafa);
     if (x >= P.rect[0] && x < P.rect[2] && y >= P.rect[1] && y < P.rect[3] &&
@@ -382,17 +390,20 @@ int damage_dealt() { return std::clamp(g_root_enemies - enemies_total(), 0, 600)
 
 int enemy_hp() { return u16(0xf8c + 0x40 * P.enemy_slot); }
 
-// Coloured door still closed: hits it still needs (red doors take five missiles).
+bool eye_door(int id) { return id == 0xdb4e || id == 0xdb5c || id == 0xdb48 || id == 0xdb56; }  // European, US ROM
+
+// Coloured door still closed: hits it still needs (red doors take five missiles, eyes three).
 int lock_plm() {
   for (int i = 0; i < 40; i++) {
     int id = u16(0x1c37 + 2 * i);
-    if (id >= 0xc85a && id < 0xc8a2 && u16(0x1dc7 + 2 * i) == P.lock_arg) return i;
+    if (((id >= 0xc85a && id < 0xc8a2) || eye_door(id)) && u16(0x1dc7 + 2 * i) == P.lock_arg) return i;
   }
   return -1;
 }
 int lock_hits_left() {
   int i = lock_plm();
   if (i < 0) return 0;
+  if (eye_door(u16(0x1c37 + 2 * i))) return std::max(1, 3 - u8(0xdf0c + 2 * i));
   return u16(0x1c37 + 2 * i) < 0xc88a ? 1 : std::max(1, 5 - u8(0xdf0c + 2 * i));
 }
 
@@ -473,6 +484,13 @@ int pick_dir(float none = 0.15f) {
   return rng.chance(0.5f) ? LT : RT;
 }
 
+// From Samus to the boss's weak spot, in pixels.
+void weak_offset(int &dx, int &dy) {
+  int e = 0xf78 + 64 * P.enemy_slot;
+  dx = s16(e + 2) + P.weak[0] - s16(0xaf6);
+  dy = s16(e + 6) + P.weak[1] - s16(0xafa);
+}
+
 // Closest living enemy within 12 tiles: offset in pixels.
 bool near_enemy(int &dx, int &dy) {
   if (P.lock_arg >= 0) {  // the door itself is the thing to shoot
@@ -480,9 +498,13 @@ bool near_enemy(int &dx, int &dy) {
     if (i >= 0) {
       int b = u16(0x1c87 + 2 * i) / 2, w = std::max(1, u16(0x7a5));
       dx = b % w * 16 + 8 - s16(0xaf6);
-      dy = b / w * 16 + 32 - s16(0xafa);
+      dy = b / w * 16 + (eye_door(u16(0x1c37 + 2 * i)) ? 16 : 32) - s16(0xafa);
       if (std::max(abs(dx), abs(dy)) < 200) return true;
     }
+  }
+  if (P.fight && P.weak[2] && rng.chance(0.8f)) {
+    weak_offset(dx, dy);
+    return std::max(abs(dx), abs(dy)) < 220;
   }
   int best = 200;
   for (int i = 0; i < 32; i++) {
@@ -491,6 +513,8 @@ bool near_enemy(int &dx, int &dy) {
     int x = s16(e + 2) - s16(0xaf6), y = s16(e + 6) - s16(0xafa), d = std::max(abs(x), abs(y));
     if (d < best) best = d, dx = x, dy = y;
   }
+  // The weak spot of a large boss can be far from its centre.
+  if (P.fight && best < 200 && rng.chance(0.5f)) dy += rng.range(-100, 60);
   return best < 200;
 }
 
@@ -691,7 +715,7 @@ float node_cost(int frames) {
 
 // Estimated work left, in tiles.
 float estimate(uint64_t th) {
-  float h = heuristic(th);
+  float h = heuristic(th), aim = 0;
   if (P.kill) { float k = kill_cost(); if (k > 0) h = 0.1f * h + 100 + k; }
   h = std::max(1.0f, h - P.w_kill * damage_dealt());
   if (P.lock_arg >= 0) {
@@ -705,9 +729,17 @@ float estimate(uint64_t th) {
     float d = drop_distance();
     h += 60 * refill_left() + (d >= 0 ? d : 15 + 0.5f * kill_cost());
   }
+  if (P.fight && P.weak[2]) {  // stand where a straight or diagonal shot hits, with a charged beam
+    int dx, dy;
+    weak_offset(dx, dy);
+    dx = abs(dx);
+    int off = std::min({abs(dy), abs(dx - abs(dy)), dx});
+    aim = std::min(6.0f, off / 12.0f) + std::max(0, std::max(dx, abs(dy)) - 160) / 16.0f;
+    if ((u16(0x9a6) & 0x1000) && u16(0xcd0) < 60) aim += 2;
+  }
   if (P.fight) {
     float f = std::max(0.0f, (g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp);
-    h = P.w_boss * enemy_hp() + 25 * f + 25 * f * f * f - 0.6f * std::min(ammo(), 20.0f);  // drops refill missiles
+    h = P.w_boss * enemy_hp() + 60 * f + 25 * f * f * f - 0.6f * std::min(ammo(), 20.0f) + aim;  // drops refill missiles
   }
   return h;
 }
@@ -899,9 +931,10 @@ int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *ou
   pthread_mutex_init(&S->mu, &ma);
   S->best_sol = -1;
   S->best_h = 1e9;
-  S->best_refill = g_root_refill = P.goal == G_REFILL ? refill_left() : 0;
+  S->best_refill = P.goal == G_REFILL ? refill_left() : 0;
   sm_save(root);
   g_root_cost_hp = u16(0x9c2);
+  for (int i = 0; i < 4; i++) g_root_stock[i] = u16(i ? 0x9c2 + 4 * i : 0x9c2);
   g_root_ammo = ammo();
   g_root_enemies = enemies_total();
   std::vector<uint8_t> st(snap);

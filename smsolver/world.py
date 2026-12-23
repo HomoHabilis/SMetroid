@@ -6,6 +6,7 @@ import numpy as np
 
 ITEMS = ["energy", "missile", "super", "pb", "bombs", "charge", "ice", "hijump", "speed", "wave", "spazer",
          "springball", "varia", "gravity", "xray", "plasma", "grapple", "spacejump", "screw", "morph", "reserve"]
+EYE_DOORS = (0xDB4E, 0xDB5C, 0xDB48, 0xDB56)  # European, US ROM
 ITEM_BASE_PAL = 0xEEDD  # US ROM: 0xEED7
 
 
@@ -45,6 +46,7 @@ def decompress(d, o):
 
 class World:
     KILL = 61  # lock_cost of a door that opens once the room's enemies are dead
+    HEAT = 12  # how much longer a tile of way feels in a hot room
     BOSS = 400  # ... once the boss in this room is dead
 
     def __init__(self, game):
@@ -52,6 +54,7 @@ class World:
         self.rom = game.map
         self.rooms = self.rom.all_rooms()
         self.penalty = {}  # (room, entry, exit) -> extra cost learned from failed searches
+        self.heat = {}  # room -> whether it was seen to burn Samus
         self._lv = {}
         f = game.lib.flood_static
         f.argtypes = [C.c_int, C.c_int, C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_void_p]
@@ -147,7 +150,7 @@ class World:
         w = room.w * 16
         tiles = [int(t) for t in self.door_tiles(room, idx)]
         for p in self.rom.plms(self.state(room)):
-            if (0xC842 <= p.id < 0xC8A2 or p.id == 0xBAF4) and any(abs(t % w - p.x) <= 5 and abs(t // w - p.y) <= 5 for t in tiles):
+            if (0xC842 <= p.id < 0xC8A2 or p.id == 0xBAF4 or p.id in EYE_DOORS) and any(abs(t % w - p.x) <= 5 and abs(t // w - p.y) <= 5 for t in tiles):
                 a = p.arg & 0xFF
                 return None if self.g.u8(0xD8B0 + (a >> 3)) >> (a & 7) & 1 else p
         return None
@@ -183,6 +186,13 @@ class World:
         weapons = [min(g.u16(0x9A6) & 15, 11)] + [19] * bool(g.u16(0x9A6) & 0x1000) + [14] * bool(g.u16(0x9A2) & 0x1000)
         return any(self.rom.u8(0xB4, table + k) & 0x7F not in (0, 0x7F) for k in weapons)
 
+    def boss_needs_ammo(self, room):
+        species, a = [], self.state(room).enemies
+        while (e := self.rom.u16(0xA1, a)) != 0xFFFF and len(species) < 32:
+            species.append(e)
+            a += 16
+        return not self.vulnerable(max(species, key=lambda e: self.rom.u16(0xA0, e + 4)))
+
     def drops(self, room):
         """Expected drops from the enemies of a room: [small energy, big energy, missile, nothing, super, power bomb]."""
         out, a, n = [0.0] * 6, self.state(room).enemies, 0
@@ -216,6 +226,8 @@ class World:
     @staticmethod
     def key_cost(p):
         """(missiles, supers, power bombs) that open a coloured door, any one of them; 0 = does not work."""
+        if p.id in EYE_DOORS:
+            return 3, 1, 0
         return (0, 0, 1) if p.id < 0xC872 else (0, 1, 0) if p.id < 0xC88A else (5, 1, 0)
 
     def ammo_needed(self, tiles):
@@ -227,6 +239,27 @@ class World:
         if ok(0, 0) or not ok(s, p):
             return 0, 0
         return (1, 0) if s and ok(s, 0) else (0, 1) if p and ok(0, p) else (1, 1)
+
+    def hot(self, room):
+        """Whether the room burns Samus without the Varia Suit: as seen, or guessed from its palette effects."""
+        if self.g.u16(0x9A2) & 1:
+            return False
+        if room.ptr in self.heat:
+            return self.heat[room.ptr]
+        fx = self.state(room).fx
+        glow = self.rom.u8(0x83, fx + 13) if fx else 0
+        return room.area == 2 and (glow & 8 > 0 or glow & 0x82 == 0x82)
+
+    def feel_heat(self):
+        """Stand still for a second in a copy of the present to see whether this room is hot."""
+        g = self.g
+        if g.room in self.heat or g.u16(0x9A2) & 1 or self.rooms[g.room].area != 2:
+            return
+        s, hp = g.save(), g.hp
+        for _ in range(3):
+            g.step(0, 20)
+        self.heat[g.room] = 8 <= hp - g.hp <= 20
+        g.load(s)
 
     # -- planning ----------------------------------------------------------------------------
     def flood(self, room, targets, live=False, strict=True, supers=None, pbs=None):
@@ -275,12 +308,15 @@ class World:
             # Ways that need supers or power bombs Samus has run out of cost a search for more.
             bare = self.flood(room, src, live, strict, g.u16(0x9CA), g.u16(0x9CE)) if dry else dist
 
+            hot = self.hot(room)
+
             def push(n, tiles, extra):
                 if not len(tiles):
                     return
                 v = int(dist[tiles].min())
                 if v >= 59000:
                     return
+                v += v * self.HEAT * hot
                 if dry and bare[tiles].min() >= 59000:
                     if unlocked:
                         return
