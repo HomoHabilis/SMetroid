@@ -26,6 +26,12 @@ with one energy tank, by the damage, and by how long the search needs where the 
 On the original: 225 crossings in 80 rooms, of which 183 can be scored. Two halves of the tries put them in much the same order
 (rank correlation 0.82 without those that only the search solved), and so do the network and the hand-written moves (0.83, 35 crossings).
 
+**Bosses** (`boss.py`): a simple fighter with fixed habits and the reaction time of a person fights the hack's boss and those of the
+original with the same equipment. The energy it loses in ten seconds puts the original's in the order they come in the game:
+Bomb Torizo, Spore Spawn, Kraid, Botwoon, Ridley. It does not know weak spots, so it never beats most of them.
+
+    python3 grader/boss.py HACK.sfc --original ORIGINAL.sfc --room EA11 --at 100 180 --floor 10000
+
 **Verdicts** (`verdicts.py`): before a person is asked about something, the grader writes down its guess; the answer is kept
 beside it. The answers move the limits of the graphics checks. For each subject (surfaces, sprites, moves, layout ...)
 it may stop asking once 9 of its last 10 guesses were right, and still asks one time in five after that.
@@ -33,7 +39,7 @@ it may stop asking once 9 of its last 10 guesses were right, and still asks one 
 ## What it does not know
 
 - Whether something is beautiful. It only notices drawing that is plainer or flatter than the original's.
-- Fun is not measured yet, nor are the timing and strength of a boss.
+- Fun is not measured yet.
 - The movement network does not know moves of the hack, such as hanging from a ledge, so ways that need them look harder than they are.
   Ways that need the Spider Ball are not played at all. It is not a person: only the comparison with the original's rooms means something.
 - Crossings start and end beside doors in the side walls; doors in floors and ceilings are left out.
