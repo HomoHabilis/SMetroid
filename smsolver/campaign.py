@@ -66,6 +66,7 @@ class Campaign:
         """HUD items the search may select, as a bit mask (1: beam only). Rare ammunition only on request."""
         g = self.g
         m = 1 | 2 * bool(g.u16(0x9C6)) | 4 * bool(supers and g.u16(0x9CA)) | 8 * bool(pbs and g.u16(0x9CE))
+        m |= 16 * bool(g.items & 0x4000 and (g.tiles()[0] == 0xE).any())  # something to grapple
         return m
 
     AMOUNTS = (0x9C2, 0x9C6, 0x9CA, 0x9CE)  # health, missiles, supers, power bombs

@@ -653,6 +653,9 @@ bool near_enemy(int &dx, int &dy) {
   return best < 200;
 }
 
+// Hanging from the grapple beam.
+bool hanging() { return u16(0x9d2) == 4 && u8(0xa1f) == 0x16; }
+
 // The side with a wall within a tile of Samus, or 0.
 int wall_side() {
   int w = u16(0x7a5), h = u16(0x7a7), x = s16(0xaf6), y = std::clamp(s16(0xafa) >> 4, 0, h - 1);
@@ -693,6 +696,10 @@ void make_macro(Plan &p) {
     w[AC_SHOOT] *= 0.2f; w[AC_AIM] *= 0.2f; w[AC_FIGHT] *= 0.2f; w[AC_IDLE] *= 0.3f;
     if (wall_side()) w[AC_WALLJUMP] *= 4;
   }
+  if (u16(0x9d2) == 4 && !balled) {
+    if (hanging()) for (int i = 0; i < AC_N; i++) w[i] *= i == AC_GRAPPLE ? 20 : 0.05f;
+    else w[AC_GRAPPLE] *= 8;
+  } else w[AC_GRAPPLE] = 0;
   for (float v : w) sum += v;
   float t = rng.unit() * sum;
   int a = 0;
@@ -773,12 +780,19 @@ void make_macro(Plan &p) {
     case AC_IDLE: p.add(0, rng.range(2, 24)); break;
     case AC_ELEVATOR: p.add(0, 1); p.add(rng.chance(0.5f) ? DN : UP, rng.range(6, 30)); break;
     case AC_GRAPPLE: {
-      const int aims[3] = {UP, R, 0};
+      if (hanging()) {  // swing, climb the rope or let go
+        int k = rng.range(1, 3);
+        while (k--) p.add(X | (rng.chance(0.75f) ? d : 0) | (rng.chance(0.2f) ? UP : rng.chance(0.15f) ? DN : 0), rng.range(4, 30));
+        if (rng.chance(0.4f)) p.add(d | (rng.chance(0.5f) ? A : 0), rng.range(2, 16));
+        break;
+      }
+      const int aims[3] = {UP, R, R};
       aim = aims[rng.below(3)];
+      if (rng.chance(0.5f)) p.add(d | A, rng.range(4, 25));
       p.add(d | aim, rng.range(1, 6));
       p.add(d | aim | X, rng.range(4, 12));
       p.add(d | X, rng.range(4, 50));
-      if (rng.chance(0.5f)) p.add(d, rng.range(2, 16));
+      if (rng.chance(0.3f)) p.add(d, rng.range(2, 16));
       break;
     }
     case AC_LONGRUN: {
