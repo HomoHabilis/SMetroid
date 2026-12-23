@@ -2,7 +2,7 @@
 
 A Super Metroid hack inspired by *Metroid: SR388*, the cancelled PC fan game by Von Richter (ProjectLeaderGuy)
 and team. The graphics are drawn by our Python code (Samus on the ice keeps the game's own upper body) and the code is written from scratch: nothing of theirs is used,
-and no ROM is included. So far there are three test rooms: an ice cave, a lava cave and the
+and no ROM is included. So far there are four test rooms: an ice cave, a lava cave, the pillar ruins and the
 chamber of a miniboss. A new game starts in the ice cave.
 
 `sr388.ips` is for the unheadered Japan/USA ROM (SHA-1 `da957f0d63d14cb441d215462904c4fa8519c613`).
@@ -12,7 +12,10 @@ chamber of a miniboss. A new game starts in the ice cave.
 - **Sliding on ice** (`asm/slide.s`): in rooms marked `slippery`, Samus glides on when she stops running or lands at
   speed, knees bent. Holding back swings both feet across like a skier and brakes, holding on runs on at the same speed, uphill slows her sooner.
 - **Ledge hanging** (`asm/hang.s`): Samus catches a ledge when she falls past its edge while holding towards it.
-  Up, down and away, or the aim buttons aim, and she can fire. Jump climbs, away + Jump leaps off, down lets go.
+  Up, down and away, or the aim buttons aim, and she can fire. Jump climbs, away + Jump leaps of- **Grapple swing** (`asm/swing.s`): all the way round a lamp after three or four pushes (the original needs about ten
+  seconds of perfect ones), with a trail behind Samus when she is fast. Let go on the way up to be thrown high.
+  The Grapple Beam lies in the pillar ruins, which are drawn by `ruins.py`.
+f, down lets go.
 - **Spider Ball** (`asm/spider.s`): while an aim button is held, the morph ball clings to floors, walls, ceilings and
   slopes and rolls round corners. Its item, in the lava cave, takes the place of the Spring Ball. The pause screen
   still calls it that.

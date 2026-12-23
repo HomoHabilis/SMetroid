@@ -3,6 +3,7 @@
 Needs the Japan/USA ROM, numpy, pillow and cc65 (ca65, ld65). Writes sr388.sfc, sr388.ips and a picture of each room.
 """
 import hashlib
+import multiprocessing
 import os
 import subprocess
 import sys
@@ -19,15 +20,17 @@ import room
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHA1 = "da957f0d63d14cb441d215462904c4fa8519c613"
 STATION, FIRST_TILESET = 2, 29
+SWING_PUSH = 0x10                                       # force of a push on the grapple swing, 5 in the original
 EQUIPMENT = 0x1004                                      # morph ball, bombs
 FG_PAL, BG_PAL = 4, 5
 TILES = 0x280                                           # room for the area's own 8x8 tiles
-FG_TILES = {"ice": 370, "lava": 390, "metal": 340}        # as many as that for the foreground
+FG_TILES = {"ice": 370, "lava": 390, "metal": 340, "ruins": 400}        # as many as that for the foreground
 
 # name: (bank, address, room for bytes)
 SEGMENTS = {
     "HOOK_MOVE": (0x90, 0xA347, 3), "HOOK_NEW": (0x82, 0xEED9, 6), "HOOK_TILESET": (0x82, 0xDF02, 3),
     "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA3": (0xA3, 0xF311, 0xCC0), "BANKB3": (0xB3, 0xED77, 0x11C0),
+    "HOOK_LETGO": (0x9B, 0xCB92, 3), "BANK9B": (0x9B, 0xCBFB, 0x100),
 }
 # where data tables go
 FREE = {0x83: 0xAD66, 0x84: 0xEFD3, 0x8F: 0xE99A, 0x92: 0xEDF4, 0xA0: 0xF7D3, 0xA1: 0xEBD1, 0xB4: 0xF4B8, 0xB8: 0x8000, **{b: 0x8000 for b in range(0xE0, 0xF0)}}
@@ -109,14 +112,16 @@ def reduce_tiles(img, light, budget):
     alive = np.ones(len(f), bool)
     owner = np.arange(len(f))
     np.fill_diagonal(d, np.inf)
-    while alive.sum() > budget:
-        cost = np.where(alive[:, None] & alive[None], d * np.minimum(weight[:, None], weight[None]), np.inf)
+    cost = d * np.minimum(weight[:, None], weight[None])
+    for _ in range(len(f) - budget):
         i, j = np.unravel_index(cost.argmin(), cost.shape)
         if weight[i] > weight[j]:
             i, j = j, i
         alive[i] = False
         owner[owner == i] = j
         weight[j] += weight[i]
+        cost[i] = cost[:, i] = np.inf
+        cost[j] = cost[:, j] = np.where(alive, d[j] * np.minimum(weight[j], weight), np.inf)
     out = uniq[owner[index]].reshape(h // 8, wd // 8, 8, 8).swapaxes(1, 2).reshape(h, wd)
     return out
 
@@ -130,7 +135,7 @@ def assemble(rom, symbols):
         open(f"{tmp}/watcher.inc", "w").write(art.watcher_maps())
         open(f"{tmp}/plant.inc", "w").write(art.plant_maps())
         objs = []
-        for src in ("hang", "spider", "slide", "start", "icicle", "plant", "watcher"):
+        for src in ("hang", "spider", "slide", "swing", "start", "icicle", "plant", "watcher"):
             objs.append(f"{tmp}/{src}.o")
             subprocess.run(["ca65", "-g", "--cpu", "65816", "-I", tmp, "--bin-include-dir", tmp, "-o", objs[-1],
                             *(x for k, v in symbols.items() for x in ("-D", f"{k}={v}")),
@@ -199,8 +204,8 @@ def draw_room(r):
             maps[x // 256].extend(w(tiles.get(small[y:y + 8, x:x + 8]) | BG_PAL << 10))
     print(f"{r.name}: {n_fg} foreground tiles, {len(tiles.list) - n_fg} background tiles, {len(blocks)} blocks")
     fg = fg[:r.H * 16]
-    view = np.where((fg > 0)[..., None], fg_pal[fg], np.tile(bg_pal[small], (2, 2, 1))[:r.H * 16, :r.W * 16])
-    return level, b"".join(map(art.to_4bpp, tiles.list)), bytes(table), bytes(maps[0] + maps[1]), view
+    view = np.where((fg > 0)[..., None], fg_pal[fg], np.tile(bg_pal[small], (3, 2, 1))[:r.H * 16, :r.W * 16])
+    return level, b"".join(map(art.to_4bpp, tiles.list)), bytes(table), bytes(maps[0] + maps[1]), view, r.extra
 
 
 IN_B3 = {"watch_init", "orb_init"}      # the code of the others is in bank $A3
@@ -291,8 +296,9 @@ def build(src):
     common = lz.decompress(src, pc(0xC2, 0xAD7C))       # colours of the common blocks and the status bar stay
 
     views, data, tilesets = {}, {}, []
-    for r in rooms.values():
-        level, gfx, table, bgmap, views[r.name] = draw_room(r)
+    with multiprocessing.Pool() as pool:
+        drawn = pool.map(draw_room, rooms.values(), 1)
+    for r, (level, gfx, table, bgmap, views[r.name], r.extra) in zip(rooms.values(), drawn):
         pal = bytearray(common)
         pal[FG_PAL * 32:FG_PAL * 32 + 32] = art.bgr15(art.LOOKS[r.look][1])
         pal[BG_PAL * 32:BG_PAL * 32 + 32] = art.bgr15(art.LOOKS[r.look][3])
@@ -305,6 +311,9 @@ def build(src):
     rom.put(0x85, 0x8CFF + 2 * 6, w(*(0x28E0 + ord(c) - 65 if c != " " else 0x284E for c in text)))
     labels = assemble(rom, dict(OUR_TILESETS=rom.add(0x8F, w(*tilesets)), START_STATION=STATION, EQUIPMENT=EQUIPMENT,
                                 HATCH_SHUT=shut, HATCH_OPEN=opened, ICE_ROOMS=sum(1 << n for n, r in enumerate(rooms.values()) if r.slippery), **add_moves(rom)))
+    rom.put(0x9B, 0xC11A, w(SWING_PUSH))
+    for a in (0xEBC2, 0xEBD9, 0xEBED):                  # was the drawing of the beam
+        rom.put(0x90, a, b"\x22" + long(0xB3, labels["swing_trail"]))
     kinds = add_enemies(rom, labels)
 
     # rooms and doors point at each other: fix the places first
@@ -337,10 +346,10 @@ def build(src):
         state = data[r.name]["level"] + bytes([FIRST_TILESET + n, *r.music]) + w(fx, enemies, enemy_set) \
             + bytes(r.scroll) + w(scrolls, 0, 0, plms, back, 0x91D5)
         rom.put(0x8F, where[r.name], head + state)
-    name, x, y = room.START
-    door = rom.add(0x83, w(where[name]) + bytes([0, 0, 0, 0, x // 16, y // 16]) + w(0x8000, 0))
-    rom.put(0x80, 0xC4C5 + 14 * STATION, w(where[name], door, 0, x // 16 * 256, y // 16 * 256,
-                                         y % 16 * 16 + 16 - 24, x % 16 * 16 + 8 - 128))
+    for n, (name, x, y) in enumerate(room.STARTS):
+        door = rom.add(0x83, w(where[name]) + bytes([0, 0, 0, 0, x // 16, y // 16]) + w(0x8000, 0))
+        rom.put(0x80, 0xC4C5 + 14 * (STATION + n), w(where[name], door, 0, x // 16 * 256, y // 16 * 256,
+                                                   y % 16 * 16 + 16 - 24, x % 16 * 16 + 8 - 128))
     labels.update({f"room_{k}": v for k, v in where.items()})
     return rom.d, views, labels
 

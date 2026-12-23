@@ -5,6 +5,7 @@ from PIL import Image, ImageDraw
 import flyer
 import metal
 import plant
+import ruins
 import terrain
 from noise import BAYER, dither, fractal, rgb, tiled
 from metal import METAL
@@ -348,4 +349,5 @@ def bgr15(pal):
 
 # look: (foreground, its colours, background, its colours)
 LOOKS = {"ice": (terrain.ice, ICE, cave, ROCK), "lava": (terrain.rock, STONE, glow, GLOW),
-         "metal": (metal.chamber, METAL, metal.machine, metal.BACK)}
+         "metal": (metal.chamber, METAL, metal.machine, metal.BACK),
+         "ruins": (ruins.ruins, ruins.RUIN, ruins.forest, ruins.FOREST)}

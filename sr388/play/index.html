@@ -52,7 +52,7 @@ h2.next{margin-top:36px}dl{display:grid;grid-template-columns:auto minmax(0,1fr)
 </head>
 <body>
 <section id="stage">
-  <div id="top"><h1>SR388 test rooms</h1><div><button id="again" disabled>Start over</button><button id="full" disabled>Full screen</button></div></div>
+  <div id="top"><h1>SR388 test rooms</h1><div><button id="other" disabled>To the ruins</button><button id="again" disabled>Start over</button><button id="full" disabled>Full screen</button></div></div>
   <div id="play">
     <div id="screen">
       <canvas id="tv" width="256" height="224" aria-label="Game screen"></canvas>
@@ -63,7 +63,7 @@ h2.next{margin-top:36px}dl{display:grid;grid-template-columns:auto minmax(0,1fr)
       </div>
     </div>
     <div id="pad">
-      <div class="half"><span data-b="5">Aim down</span><div id="cross"><i data-k="u"></i><i data-k="d"></i><i data-k="l"></i><i data-k="r"></i></div><span data-b="13">Missiles</span></div>
+      <div class="half"><span data-b="5">Aim down</span><div id="cross"><i data-k="u"></i><i data-k="d"></i><i data-k="l"></i><i data-k="r"></i></div><span data-b="13">Switch weapon</span></div>
       <div class="half"><span data-b="4">Aim up</span><div id="acts"><span data-b="6">Shoot</span><span data-b="7">Jump</span><span data-b="15">Dash</span><span data-b="14">Cancel</span></div><span data-b="12">Start</span></div>
     </div>
   </div>
@@ -83,6 +83,13 @@ h2.next{margin-top:36px}dl{display:grid;grid-template-columns:auto minmax(0,1fr)
     <dt>Leap</dt><dd>Hold away from the ledge and press Jump.</dd>
     <dt>Let go</dt><dd>Press down.</dd>
   </dl>
+  <h2 class="next">Swing all the way round</h2>
+  <dl>
+    <dt>Grapple</dt><dd>Take the Grapple Beam at the bottom of the ruins, choose it with Switch weapon, then hold Shoot at a lamp. Both aim buttons and up work in the air.</dd>
+    <dt>Build speed</dt><dd>Keep Shoot held and press the direction Samus is moving in, left and right in turn. After a few swings she goes over the top.</dd>
+    <dt>Rope</dt><dd>Down makes it longer, up shorter. A long one throws further.</dd>
+    <dt>Throw</dt><dd>Hold the direction you want to fly and release Shoot while she is going up.</dd>
+  </dl>
   <h2 class="next">Roll on walls and ceilings</h2>
   <dl>
     <dt>Curl up</dt><dd>Press down twice.</dd>
@@ -90,8 +97,8 @@ h2.next{margin-top:36px}dl{display:grid;grid-template-columns:auto minmax(0,1fr)
     <dt>Roll</dt><dd>Hold a direction. Keep holding it to go on up the wall, along the ceiling and round corners.</dd>
     <dt>Drop</dt><dd>Release the aim button, or press Jump.</dd>
   </dl>
-  <p>The ice cave's exit at the bottom right leads to the lava cave. The Spider Ball lies there, on the far side of the lava. Take it up the shaft behind it, then along the ceiling and round the hanging rock to the energy tank. Each cave holds an energy tank and a missile pack. A one-eyed flyer waits behind the ice cave's top right doorway, past the energy tank. If it grabs you, press any buttons quickly to break free. You can shoot the icicles and the plants, but not the fireballs.</p>
-  <p>Keyboard: arrows, X jump, Z dash, S shoot, A cancel, Q aim down, W aim up, Shift missiles, Enter start.</p>
+  <p>The ice cave's exit at the bottom right leads to the lava cave. The Spider Ball lies there, on the far side of the lava. Take it up the shaft behind it, then along the ceiling and round the hanging rock to the energy tank. The Spider Ball also takes you up the lava cave's right wall to the pillar ruins, or use the button above to go straight there with it. The energy tank of the ruins lies on the slab hung from the ceiling: swing round the last lamp, on the right, and let go on the left side. Each cave holds an energy tank and a missile pack. A one-eyed flyer waits behind the ice cave's top right doorway, past the energy tank. If it grabs you, press any buttons quickly to break free. You can shoot the icicles and the plants, but not the fireballs.</p>
+  <p>Keyboard: arrows, X jump, Z dash, S shoot, A cancel, Q aim down, W aim up, Shift switches weapon, Enter start.</p>
   <p>A tribute to Metroid: SR388, the cancelled fan game by Von Richter and team. The art and the code of these rooms are new and use none of their files. The page runs the snes9x emulator.</p>
 </div></section>
 <script src="core.js"></script>
@@ -102,7 +109,7 @@ const SIZE = 3145728, SHA1 = "da957f0d63d14cb441d215462904c4fa8519c613", FPS = 6
 const DIR = { u: 1 << 11, d: 1 << 10, l: 1 << 9, r: 1 << 8 };
 const KEYS = { ArrowUp: DIR.u, ArrowDown: DIR.d, ArrowLeft: DIR.l, ArrowRight: DIR.r, x: 1 << 7, z: 1 << 15, s: 1 << 6, a: 1 << 14, q: 1 << 5, w: 1 << 4, Shift: 1 << 13, Enter: START };
 const tv = $("tv").getContext("2d"), touches = new Map(), keys = new Set(), one = new Uint16Array(1);
-let core, first, audio, due = 0, owed = 0, last = 0;
+let core, first, cart, ruins = false, audio, due = 0, owed = 0, last = 0;
 
 const unpack = async (bytes, how) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(how))).arrayBuffer());
 const say = text => { $("problem").textContent = text; };
@@ -165,10 +172,27 @@ const kept = async rom => {
   });
 };
 
+// the second start point of the patch takes the place of the first, and Samus has the Spider Ball
+function moved(rom) {
+  const out = rom.slice(), code = [0xa9, 0x04, 0x10, 0x8d, 0xa2, 0x09];
+  out.copyWithin(0x44e1, 0x44ef, 0x44fd);
+  const at = out.subarray(0x10000, 0x18000).findIndex((_, i) => code.every((b, k) => out[0x10000 + i + k] === b));
+  if (at < 0) throw new Error("The patch has changed.");
+  out[0x10001 + at] = 0x06;
+  return out;
+}
+
 async function boot(rom) {
   say("Starting the console");
   const [wasm, ips] = await Promise.all([data("core.txt"), data("patch.txt")]);
-  const c = await Core.open(await unpack(wasm, "deflate"), patch(rom, ips));
+  cart = patch(rom, ips);
+  await run(await unpack(wasm, "deflate"));
+}
+
+let program;
+async function run(wasm) {
+  program = wasm;
+  const c = await Core.open(program, ruins ? moved(cart) : cart);
   // press Start through the menus until the first room is there
   for (let f = 0; c.u16(0x998) !== 8; f++) {
     if (f > 4000) throw new Error("The game did not start.");
@@ -180,7 +204,8 @@ async function boot(rom) {
   core = c;
   $("gate").hidden = true;
   say("");
-  $("again").disabled = $("full").disabled = false;
+  $("again").disabled = $("other").disabled = $("full").disabled = false;
+  $("other").textContent = ruins ? "To the ice cave" : "To the ruins";
 }
 
 // -- running
@@ -264,6 +289,14 @@ addEventListener("keyup", e => { keys.delete(name(e)); light(); });
 addEventListener("blur", () => { keys.clear(); touches.clear(); light(); });
 document.addEventListener("visibilitychange", () => { if (audio) document.hidden ? audio.suspend() : audio.resume(); });
 $("again").onclick = () => { core.load(first); wake(); };
+$("other").onclick = async () => {
+  wake();
+  ruins = !ruins;
+  core = null;
+  $("again").disabled = $("other").disabled = true;
+  $("other").textContent = "Starting";
+  try { await run(program); } catch (e) { $("gate").hidden = false; say(e.message); }
+};
 $("full").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("stage").requestFullscreen()).catch(() => {});
 $("file").onchange = async e => {
   const f = e.target.files[0];

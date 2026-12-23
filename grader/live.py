@@ -283,7 +283,7 @@ def random_play(live, seed, frames=2400):
     """Random buttons, the way a person mashes them. Returns lag frames, and whether she ended up stuck."""
     e, rng = live.e, random.Random(seed)
     e.unfreeze(live.home)
-    lag, left, b, seen = 0, 0, 0, []
+    lag, run, left, b, seen = 0, 0, 0, 0, []
     for f in range(frames):
         if e.u16(0x998) != 8:
             break
@@ -294,7 +294,12 @@ def random_play(live, seed, frames=2400):
         c = e.u16(0x5B6)
         live.put(0x9C2, 99)
         e.step(b)
-        lag += e.u16(0x5B6) == c
+        run = run + 1 if e.u16(0x5B6) == c else 0
+        lag += run > 0
+        if run == 60:                                   # not slow: the message about an item stops the clock
+            lag -= 60
+        elif run > 60:
+            lag -= 1
         seen.append(live.pos())
     tail = np.array(seen[-600:])
     stuck = len(tail) == 600 and int(np.ptp(tail, 0).max()) < 8 and e.u16(0x998) == 8
