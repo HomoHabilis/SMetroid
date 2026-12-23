@@ -53,15 +53,20 @@ def texture(idx, rgb, zone):
                 colours=many(np.bincount(idx[zone].ravel())), pixels=int(n))
 
 
-def surfaces(art, room, state):
-    """Measures of the walls, floors and ceilings of a room, near the open space."""
+def near_open(art, room, state):
+    """A room drawn, its colours, and which of its pixels belong to walls near the open space."""
     pic, num, types, _, pal = art.room(room, state)
     solid = np.repeat(np.repeat(SOLID[types], 16, 0), 16, 1)
     air = np.repeat(np.repeat(np.isin(types, (0, 2, 3)), 16, 0), 16, 1)
-    zone = solid & spread(air, ZONE) & (pic > 0)
+    return np.minimum(pic, len(pal) - 1), num, pal, solid & spread(air, ZONE) & (pic > 0)
+
+
+def surfaces(art, room, state):
+    """Measures of the walls, floors and ceilings of a room, near the open space."""
+    pic, num, pal, zone = near_open(art, room, state)
     if zone.sum() < 4000:
         return None
-    out = texture(pic, pal[np.minimum(pic, len(pal) - 1)], zone)
+    out = texture(pic, pal[pic], zone)
     t = box(zone, 8) > .5
     out["variety"] = many(np.bincount(num[t])) / np.sqrt(t.sum())   # different tiles for the size of the surface
     return out
@@ -71,6 +76,26 @@ def sheet(pic, pal):
     """Measures of an enemy's pictures."""
     zone = pic > 0
     return texture(pic, pal[pic], zone) if zone.sum() > 200 else None
+
+
+def lab(rgb):
+    """Colours as the eye spaces them (CIELAB): a distance of 2 is just visible, 20 is another colour."""
+    c = rgb / 255.
+    c = np.where(c > .04045, ((c + .055) / 1.055) ** 2.4, c / 12.92)
+    c = c @ np.array([[.4124, .2126, .0193], [.3576, .7152, .1192], [.1805, .0722, .9505]]) / np.array([.9505, 1, 1.089])
+    f = np.where(c > .008856, np.cbrt(np.maximum(c, 1e-9)), 7.787 * c + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def apart(art, room, state, header):
+    """How far an enemy's colours are, on average, from the nearest colour of the walls of its room."""
+    pic, _, pal, zone = near_open(art, room, state)
+    n = np.bincount(pic[zone].ravel(), minlength=len(pal))
+    walls = lab(pal[n > .01 * n.sum()].astype(float))
+    sheet_, own, _, _ = art.enemy(header)
+    use = np.bincount(sheet_[sheet_ > 0].ravel(), minlength=16) / max((sheet_ > 0).sum(), 1)
+    far = np.sqrt(((lab(own.astype(float))[:, None] - walls[None]) ** 2).sum(-1)).min(1)
+    return float((far * use[:16]).sum())
 
 
 def percentile(value, reference):

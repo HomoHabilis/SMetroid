@@ -3,11 +3,13 @@
 A verdict file has one JSON object per line. Keep it out of the public repository, it quotes a person.
 
     verdicts.py FILE ask  SUBJECT WHAT GUESS [--measure detail=48]   write down the grader's guess BEFORE asking
-    verdicts.py FILE tell NUMBER ANSWER [--reason TEXT]              the person's answer to that question
+    verdicts.py FILE tell NUMBER ANSWER [--reason TEXT] [--about M]  the person's answer to that question
     verdicts.py FILE state                                           where it may stop asking, what limits it learned
 
 GUESS and ANSWER are "good", "bad", or the name of the version preferred. A verdict given without being asked for
 is an `ask` with the guess "none" and a `tell`; it teaches the limits but says nothing about how well the grader guesses.
+Something can be refused for a reason that a measure does not see. --about names the measures the reason is about;
+the others are kept as "unrelated" and do not move the limits.
 """
 import argparse
 import json
@@ -18,7 +20,7 @@ SUBJECTS = ("surfaces", "sprites", "moves", "layout", "difficulty", "fun")
 LAST, RIGHT = 10, 9         # trusted when 9 of its last 10 guesses on a subject were right
 CHECK = 5                   # even then, one question in five is still asked
 # measure: (limit before anyone judged, whether a high value is the bad one)
-LIMITS = {"detail": (25, False), "tones": (20, False), "shadow": (30, False), "clash": (4, True), "gap": (3, True)}
+LIMITS = {"detail": (25, False), "tones": (20, False), "shadow": (30, False), "apart": (100, True), "clash": (4, True), "gap": (3, True)}
 
 
 def load(path):
@@ -77,6 +79,7 @@ if __name__ == "__main__":
     k.add_argument("number", type=int)
     k.add_argument("answer")
     k.add_argument("--reason", default="")
+    k.add_argument("--about", nargs="*", help="measures that the answer is about (default: all that were given)")
     c.add_parser("state")
     o = a.parse_args()
     all_ = load(o.file)
@@ -92,6 +95,9 @@ if __name__ == "__main__":
         if v is None or v.get("answer"):
             a.error("no such open question")
         v.update(answer=o.answer, reason=o.reason)
+        if o.about is not None:
+            v["unrelated"] = {m: x for m, x in v["measure"].items() if m not in o.about}
+            v["measure"] = {m: x for m, x in v["measure"].items() if m in o.about}
         save(o.file, all_)
     else:
         for s in SUBJECTS:

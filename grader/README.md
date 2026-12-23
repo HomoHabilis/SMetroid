@@ -14,7 +14,8 @@ Checks a version of the hack before a person has to look at it. It finds the hac
 - `detached`: things that hang in place without touching a surface
 
 **Graphics**, as a place among the original's 261 rooms and 114 enemies: how detailed the surfaces are, how many
-shades an enemy uses, how much of a large enemy lies in shadow, how far the colours of Samus's new pictures are from her own, how many pictures a move has.
+shades an enemy uses, how much of a large enemy lies in shadow, how far
+the colours of something on a wall are from the wall's, how far the colours of Samus's new pictures are from her own, how many pictures a move has.
 
 **Verdicts** (`verdicts.py`): before a person is asked about something, the grader writes down its guess; the answer is kept
 beside it. The answers move the limits of the graphics checks. For each subject (surfaces, sprites, moves, layout ...)

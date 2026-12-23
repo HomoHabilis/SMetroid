@@ -140,6 +140,11 @@ def grade(path, original, moves=("hang",), only=None, judged=()):
             q["shadow"] = round(graphics.percentile(m["dark"], [r["dark"] for r in big]))
             if q["shadow"] < limit["shadow"]:
                 faults.append(("graphics", f"enemy {h:04X}: less of it in shadow than {100 - q['shadow']}% of the original's large enemies, looks flat"))
+    for p, r in played.items():
+        for h in sorted({h for h, *_ in r["hanging"]}):         # what grows on a wall should have its colours
+            looks[f"enemy {h:04X}"]["apart"] = far = graphics.apart(art, rooms[p], rooms[p].states[-1], h)
+            if far > limit["apart"]:
+                faults.append(("graphics", f"room {p:04X}: colours of enemy {h:04X} on the wall are {far:.0f} away from those of the wall, {limit['apart']:.0f} is the limit"))
     s = played[first]["samus"]
     if s:
         looks["samus"] = s
