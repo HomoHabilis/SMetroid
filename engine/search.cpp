@@ -328,12 +328,17 @@ int damage_dealt() { return std::clamp(g_root_enemies - enemies_total(), 0, 600)
 int enemy_hp() { return u16(0xf8c + 0x40 * P.enemy_slot); }
 
 // Coloured door still closed: hits it still needs (red doors take five missiles).
-int lock_hits_left() {
+int lock_plm() {
   for (int i = 0; i < 40; i++) {
     int id = u16(0x1c37 + 2 * i);
-    if (id >= 0xc85a && id < 0xc8a2 && u16(0x1dc7 + 2 * i) == P.lock_arg) return std::max(1, 5 - u8(0xdf0c + 2 * i));
+    if (id >= 0xc85a && id < 0xc8a2 && u16(0x1dc7 + 2 * i) == P.lock_arg) return i;
   }
-  return 0;
+  return -1;
+}
+int lock_hits_left() {
+  int i = lock_plm();
+  if (i < 0) return 0;
+  return u16(0x1c37 + 2 * i) < 0xc88a ? 1 : std::max(1, 5 - u8(0xdf0c + 2 * i));
 }
 
 // For doors that stay shut until enemies are dead: enemies left, then distance to the closest.
@@ -370,11 +375,19 @@ uint64_t cell_key(uint64_t th, int frames) {
   k ^= (uint64_t)(u16(0xe50) + 1) * 0xD6E8FEB86659FD93ull;  // enemies killed (opens grey doors)
   if (!P.fight) k ^= (uint64_t)(damage_dealt() / 30) * 0xC2B2AE3D27D4EB4Full;
   if (P.goal == G_REFILL) k ^= (uint64_t)(int)(refill_left() * 40 + 1) * 0x94D049BB133111EBull;
+  if (P.fight && u16(0xcd0)) k ^= u16(0xcd0) >= 60 ? 0x9FB21C651E98DF25ull : 0xD1342543DE82EF95ull;
   if (P.fight) k ^= (uint64_t)(enemy_hp() / 20 + 7) * 0xA0761D6478BD642Full + (uint64_t)(frames / 60) * 0xE7037ED1A0B428DBull;
   else k ^= (uint64_t)(u16(0xcd2) > 0) * 0xE7037ED1A0B428DBull;  // bomb out
   for (int i = 0; i < 20; i++) k = (k ^ u8(0xd870 + i)) * 0x100000001b3ull;
   k ^= k >> 29;
   return k ? k : 1;
+}
+
+float g_root_cost_hp, g_root_ammo;
+float ammo() { return u16(0x9c6) + 3 * u16(0x9ca) + 5 * u16(0x9ce); }
+// Ammunition spent on anything but the door in the way.
+float ammo_wasted() {
+  return std::max(0.0f, g_root_ammo - ammo() - (P.lock_arg >= 0 ? 5 - lock_hits_left() : 0));
 }
 
 // ---- macro actions -------------------------------------------------------------------------
@@ -394,6 +407,15 @@ int pick_dir(float none = 0.15f) {
 
 // Closest living enemy within 12 tiles: offset in pixels.
 bool near_enemy(int &dx, int &dy) {
+  if (P.lock_arg >= 0) {  // the door itself is the thing to shoot
+    int i = lock_plm();
+    if (i >= 0) {
+      int b = u16(0x1c87 + 2 * i) / 2, w = std::max(1, u16(0x7a5));
+      dx = b % w * 16 + 8 - s16(0xaf6);
+      dy = b / w * 16 + 32 - s16(0xafa);
+      if (std::max(abs(dx), abs(dy)) < 200) return true;
+    }
+  }
   int best = 200;
   for (int i = 0; i < 32; i++) {
     int e = 0xf78 + 64 * i, hp = u16(e + 0x14);
@@ -404,7 +426,7 @@ bool near_enemy(int &dx, int &dy) {
   return best < 200;
 }
 
-void make_plan(Plan &p) {
+void make_macro(Plan &p) {
   int mt = u8(0xa1f), eq = u16(0x9a2);
   bool balled = mt == 4 || mt == 8 || mt == 0x11 || mt == 7 || mt == 9 || mt == 0x12 || mt == 0x13;
   float w[AC_N], sum = 0;
@@ -417,6 +439,7 @@ void make_plan(Plan &p) {
   if (!P.weapon_mask) w[AC_WEAPON] = 0;
   int ex = 0, ey = 0;
   bool foe = near_enemy(ex, ey);
+  if (foe && P.lock_arg >= 0 && lock_hits_left() && u16(0x9d2) == 0) w[AC_WEAPON] *= 4;
   if (!foe && !P.fight) w[AC_FIGHT] *= 0.2f;
   else if (foe && abs(ex) < 110 && abs(ey) < 40) w[AC_FIGHT] *= 3;
   if (hint.tight) {
@@ -501,6 +524,26 @@ void make_plan(Plan &p) {
   }
 }
 
+// Charge beam: hold the shot through movement macros, release it at a target when full.
+void make_plan(Plan &p) {
+  int cc = u16(0xcd0), ex, ey, mt = u8(0xa1f);
+  bool can = (u16(0x9a6) & 0x1000) && u16(0x9d2) == 0 && mt != 4 && mt != 8 && mt != 0x11;
+  bool foe = can && near_enemy(ex, ey);
+  if (can && foe && cc >= 60 && rng.chance(0.5f)) {
+    int d = ex < 0 ? LT : RT, aim = abs(ey) < 24 ? 0 : ey < -2 * abs(ex) ? UP : ey < 0 ? R : L;
+    if (rng.chance(0.2f)) { const int aims[4] = {0, UP, R, L}; aim = aims[rng.below(4)]; }
+    int keep = rng.chance(0.5f) ? A : 0;
+    p.add(d | aim | X | keep, rng.range(1, 3));
+    p.add(aim | X | keep, rng.range(1, 6));
+    p.add(aim | keep, 3);
+    return;
+  }
+  make_macro(p);
+  if (!can || !p.n || p.s[0].btn == 0xffff || !(foe || cc) || !rng.chance(cc ? 0.9f : P.fight ? 0.4f : 0.1f)) return;
+  for (int i = 0; i < p.n; i++) if (p.s[i].btn & X) return;
+  for (int i = 0; i < p.n; i++) p.s[i].btn |= X;
+}
+
 int want_weapon() {
   int opts[6], n = 0;
   for (int i = 0; i < 6; i++) if (P.weapon_mask >> i & 1) {
@@ -523,7 +566,7 @@ void hpush(HeapItem it) {
   std::push_heap(heap, heap + S->n_heap, hless);
 }
 float prio(const Node &n) {
-  return P.w_dist * n.h + P.w_visit * (0.2f + 1.3f * rng.unit()) * n.visits + P.w_region * S->region_visits[n.region] + P.w_frame * n.cost + P.w_noise * rng.unit();
+  return P.w_dist * n.h + P.w_visit * (0.2f + 1.3f * rng.unit()) * n.visits + P.w_region * S->region_visits[n.region] + P.w_frame * (P.fight ? n.frames : n.cost) + P.w_noise * rng.unit();
 }
 
 uint64_t store(const uint8_t *st, uint32_t &len) {
@@ -556,8 +599,6 @@ void fetch(const Node &nd, uint8_t *st) {
   }
 }
 
-float g_root_cost_hp, g_root_ammo;
-float ammo() { return u16(0x9c6) + 3 * u16(0x9ca) + 5 * u16(0x9ce); }
 float node_cost(int frames) {
   return frames + P.w_damage * (g_root_cost_hp - u16(0x9c2)) + P.w_ammo * (g_root_ammo - ammo());
 }
@@ -567,10 +608,18 @@ float estimate(uint64_t th) {
   float h = heuristic(th);
   if (P.kill) { float k = kill_cost(); if (k > 0) h = 0.1f * h + 100 + k; }
   h = std::max(1.0f, h - P.w_kill * damage_dealt());
-  if (P.lock_arg >= 0) h += 12 * lock_hits_left();
+  if (P.lock_arg >= 0) {
+    int hits = lock_hits_left();
+    h += 12 * hits;
+    if (hits > u16(0x9c6) + 5 * u16(0x9ca) && !u16(0x9ce)) h += 100;  // wasted the ammunition
+  }
   h += P.w_hurt * 100 * std::max(0.0f, g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp;
+  if (P.goal != G_REFILL) h += 0.02f * P.w_ammo * ammo_wasted();
   if (P.goal == G_REFILL) h += 60 * refill_left() + (targets.empty() ? 0.3f * kill_cost() : 0);
-  if (P.fight) h = P.w_boss * enemy_hp() + 0.1f * P.w_damage * (g_root_cost_hp - u16(0x9c2));
+  if (P.fight) {
+    float f = std::max(0.0f, (g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp);
+    h = P.w_boss * enemy_hp() + 25 * f + 25 * f * f * f - 0.6f * std::min(ammo(), 20.0f);  // drops refill missiles
+  }
   return h;
 }
 
@@ -608,7 +657,7 @@ int file_node(int parent, const Plan &played, int frames, bool won, std::vector<
     if (S->best_sol < 0 || cost < S->best_cost) {
       S->best_sol = id;
       S->best_cost = cost;
-      S->best_loss = (g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp;
+      S->best_loss = (g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp + (P.w_ammo > 20 ? 0.02f * ammo_wasted() : 0);
     }
     if (S->n_sol++ == 0) S->t_first = now();
     if (S->n_sol >= P.solutions && S->best_loss < 0.08f) S->stop = 1;

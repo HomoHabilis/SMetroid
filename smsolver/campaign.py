@@ -21,6 +21,8 @@ class Campaign:
         self.t0 = time.time()
         self.n = 0
         self.hopeless = {}
+        self.farms = {}
+        self.prepared = 0
 
     def say(self, *a):
         self.log(f"[{time.time() - self.t0:6.0f}s]", *a, flush=True)
@@ -80,16 +82,50 @@ class Campaign:
         g = self.g
         return g.hp < 0.45 * g.u16(0x9C4) or g.u16(0x9C6) < min(5, g.u16(0x9C8))
 
-    def farm(self):
-        """Collect drops from the enemies in this room if health or missiles are low."""
+    def farm(self, full=False, seconds=15):
+        """Collect drops from the enemies in this room if health or missiles are low.
+
+        full: stock up for a boss. Returns True if the wanted amounts were reached.
+        """
         g = self.g
         hp, mis, mx, mm = g.hp, g.u16(0x9C6), g.u16(0x9C4), g.u16(0x9C8)
-        want = (int(mx * 0.7) if hp < 0.45 * mx else 0, min(mm, 10) if mis < min(5, mm) else 0, 0, 0)
-        alive = [k for k in range(32) if g.u16(0xF78 + 64 * k) and 0 < g.u16(0xF8C + 64 * k) < 2000]
-        if not any(want) or not alive:
-            return
-        r = g.run_search("refill", rect=want, seconds=15, solutions=2, w_hurt=0.1, w_kill=0.02, acts=dict(fight=4, shoot=3))
+        a, b = (0.75, 15) if full else (0.45, 5)
+        want = (int(mx * (0.85 if full else 0.7)) if hp < a * mx else 0,
+                min(mm, max(10, b)) if mis < min(b, mm) else 0, 0, 0)
+        if not any(want):
+            return True
+        if not any(g.u16(0xF78 + 64 * k) and 0 < g.u16(0xF8C + 64 * k) < 2000 for k in range(32)):
+            return False
+        r = g.run_search("refill", rect=want, seconds=seconds, solutions=2, w_hurt=0.1, w_kill=0.02, acts=dict(fight=4, shoot=3))
         self.say(f"  FARM in {g.room:04X} want {want[:2]}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)}")
+        if r.found:
+            g.settle()  # an item box may be open
+        self.farms[g.room] = self.farms.get(g.room, 0) + (1 if r.found else -1)
+        return bool(r.found)
+
+    def prepare(self, best):
+        """Stock up before a boss, here or in a nearby room where drops were good."""
+        if self.farm(True, 25):
+            return True
+        opts = [(c, n) for n, (c, _) in best.items() if n[0] == "door" and self.farms.get(self.w.rom.door(n[1]).dest, 0) > 0]
+        if not opts:
+            return False
+        for node in self.w.path(best, min(opts)[1]):
+            if not self.guarded(self.step_door, node, None, 20):
+                return False
+        return self.farm(True, 30)
+
+    def guarded(self, step, node, prev, seconds):
+        """Run one step; undo it if Samus ended up dead."""
+        g = self.g
+        before, n_in = g.save(), len(g.inputs)
+        ok = step(node, prev, seconds)
+        if g.hp == 0 or g.gs not in (8, 0xC):
+            self.say("  died, rewinding", g.info())
+            g.load(before)
+            del g.inputs[n_in:]
+            return False
+        return ok
 
     def step_station(self, node, prev, seconds):
         g, kind = self.g, self.w.stations[node[1:]]
@@ -125,9 +161,11 @@ class Campaign:
             if g.u16(0xF8C + 64 * slot) >= 200:
                 break
             g.play(0, 10)
+        self.prepared = 0
+        self.save(f"before{room.ptr:04X}")
         for i in range(3):
             r = g.run_search("boss", bit, fight=1, seconds=30 + 30 * i, solutions=3, w_boss=80 / max(g.u16(0xF8C + 64 * slot), 1),
-                             weapons=self.weapons(), enemy_slot=slot, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
+                             weapons=self.weapons(), enemy_slot=slot, w_frame=-0.03, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
             self.say(f"  BOSS in {room.ptr:04X} hp {g.u16(0xF8C + 64 * slot)}", describe(r), g.info())
             if r.found:
                 break
@@ -146,7 +184,7 @@ class Campaign:
         g, w = self.g, self.w
         room = w.rooms[g.room]
         idx = [d.ptr for d in room.doors].index(node[1])
-        lock, plm, kw = w.lock_cost(room, idx), w.lock(room, idx), dict(weapons=self.weapons(), w_ammo=15.0)
+        lock, plm, kw = w.lock_cost(room, idx), w.lock(room, idx), dict(weapons=self.weapons(), w_ammo=60.0)
         if lock == w.KILL:
             kw = dict(kw, kill=1, acts=dict(fight=4))
         elif plm and not w.grey(plm):
@@ -197,14 +235,15 @@ class Campaign:
             goal = self.w.items[c[1][1]] if c[1][0] == "item" else c[1]
             self.say(f"goal {goal} score {c[0]} steps {len(path)}")
             steps = dict(door=self.step_door, item=self.step_item, station=self.step_station, boss=self.step_boss)
+            if any(n[0] == "door" and self.w.boss(self.w.rooms[self.w.rom.door(n[1]).dest]) for n in path) and len(path) < 5 \
+                    and self.prepared < 3:
+                self.prepared += 1
+                before = self.g.room
+                if not self.prepare(best) or self.g.room != before:
+                    came = ("at",)
+                    continue
             for i, node in enumerate(path):
-                before, n_in = self.g.save(), len(self.g.inputs)
-                ok = steps[node[0]](node, came if i == 0 else path[i - 1], seconds)
-                if self.g.hp == 0 or self.g.gs not in (8, 0xC):
-                    self.say("  died, rewinding", self.g.info())
-                    self.g.load(before)
-                    del self.g.inputs[n_in:]
-                    ok = False
+                ok = self.guarded(steps[node[0]], node, came if i == 0 else path[i - 1], seconds)
                 if not ok:
                     came = ("at",)
                     break
