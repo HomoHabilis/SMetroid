@@ -981,7 +981,7 @@ void make_plan(Plan &p) {
     return;
   }
   if (P.fight && P.weak[2] && foe && !balled_up() && rng.chance(0.15f)) { p.add(SNIPE, 1); return; }
-  if ((P.weapon_mask & 8) && !P.fight && u16(0x9ce) && (u16(0x9a2) & 4) && !u16(0x592) && rng.chance(P.lock_arg >= 0 ? 0.12f : 0.06f) && blast_helps()) {
+  if ((P.weapon_mask & 8) && !P.fight && u16(0x9ce) && (u16(0x9a2) & 4) && !u16(0x592) && rng.chance(P.lock_arg >= 0 ? 0.12f : 0.06f) && (P.goal == G_KILLS ? foe : blast_helps())) {
     p.add(BLAST, 1);
     return;
   }

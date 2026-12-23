@@ -27,6 +27,7 @@ class Campaign:
         self.seen = set()
         self.far_stock = None
         self.prepared = 0
+        self.last = 0
         self.stands = 0
         self.barren = {}  # rooms where hunting for drops gave nothing: how often in a row
         self.brave = False
@@ -352,7 +353,7 @@ class Campaign:
         while (left := g.u16(0xE52) - g.u16(0xE50)) > 0 and fails < 6 and any(
                 400 <= g.u16(0xF8C + 64 * k) < 900 for k in range(32) if g.u16(0xF78 + 64 * k)):
             r = g.run_search("kills", g.u16(0xE50) + 1, kill=1, seconds=seconds * (1 + fails), solutions=3, extra=1, hurt_seconds=4, w_ammo=10.0,
-                             weapons=self.weapons(True), acts=dict(fight=3, shoot=2))
+                             weapons=self.weapons(True, fails > 0), acts=dict(fight=3, shoot=2))
             self.say(f"  KILL in {g.room:04X}, {left} left", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)} sup={g.u16(0x9CA)}")
             fails = 0 if r.found else fails + 1
         return fails < 6
@@ -768,6 +769,13 @@ class Campaign:
                 self.stock((int(0.85 * g.u16(0x9C4)), 0, 0, 0))
                 came = ("at",)
                 continue
+            if self.last < 3 and any(n[0] == "door" and self.w.statues(self.w.rom.door(n[1]).dest) for n in path):
+                self.last += 1  # the last part of the game begins behind them, with little to pick up
+                n = len(g.inputs)
+                self.stock((int(0.85 * g.u16(0x9C4)), int(0.8 * g.u16(0x9C8)), int(0.8 * g.u16(0x9CC)), 0))
+                if len(g.inputs) != n:
+                    came = ("at",)
+                    continue
             for i, node in enumerate(path):
                 ok = self.guarded(steps[node[0]], node, came if i == 0 else path[i - 1], seconds)
                 if not ok:
