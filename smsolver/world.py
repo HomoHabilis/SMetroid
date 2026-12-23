@@ -47,6 +47,7 @@ def decompress(d, o):
 class World:
     KILL = 61  # lock_cost of a door that opens once the room's enemies are dead
     HEAT = 12  # how much longer a tile of way feels in a hot room
+    WET = 5  # ... and under water without the Gravity Suit
     BOSS = 400  # ... once the boss in this room is dead
 
     def __init__(self, game):
@@ -255,6 +256,18 @@ class World:
         glow = self.rom.u8(0x83, fx + 13) if fx else 0
         return room.area == 2 and (glow & 8 > 0 or glow & 0x82 == 0x82)
 
+    def water(self, room):
+        """Row of tiles where the water of a room begins, if it slows Samus down, else None."""
+        fx = self.state(room).fx
+        if self.g.u16(0x9A2) & 0x20 or not fx:
+            return None
+        for _ in range(8):  # one entry for some doors, then one for all others
+            if not self.rom.u16(0x83, fx):
+                break
+            fx += 16
+        y = self.rom.u16(0x83, fx + 2)
+        return y >> 4 if self.rom.u8(0x83, fx + 9) == 6 and y < room.h * 256 else None
+
     def feel_heat(self):
         """Stand still for a second in a copy of the present to see whether this room is hot."""
         g = self.g
@@ -346,7 +359,7 @@ class World:
             # Ways that need supers or power bombs Samus has run out of cost a search for more.
             bare = self.flood(room, src, live, strict, g.u16(0x9CA), g.u16(0x9CE)) if dry else dist
 
-            hot = self.hot(room)
+            hot, wet, w = self.hot(room), self.water(room), room.w * 16
 
             def push(n, tiles, extra):  # uses dist as it is at the time of the call
                 if not len(tiles):
@@ -355,6 +368,8 @@ class World:
                 if v >= 59000:
                     return
                 v += v * self.HEAT * hot
+                if wet is not None and max(min(src) // w, tiles.min() // w) > wet + 3:
+                    v = v * self.WET + 300
                 if dry and bare[tiles].min() >= 59000:
                     if unlocked:
                         return
