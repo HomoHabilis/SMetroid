@@ -21,6 +21,7 @@
 
 extern "C" {
 uint8_t *sm_wram();
+uint8_t *sm_rom();
 void sm_step(uint16_t, int, int);
 size_t sm_snap_size();
 void sm_save(uint8_t *);
@@ -89,7 +90,8 @@ struct Shared {
   std::atomic<int> stop;
   uint32_t region_visits[4096];
   int n_nodes, n_cells, n_heap, n_sol, best_sol;
-  float best_cost, best_h, best_loss;
+  float best_cost, best_h, best_loss, best_refill;
+  int best_partial;
   int best_x, best_y;
   double t_first;
 };
@@ -135,7 +137,7 @@ inline int u16(int a) { return W[a & 0x1ffff] | W[(a & 0x1ffff) + 1] << 8; }
 inline int s16(int a) { return (int16_t)u16(a); }
 
 // ---- distance map -------------------------------------------------------------------------
-struct DistMap { int w, h; std::vector<uint16_t> d; std::vector<uint8_t> tight, crumble; };
+struct DistMap { int w, h; std::vector<uint16_t> d; std::vector<uint8_t> tight, crumble, gate; };
 std::unordered_map<uint64_t, DistMap> dist_cache;
 
 uint64_t hash_tiles() {
@@ -178,10 +180,24 @@ int tile_cost(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const C
       if (bts < 8) return 3;
       if (bts < 0xa) return cap.pbs ? 8 : 200;
       if (bts < 0xc) return cap.supers ? 5 : 200;
-      return bts >= 0x40 && bts < 0x46 ? 4 : 60;
+      return bts >= 0x40 && bts < 0x46 ? 4 : bts >= 0x46 && bts < 0x4e ? 200 : 60;
     case 0xf: return bts < 8 ? (morph && (bombs || cap.pbs) ? 8 : 150) : 200;
     default: return 200;
   }
+}
+
+// A shutter gate opens when its trigger, on one side of its top, is shot. Returns 0 if this tile
+// is no gate, 1 or 2 if Samus can pass going left or right, 3 if she cannot open it.
+int gate_side(const uint8_t *ty, const uint8_t *bt, int i, int w, const Caps &cap) {
+  if (ty[2 * i + 1] >> 4 != 0xc || bt[i] != 0x10) return 0;
+  for (int t = i - w, k = 0; t > w && k < 5; t -= w, k++)
+    for (int dx = -1; dx <= 1; dx += 2) {
+      int b = bt[t + dx];
+      if (ty[2 * (t + dx) + 1] >> 4 != 0xc || b < 0x46 || b > 0x4d) continue;
+      bool opens = b < 0x48 || (b < 0x4c && cap.supers) || (b >= 0x4c && cap.pbs);
+      return !opens ? 3 : dx > 0 ? 1 : 2;
+    }
+  return 3;
 }
 
 void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, const int32_t *tgt, int n_tgt, bool strict = false, bool learned = false, bool forward = false) {
@@ -189,6 +205,9 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
   bool morph = cap.items & 4;
   std::vector<uint8_t> c(n), c2;
   for (int i = 0; i < n; i++) c[i] = tile_cost(ty, bt, i, m.w, n, cap);
+  m.gate.assign(n, 0);
+  for (int i = 0; i < n; i++)
+    if ((m.gate[i] = gate_side(ty, bt, i, m.w, cap))) c[i] = m.gate[i] == 3 ? 200 : 10;
   c2 = c;
   m.tight.assign(n, 0);
   m.crumble.assign(n, 0);
@@ -229,6 +248,9 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
         int k = nb[j2];
         // Crumbling blocks only give way under Samus's feet: enter them from above.
         if (k >= 0 && (forward ? m.crumble[k] && j2 != 3 : m.crumble[i] && j2 != 2)) continue;
+        // Gates let Samus through in one direction only.
+        int going = j2 > 1 ? 0 : (j2 == 0) == forward ? 1 : 2, gt = k >= 0 ? m.gate[forward ? k : i] : 0;
+        if (going && (gt == 1 || gt == 2) && gt != going) continue;
         if (k >= 0 && !(strict && c2[k] >= 60) && nd < m.d[k]) { m.d[k] = nd; q[nd & 255].push_back(k); left++; }
       }
     }
@@ -298,6 +320,36 @@ float refill_left() {
   return left;
 }
 
+int rom8(int bank, int a) { static const uint8_t *rom = sm_rom(); return rom[(bank & 0x7f) << 15 | (a & 0x7fff)]; }
+int rom16(int bank, int a) { return rom8(bank, a) | rom8(bank, a + 1) << 8; }
+
+// Whether Samus's beam, bombs or missiles hurt enemy number i, from its species' weakness table.
+bool vulnerable(int i) {
+  int id = u16(0xf78 + 64 * i);
+  if (!id) return false;
+  int table = rom16(0xa0, id + 0x3c);
+  if (!table) table = 0xec1c;
+  auto hurts = [&](int weapon) { int v = rom8(0xb4, table + weapon) & 0x7f; return v && v != 0x7f; };
+  int beams = u16(0x9a6), items = u16(0x9a2);
+  return hurts(std::min(beams & 15, 11)) || ((beams & 0x1000) && hurts(19)) || (u16(0x9c6) && hurts(12)) ||
+         ((items & 0x1000) && hurts(14));
+}
+
+// Chance that enemy number i drops something still wanted (rect[0..3]).
+float drop_chance(int i) {
+  int table = rom16(0xa0, u16(0xf78 + 64 * i) + 0x3a);
+  if (table < 0x8000) return 0;
+  const int at[6] = {0, 0, 1, -1, 2, 3}, have[4] = {0x9c2, 0x9c6, 0x9ca, 0x9ce};
+  float p = 0;
+  for (int k = 0; k < 6; k++) {
+    int w = at[k];
+    if (w >= 0 && P.rect[w] > u16(have[w])) p += rom8(0xb4, table + k) / 255.0f * (k ? 1 : 0.3f);
+  }
+  return p;
+}
+
+float g_root_refill;  // at the start of the search
+
 enum Status { RUNNING, WON, LOST };
 Status status() {
   int gs = u16(0x998);
@@ -310,11 +362,12 @@ Status status() {
   if (gs != 8) return LOST;
   if (P.fight && u16(0xf8c + 0x40 * P.enemy_slot) == 0) return WON;
   if (u16(0x9c2) == 0 || u16(0x9c2) > 0x7fff) return LOST;
-  if (P.goal == G_REFILL && refill_left() <= 0) return WON;
+  if (P.goal == G_REFILL && (refill_left() <= 0 || (P.goal_arg && refill_left() < g_root_refill - 0.01f * P.goal_arg))) return WON;
   if (P.goal == G_REGION) {
     int x = s16(0xaf6), y = s16(0xafa);
     if (x >= P.rect[0] && x < P.rect[2] && y >= P.rect[1] && y < P.rect[3] &&
-        (!P.goal_arg || (u8(0xa1f) == 0 && !u16(0xb42) && !u16(0xb2e)))) return WON;  // goal_arg: standing still
+        (P.goal_arg == 0 || (P.goal_arg == 1 && u8(0xa1f) == 0 && !u16(0xb42) && !u16(0xb2e)) ||
+         (P.goal_arg == 2 && (u16(0xa1c) == 0x89 || u16(0xa1c) == 0x8a)))) return WON;  // 1: standing still, 2: pushing a wall
   }
   return RUNNING;
 }
@@ -347,16 +400,29 @@ int lock_hits_left() {
 float kill_cost() {
   int left = u16(0xe52) - u16(0xe50);
   if (left <= 0 && P.goal != G_REFILL) return 0;
-  left = std::max(left, 0);
+  left = P.goal == G_REFILL ? 0 : left;
   float best = 400;
   int hp = 0;
   for (int i = 0; i < 32; i++) {
     int e = 0xf78 + 64 * i;
-    if (!u16(e) || !u16(e + 0x14)) continue;
+    if (!u16(e) || !u16(e + 0x14) || !vulnerable(i)) continue;
     float d = (abs(s16(e + 2) - s16(0xaf6)) + abs(s16(e + 6) - s16(0xafa))) / 16.0f;
+    if (P.goal == G_REFILL) d += 5 / std::max(0.05f, drop_chance(i));
     if (d < best) best = d, hp = u16(e + 0x14);
   }
   return 60 * left + best + 0.1f * std::min(hp, 200);
+}
+
+// Tiles to the closest thing dropped by an enemy, or -1.
+float drop_distance() {
+  float best = -1;
+  for (int i = 0; i < 18; i++) {
+    int id = u16(0x1997 + 2 * i);
+    if (id != 0xf337 && id != 0xf381) continue;  // US, European ROM
+    float d = std::max(abs(s16(0x1a4b + 2 * i) - s16(0xaf6)), abs(s16(0x1a93 + 2 * i) - s16(0xafa))) / 16.0f;
+    if (best < 0 || d < best) best = d;
+  }
+  return best;
 }
 
 uint64_t cell_key(uint64_t th, int frames) {
@@ -376,7 +442,7 @@ uint64_t cell_key(uint64_t th, int frames) {
   k ^= th * 0x9E3779B97F4A7C15ull;
   k ^= (uint64_t)(u16(0xe50) + 1) * 0xD6E8FEB86659FD93ull;  // enemies killed (opens grey doors)
   if (!P.fight) k ^= (uint64_t)(damage_dealt() / 30) * 0xC2B2AE3D27D4EB4Full;
-  if (P.goal == G_REFILL) k ^= (uint64_t)(int)(refill_left() * 40 + 1) * 0x94D049BB133111EBull;
+  if (P.goal == G_REFILL) k ^= (uint64_t)((int)(refill_left() * 40 + 1) * 2 + (drop_distance() >= 0)) * 0x94D049BB133111EBull;
   if (P.fight && u16(0xcd0)) k ^= u16(0xcd0) >= 60 ? 0x9FB21C651E98DF25ull : 0xD1342543DE82EF95ull;
   if (P.fight) k ^= (uint64_t)(enemy_hp() / 20 + 7) * 0xA0761D6478BD642Full + (uint64_t)(frames / 60) * 0xE7037ED1A0B428DBull;
   else k ^= (uint64_t)(u16(0xcd2) > 0) * 0xE7037ED1A0B428DBull;  // bomb out
@@ -421,11 +487,24 @@ bool near_enemy(int &dx, int &dy) {
   int best = 200;
   for (int i = 0; i < 32; i++) {
     int e = 0xf78 + 64 * i, hp = u16(e + 0x14);
-    if (!u16(e) || !hp || hp > 30000) continue;
+    if (!u16(e) || !hp || hp > 30000 || !vulnerable(i)) continue;
     int x = s16(e + 2) - s16(0xaf6), y = s16(e + 6) - s16(0xafa), d = std::max(abs(x), abs(y));
     if (d < best) best = d, dx = x, dy = y;
   }
   return best < 200;
+}
+
+// The side with a wall within a tile of Samus, or 0.
+int wall_side() {
+  int w = u16(0x7a5), h = u16(0x7a7), x = s16(0xaf6), y = std::clamp(s16(0xafa) >> 4, 0, h - 1);
+  auto solid = [&](int px) {
+    int t = px >> 4;
+    if (t < 0 || t >= w) return false;
+    int ty = W[0x10002 + 2 * (y * w + t) + 1] >> 4;
+    return ty == 8 || ty >= 0xb;
+  };
+  bool l = solid(x - 14), r = solid(x + 14);
+  return l && r ? (rng.chance(0.5f) ? LT : RT) : l ? LT : r ? RT : 0;
 }
 
 void make_macro(Plan &p) {
@@ -477,11 +556,16 @@ void make_macro(Plan &p) {
       break;
     }
     case AC_WALLJUMP: {
-      int away = rng.chance(0.5f) ? LT : RT;
-      if (rng.chance(0.3f)) p.add((away ^ (LT | RT)) | A, rng.range(4, 16));
-      p.add(away, rng.range(1, 5));
-      p.add(away | A, rng.range(4, 14));
-      if (rng.chance(0.7f)) p.add((away ^ (LT | RT)) | A, rng.range(4, 24));
+      // Spin into a wall, press away from it, jump again, and steer back for the next one.
+      int wall = wall_side(), to = wall ? wall : rng.chance(0.5f) ? LT : RT;
+      bool spinning = mt == 3 || mt == 0x14;
+      if (!spinning) p.add(to | dash | A, rng.range(6, 30));
+      else if (!wall || rng.chance(0.2f)) p.add(to | A, rng.range(2, 16));
+      for (int k = rng.chance(0.4f) ? 2 : 1; k > 0; k--) {
+        p.add(to ^ (LT | RT), rng.range(1, 3));
+        p.add((to ^ (LT | RT)) | A, rng.range(1, 8));
+        p.add((rng.chance(0.85f) ? to : to ^ (LT | RT)) | A, rng.range(6, 32));
+      }
       break;
     }
     case AC_MORPH: {
@@ -617,7 +701,10 @@ float estimate(uint64_t th) {
   }
   h += P.w_hurt * 100 * std::max(0.0f, g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp;
   if (P.goal != G_REFILL) h += 0.02f * P.w_ammo * ammo_wasted();
-  if (P.goal == G_REFILL) h += 60 * refill_left() + (targets.empty() ? 0.3f * kill_cost() : 0);
+  if (P.goal == G_REFILL) {
+    float d = drop_distance();
+    h += 60 * refill_left() + (d >= 0 ? d : 15 + 0.5f * kill_cost());
+  }
   if (P.fight) {
     float f = std::max(0.0f, (g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp);
     h = P.w_boss * enemy_hp() + 25 * f + 25 * f * f * f - 0.6f * std::min(ammo(), 20.0f);  // drops refill missiles
@@ -679,6 +766,7 @@ int file_node(int parent, const Plan &played, int frames, bool won, std::vector<
     nodes[id] = nd;
     c->node = id;
     hpush({prio(nd), id});
+    if (P.goal == G_REFILL && refill_left() < S->best_refill - 0.02f) { S->best_refill = refill_left(); S->best_partial = id; }
     if (h < S->best_h) { S->best_h = h; S->best_x = s16(0xaf6); S->best_y = s16(0xafa); }
   }
   unlock();
@@ -811,6 +899,7 @@ int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *ou
   pthread_mutex_init(&S->mu, &ma);
   S->best_sol = -1;
   S->best_h = 1e9;
+  S->best_refill = g_root_refill = P.goal == G_REFILL ? refill_left() : 0;
   sm_save(root);
   g_root_cost_hp = u16(0x9c2);
   g_root_ammo = ammo();
@@ -836,14 +925,14 @@ int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *ou
   res->best_h = S->best_h;
   res->best_x = S->best_x;
   res->best_y = S->best_y;
-  if (S->best_sol < 0) return 0;
+  if (S->best_sol < 0 && !S->best_partial) return 0;
   std::vector<uint16_t> seq;
-  for (int id = S->best_sol; id > 0; id = nodes[id].parent) {
+  for (int id = S->best_sol >= 0 ? S->best_sol : S->best_partial; id > 0; id = nodes[id].parent) {
     std::vector<uint16_t> part;
     for (const Seg &s : nodes[id].seg) part.insert(part.end(), s.n, s.btn);
     seq.insert(seq.begin(), part.begin(), part.end());
   }
-  res->found = 1;
+  res->found = S->best_sol >= 0;
   res->n_inputs = std::min<int>(seq.size(), out_cap);
   res->frames_out = seq.size();
   memcpy(out, seq.data(), res->n_inputs * 2);

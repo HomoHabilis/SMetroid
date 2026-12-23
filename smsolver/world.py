@@ -72,11 +72,21 @@ class World:
                 return s
 
     def level(self, room, state):
-        k = state.level
+        k = state.level, state.plms
         if k not in self._lv:
-            d = decompress(self.rom.d, self.rom.off(k >> 16, k & 0xFFFF))
+            level = state.level
+            d = decompress(self.rom.d, self.rom.off(level >> 16, level & 0xFFFF))
             n = room.w * room.h * 256
-            self._lv[k] = (np.frombuffer(d[2:2 + 2 * n], np.uint8), np.frombuffer(d[2 + 2 * n:2 + 3 * n], np.uint8))
+            ty, bt = np.frombuffer(d[2:2 + 2 * n], np.uint8).copy(), np.frombuffer(d[2 + 2 * n:2 + 3 * n], np.uint8).copy()
+            for p in self.rom.plms(state):
+                i = p.y * room.w * 16 + p.x
+                if p.id == 0xC82A:  # closed shutter gate, four tiles down
+                    for j in range(i + room.w * 16, i + 5 * room.w * 16, room.w * 16):
+                        ty[2 * j + 1], bt[j] = 0xC0, 0x10
+                elif p.id == 0xC836:  # what opens it, on its left or right
+                    j = i + (1 if p.arg & 2 else -1)
+                    ty[2 * j + 1], bt[j] = 0xC0, 0x46 + p.arg // 2
+            self._lv[k] = (ty, bt)
         return self._lv[k]
 
     def _items(self):
@@ -167,6 +177,22 @@ class World:
             a += 16
         return out
 
+    def vulnerable(self, species):
+        """Whether Samus's beam or bombs hurt this kind of enemy."""
+        g, table = self.g, self.rom.u16(0xA0, species + 0x3C) or 0xEC1C
+        weapons = [min(g.u16(0x9A6) & 15, 11)] + [19] * bool(g.u16(0x9A6) & 0x1000) + [14] * bool(g.u16(0x9A2) & 0x1000)
+        return any(self.rom.u8(0xB4, table + k) & 0x7F not in (0, 0x7F) for k in weapons)
+
+    def drops(self, room):
+        """Expected drops from the enemies of a room: [small energy, big energy, missile, nothing, super, power bomb]."""
+        out, a, n = [0.0] * 6, self.state(room).enemies, 0
+        while (e := self.rom.u16(0xA1, a)) != 0xFFFF and n < 32:
+            table = self.rom.u16(0xA0, e + 0x3A)
+            if table >= 0x8000 and self.rom.u16(0xA0, e + 4) < 400 and self.vulnerable(e):
+                out = [v + self.rom.u8(0xB4, table + i) / 255 for i, v in enumerate(out)]
+            a, n = a + 16, n + 1
+        return out
+
     def lock_cost(self, room, idx):
         """Extra cost of a closed door, None if it cannot be opened now."""
         g, p = self.g, self.lock(room, idx)
@@ -192,9 +218,22 @@ class World:
         """(missiles, supers, power bombs) that open a coloured door, any one of them; 0 = does not work."""
         return (0, 0, 1) if p.id < 0xC872 else (0, 1, 0) if p.id < 0xC88A else (5, 1, 0)
 
+    def ammo_needed(self, tiles):
+        """(supers, power bombs) without which there is no way from Samus to the tiles in this room; 0 or 1 each."""
+        g, room = self.g, self.rooms[self.g.room]
+        at = [min(max(g.y >> 4, 0), room.h * 16 - 1) * room.w * 16 + min(max(g.x >> 4, 0), room.w * 16 - 1)]
+        ok = lambda s, p: self.flood(room, at, True, True, s, p)[tiles].min() < 59000
+        s, p = int(g.u16(0x9CC) > 0), int(g.u16(0x9D0) > 0)
+        if ok(0, 0) or not ok(s, p):
+            return 0, 0
+        return (1, 0) if s and ok(s, 0) else (0, 1) if p and ok(0, p) else (1, 1)
+
     # -- planning ----------------------------------------------------------------------------
-    def flood(self, room, targets, live=False, strict=True):
+    def flood(self, room, targets, live=False, strict=True, supers=None, pbs=None):
+        """Tile distances from targets, assuming ammunition is full unless told otherwise."""
         g = self.g
+        supers = g.u16(0x9CC) if supers is None else supers
+        pbs = g.u16(0x9D0) if pbs is None else pbs
         if live:
             t, b = g.tiles()
             ty, bt = (t.astype(np.uint16) << 12).view(np.uint8), b
@@ -204,13 +243,14 @@ class World:
         w, h = room.w * 16, room.h * 16
         tg = np.asarray(targets, np.int32)
         out = np.empty(w * h, np.uint16)
-        g.lib.flood_static(w, h, ty.ctypes.data, bt.ctypes.data, g.items, g.u16(0x9CC), g.u16(0x9D0),
+        g.lib.flood_static(w, h, ty.ctypes.data, bt.ctypes.data, g.items, supers, pbs,
                            tg.ctypes.data, tg.size, int(strict), out.ctypes.data)
         return out
 
-    def explore(self, max_cost=20000, strict=True):
+    def explore(self, max_cost=20000, strict=True, unlocked=False):
         """Cheapest path from Samus to every door and item: {node: (cost, previous node)}.
 
+        unlocked: leave out ways that cost ammunition.
         Nodes are ("at",) for the start, ("door", ptr) for having gone through a door, ("item", id).
         """
         g = self.g
@@ -221,6 +261,7 @@ class World:
         by_room = {}
         for it in self.items.values():
             by_room.setdefault(it["room"], []).append(it)
+        dry = g.u16(0x9CC) and not g.u16(0x9CA) or g.u16(0x9D0) and not g.u16(0x9CE)
         while pq:
             c, node = heapq.heappop(pq)
             if c > best[node][0] or node[0] in ("item", "station", "boss") or c > max_cost:
@@ -231,6 +272,8 @@ class World:
                 d = self.rom.door(node[1])
                 room, src, live = self.rooms[d.dest], self.entry_tiles(d), False
             dist = self.flood(room, src, live, strict)
+            # Ways that need supers or power bombs Samus has run out of cost a search for more.
+            bare = self.flood(room, src, live, strict, g.u16(0x9CA), g.u16(0x9CE)) if dry else dist
 
             def push(n, tiles, extra):
                 if not len(tiles):
@@ -238,6 +281,10 @@ class World:
                 v = int(dist[tiles].min())
                 if v >= 59000:
                     return
+                if dry and bare[tiles].min() >= 59000:
+                    if unlocked:
+                        return
+                    v += 500
                 v += c + extra + self.penalty.get((room.ptr, node, n), 0) + self.penalty.get((room.ptr, None, n), 0)
                 if n not in best or v < best[n][0]:
                     best[n] = (v, node)
@@ -247,7 +294,7 @@ class World:
                 if not d.dest:
                     continue
                 lock = self.lock_cost(room, k)
-                if lock is not None:
+                if lock is not None and not (unlocked and lock in (8, 500)):
                     push(("door", d.ptr), self.exit_tiles(room, k), 12 + lock)
             if self.boss(room):
                 k = ("boss", room.ptr)
@@ -259,7 +306,9 @@ class World:
                     push(("station", rp, x, y), np.array(near), 5)
             for it in by_room.get(room.ptr, ()):
                 if not g.has_item(it["id"]):
-                    push(("item", it["id"]), np.array([it["y"] * room.w * 16 + it["x"]]), 5)
+                    w = room.w * 16  # the item's own block can be solid until it is shot or touched
+                    push(("item", it["id"]), np.array([(it["y"] + b) * w + it["x"] + a for a, b in
+                                                       ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1))]), 5)
         return best
 
     @staticmethod

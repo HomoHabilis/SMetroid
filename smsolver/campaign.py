@@ -4,7 +4,9 @@ import ast
 import os
 import time
 
-from .emu import DOWN
+import numpy as np
+
+from .emu import A, DOWN, LEFT, RIGHT
 from .game import Game, describe
 from .world import World
 
@@ -21,7 +23,8 @@ class Campaign:
         self.t0 = time.time()
         self.n = 0
         self.hopeless = {}
-        self.farms = {}
+        self.stocking = False
+        self.seen = set()
         self.prepared = 0
 
     def say(self, *a):
@@ -65,71 +68,116 @@ class Campaign:
         m = 1 | 2 * bool(g.u16(0x9C6)) | 4 * bool(supers and g.u16(0x9CA)) | 8 * bool(pbs and g.u16(0x9CE))
         return m if m != 1 else 0
 
-    def refill_wish(self, best):
-        """A refill stop worth making now, as (score, node), or None."""
-        g = self.g
-        low_hp = g.hp < 0.45 * g.u16(0x9C4)
-        low_mis = g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8))
-        opts = []
-        for n, (c, _) in best.items():
-            if n[0] == "station":
-                kind = self.w.stations[n[1:]]
-                if kind == "ship" and (low_hp or low_mis) or kind == "energy" and low_hp or kind == "missile" and low_mis:
-                    opts.append((c + self.hopeless.get(n, 0), n))
-        return min(opts) if opts else None
+    AMOUNTS = (0x9C2, 0x9C6, 0x9CA, 0x9CE)  # health, missiles, supers, power bombs
+    LIMITS = (0x9C4, 0x9C8, 0x9CC, 0x9D0)
 
     def low(self):
         g = self.g
         return g.hp < 0.45 * g.u16(0x9C4) or g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8))
 
-    def farm(self, full=False, seconds=10, need=None):
-        """Collect drops from the enemies in this room if health or missiles are low.
-
-        full: stock up for a boss. Returns True if the wanted amounts were reached.
-        """
+    def lacking(self, want):
+        """The part of want = (health, missiles, supers, power bombs) that Samus could carry but does not have."""
         g = self.g
-        hp, mis, mx, mm = g.hp, g.u16(0x9C6), g.u16(0x9C4), g.u16(0x9C8)
-        a, b = (0.75, 15) if full else (0.45, 5)
-        want = (int(mx * (0.85 if full else 0.7)) if hp < a * mx else 0,
-                min(mm, max(10, b)) if mis < min(b, mm) else 0, 0, 0)
-        if need:
-            want = (0,) + tuple(n if n > g.u16(a) else 0 for n, a in zip(need, (0x9C6, 0x9CA, 0x9CE)))
-        if not any(want):
-            return True
-        if not full and not need and (self.farms.get(g.room, 0) < 0 or not self.low()):
-            return False
-        if not any(g.u16(0xF78 + 64 * k) and 0 < g.u16(0xF8C + 64 * k) < 2000 for k in range(32)):
-            return False
-        r = g.run_search("refill", rect=want, seconds=seconds, solutions=2, w_hurt=0.1, w_kill=0.02, acts=dict(fight=4, shoot=3))
-        self.say(f"  FARM in {g.room:04X} want {want}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)} sup={g.u16(0x9CA)}")
-        if r.found:
-            g.settle()  # an item box may be open
-        self.farms[g.room] = self.farms.get(g.room, 0) + (1 if r.found else -1)
-        return bool(r.found)
+        want = [min(w, g.u16(m)) for w, m in zip(want, self.LIMITS)]
+        return [w if w > g.u16(a) else 0 for w, a in zip(want, self.AMOUNTS)]
 
-    def prepare(self, best):
-        """Stock up before a boss, here or in a nearby room where drops were good."""
-        if self.farm(True, 25):
-            return True
-        opts = [(c, n) for n, (c, _) in best.items() if n[0] == "door" and self.farms.get(self.w.rom.door(n[1]).dest, 0) > 0]
-        if not opts:
+    def drops_missing(self, want, room):
+        """How many visits' worth of drops of this room are missing, 9 at most per kind."""
+        g, d = self.g, self.w.drops(room)
+        gain = (5 * d[0] + 20 * d[1], 2 * d[2], d[4], d[5])
+        return sum(min(9, (w - g.u16(a)) / max(q, 0.01)) for w, a, q in zip(self.lacking(want), self.AMOUNTS, gain) if w)
+
+    def farm(self, want):
+        """Kill enemies in this room for what is wanted, one drop at a time. Returns True if anything was found."""
+        g, before, t = self.g, [self.g.u16(a) for a in self.AMOUNTS], time.time()
+        while any(lack := self.lacking(want)):
+            if not any(g.u16(0xF78 + 64 * k) and 0 < g.u16(0xF8C + 64 * k) < 2000 for k in range(32)):
+                break
+            for _ in range(3):  # luck decides: short tries beat a long one
+                r = g.run_search("refill", 6, rect=lack, seconds=4, solutions=2, extra=0.3, hurt_seconds=1, w_hurt=0.3,
+                                 w_kill=0.05, acts=dict(fight=4, shoot=3))
+                if r.found:
+                    break
+            if r.n_inputs:
+                g.settle()  # an item box may be open
+            if not r.found:
+                break
+        got = [g.u16(a) - b for a, b in zip(self.AMOUNTS, before)]
+        self.say(f"  FARM in {g.room:04X} for {lack}: got {got} in {time.time() - t:.0f}s, frame {len(g.inputs)}")
+        return any(v > 0 for v in got)
+
+    def stock(self, want, limit=240, enough=None):
+        """Collect health and ammunition: here, at stations and in rooms with good drops. True if complete.
+
+        enough: when true, stay in this room only."""
+        g, w, t = self.g, self.w, time.time()
+        if self.stocking:
             return False
-        for node in self.w.path(best, min(opts)[1]):
-            if not self.guarded(self.step_door, node, None, 20):
-                return False
-        return self.farm(True, 30)
+        self.stocking, fails = True, {}
+        try:
+            for _ in range(30):
+                if not any(self.lacking(want)):
+                    self.save("stocked")
+                    return True
+                if time.time() - t > limit:
+                    break
+                kinds = sum(map(bool, self.lacking(want)))
+                if fails.get(g.room, 0) < 2 and self.drops_missing(want, w.rooms[g.room]) < 9 * kinds:
+                    if not self.farm(want):
+                        fails[g.room] = fails.get(g.room, 0) + 1
+                    if not any(self.lacking(want)):
+                        continue
+                if enough and enough():
+                    return True
+                best, opts = w.explore(max_cost=1500, unlocked=True), []
+                lack = self.lacking(want)
+                for n, (c, _) in best.items():
+                    if n[0] == "station":
+                        kind = w.stations[n[1:]]
+                        helps = kind == "ship" or kind == "energy" and lack[0] or kind == "missile" and lack[1]
+                        if helps:
+                            opts.append((c + self.hopeless.get(n, 0) + (0 if kind == "ship" else 100 * sum(map(bool, lack)) - 100), n))
+                    elif n[0] == "door":
+                        room = w.rooms[w.rom.door(n[1]).dest]
+                        miss = self.drops_missing(want, room)
+                        if fails.get(room.ptr, 0) < 2 and miss < 9 * kinds:
+                            opts.append((c + 60 * miss + 200 * fails.get(room.ptr, 0), n))
+                if not opts:
+                    break
+                cost, node = min(opts)
+                path = w.path(best, node)
+                self.say(f" STOCK {lack}: {node[0]} {w.rom.door(node[1]).dest if node[0] == 'door' else node[1]:04X} score {cost:.0f} steps {len(path)}")
+                for i, n in enumerate(path):
+                    step = self.step_station if n[0] == "station" else self.step_door
+                    if not self.guarded(step, n, ("at",) if i == 0 else path[i - 1], 20):
+                        if n[0] == "door":
+                            fails[w.rom.door(node[1]).dest if node[0] == "door" else 0] = 2
+                        break
+            return not any(self.lacking(want))
+        finally:
+            self.stocking = False
 
     def guarded(self, step, node, prev, seconds):
-        """Run one step; undo it if Samus ended up dead."""
+        """Run one step. Undo it if Samus died; try again if it cost most of her health."""
         g = self.g
-        before, n_in = g.save(), len(g.inputs)
-        ok = step(node, prev, seconds)
-        if g.hp == 0 or g.gs not in (8, 0xC):
-            self.say("  died, rewinding", g.info())
+        before, n_in, hp0 = g.save(), len(g.inputs), g.hp
+        best = None
+        for _ in range(3):
+            ok = step(node, prev, seconds)
+            dead = g.hp == 0 or g.gs not in (8, 0xC)
+            if not dead and (not ok or g.hp > 0.25 * g.u16(0x9C4) or g.hp > 0.6 * hp0):
+                return ok
+            if dead:
+                self.say("  died, rewinding", g.info())
+            elif best is None or g.hp > best[0]:
+                best = (g.hp, g.save(), g.inputs[n_in:])
             g.load(before)
             del g.inputs[n_in:]
+        if not best:
             return False
-        return ok
+        g.load(best[1])
+        g.inputs += best[2]
+        return True
 
     def step_station(self, node, prev, seconds):
         g, kind = self.g, self.w.stations[node[1:]]
@@ -143,12 +191,21 @@ class Campaign:
                 g.play(0, 300)
                 g.settle()
         else:
-            want = (g.u16(0x9C4), 0, 0, 0) if kind == "energy" else (0, g.u16(0x9C8), 0, 0)
-            r = g.attempts("refill", rect=want, targets=[y * w + x - 1, y * w + x + 1], seconds=seconds)
-            g.settle()
+            want = (g.u16(0x9C4), 0) if kind == "energy" else (0, g.u16(0x9C8))
+            r = g.attempts("region", 2, rect=(x * 16 - 24, y * 16 - 32, x * 16 + 40, y * 16 + 32),
+                           targets=[y * w + x - 1, y * w + x + 1], seconds=seconds)
+            if r.found:
+                g.play(LEFT if g.x > x * 16 + 8 else RIGHT, 60)
+                for i in range(100):  # the refill arrives after a message box
+                    if (g.hp >= want[0] if want[0] else g.u16(0x9C6) >= want[1]):
+                        break
+                    g.play(A if i % 16 == 15 else 0, 4)
+                g.settle()
         self.say(f"  REFILL {kind} in {room.ptr:04X}", describe(r), g.info())
         if not r.found or g.hp < g.u16(0x9C4) and kind != "missile":
             self.hopeless[node] = self.hopeless.get(node, 0) + 1500
+        else:
+            self.save("refill")
         return bool(r.found)
 
     def boss_awake(self):
@@ -184,6 +241,17 @@ class Campaign:
         self.save(f"boss{room.ptr:04X}")
         return bool(g.boss_bits(bit >> 8) & bit & 0xFF)
 
+    def ammo_way(self, tiles, kw):
+        """Allow supers or power bombs if the way to the tiles needs them. None: out of them, plan again."""
+        g, (sup, pb) = self.g, self.w.ammo_needed(tiles)
+        if not sup and not pb:
+            return kw
+        for need, at in ((sup, 0x9CA), (pb, 0x9CE)):
+            if need and not g.u16(at):
+                return None
+        mask = kw.get("weapons", 0) | self.weapons(sup, pb)
+        return dict(kw, weapons=mask, w_ammo=min(kw.get("w_ammo", 4.0), 10.0), acts=dict(kw.get("acts", {}), weapon=1.5, shoot=4))
+
     def step_door(self, node, prev, seconds):
         g, w = self.g, self.w
         room = w.rooms[g.room]
@@ -192,12 +260,20 @@ class Campaign:
         if lock == w.KILL:
             kw = dict(kw, kill=1, acts=dict(fight=4))
         elif plm and not w.grey(plm):
-            if lock == 500 and not self.farm(need=w.key_cost(plm), seconds=20):
+            if lock == 500:
+                if self.stock((0,) + w.key_cost(plm)):
+                    return False  # plan again from here
                 w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
                 return False
             mis = w.key_cost(plm)[0]
             kw = dict(kw, lock_arg=plm.arg, weapons=self.weapons(not mis or g.u16(0x9C6) < 5, plm.id < 0xC872),
                       acts=dict(weapon=1.5, shoot=4))
+        kw = self.ammo_way(w.exit_tiles(room, idx), kw)
+        if kw is None:
+            if self.stock((0, 0) + w.ammo_needed(w.exit_tiles(room, idx))):
+                return False
+            w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
+            return False
         hp = g.hp
         fails = w.penalty.get((room.ptr, None, node), 0) // 1000
         r = g.goto_door(node[1], seconds=seconds, tries=2 + fails, **kw)
@@ -213,8 +289,16 @@ class Campaign:
     def step_item(self, node, prev, seconds):
         g, w = self.g, self.w
         it, room = w.items[node[1]], w.rooms[g.room]
-        r = g.attempts("item", it["id"], targets=[it["y"] * room.w * 16 + it["x"]], seconds=seconds,
-                       tries=2 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, weapons=self.weapons())
+        i = it["y"] * room.w * 16 + it["x"]
+        near = np.array([i, i - 1, i + 1])
+        kw = self.ammo_way(near, dict(weapons=self.weapons()))
+        if kw is None:
+            if self.stock((0, 0) + w.ammo_needed(near)):
+                return False
+            self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + 1000
+            return False
+        r = g.attempts("item", it["id"], targets=[i], seconds=seconds,
+                       tries=2 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
         self.say(f"  ITEM {it['kind']} #{it['id']} in {room.ptr:04X}", describe(r))
         if r.found:
             g.settle()
@@ -225,21 +309,21 @@ class Campaign:
         return bool(r.found)
 
     def run(self, until, seconds=20):
-        came, farmed = ("at",), None
+        came, g = ("at",), self.g
         while time.time() - self.t0 < until:
-            if self.w.boss(self.w.rooms[self.g.room]) and self.boss_awake():
-                self.step_boss(("boss", self.g.room), None, seconds)
-            if self.g.room != farmed:
-                self.farm()
-                farmed = self.g.room
+            if self.w.boss(self.w.rooms[g.room]) and self.boss_awake():
+                self.step_boss(("boss", g.room), None, seconds)
+            if g.room not in self.seen:
+                self.seen.add(g.room)
+                self.save(f"room{g.room:04X}")
+            if self.low():
+                self.stock((int(0.7 * g.u16(0x9C4)), 10, 1, 0), enough=lambda: not self.low())
+                came = ("at",)
             best = self.w.explore()
             c = self.choose(best)
             if not c:
-                self.say("nothing reachable", self.g.info())
+                self.say("nothing reachable", g.info())
                 return
-            fill = self.refill_wish(best)
-            if fill and fill[0] < (2500 if self.g.hp < 0.45 * self.g.u16(0x9C4) else 200):
-                c = fill
             path = self.w.path(best, c[1])
             goal = self.w.items[c[1][1]] if c[1][0] == "item" else c[1]
             self.say(f"goal {goal} score {c[0]} steps {len(path)}")
@@ -247,8 +331,9 @@ class Campaign:
             if any(n[0] == "door" and self.w.boss(self.w.rooms[self.w.rom.door(n[1]).dest]) for n in path) and len(path) < 5 \
                     and self.prepared < 3:
                 self.prepared += 1
-                before = self.g.room
-                if not self.prepare(best) or self.g.room != before:
+                n = len(g.inputs)
+                self.stock((int(0.9 * g.u16(0x9C4)), 30, 10, 0))
+                if len(g.inputs) != n:
                     came = ("at",)
                     continue
             for i, node in enumerate(path):
@@ -257,8 +342,11 @@ class Campaign:
                     came = ("at",)
                     break
                 came = node
-                if node[0] == "door" and c[1][0] != "station" and self.low():
-                    break  # think again: a refill may be close
+                if self.g.room not in self.seen:
+                    self.seen.add(self.g.room)
+                    self.save(f"room{self.g.room:04X}")
+                if self.low():
+                    break  # restock first
 
 
 def main():

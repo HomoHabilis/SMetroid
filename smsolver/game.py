@@ -153,7 +153,7 @@ class Game(Emu):
         out = np.zeros(200000, np.uint16)
         r = Result()
         self.lib.search_run(C.byref(p), tg.ctypes.data, tg.size, out.ctypes.data, out.size, C.byref(r))
-        if r.found and commit:
+        if r.n_inputs and commit:  # a refill search also returns partial success
             for b in out[:r.n_inputs].tolist():
                 self.play(b)
         return r
