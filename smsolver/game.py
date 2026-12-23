@@ -45,6 +45,7 @@ class Game(Emu):
             raise RuntimeError("no memory for search arena")
         self.verbose = bool(os.environ.get("SM_VERBOSE"))
         self.seed = 1
+        self.shut = {}  # (room, door): tiles that something closed on the way there
 
     # -- recording ---------------------------------------------------------------------------
     def play(self, buttons=0, n=1):
@@ -539,11 +540,12 @@ class Game(Emu):
         A try that ends well on the way is kept and the next ones go on from there; if they all fail,
         Samus is back where she started. first: skip that many of the shorter ones."""
         start, n, total, i = self.save(), len(self.inputs), 0.0, first
-        shut = ()
+        key = self.room, a[1] if a[0] == "door" else None
+        known = shut = self.shut.get(key, ())  # what came down in front of her on the way there before
         kept = None  # (what the kept part looked like, state before it, its input count)
         while True:
             before, n_before = self.save(), len(self.inputs)
-            closed = shut if i % 2 else ()
+            closed = shut if i % 2 != bool(known) else ()
             boost = dict(dict(longrun=2.0), **kw.get("acts", {})) if i % 2 and self.items & 0x2000 else kw.get("acts")
             more = {}
             if closed and kw.get("weapons"):  # the way round may want any weapon she has
@@ -557,6 +559,8 @@ class Game(Emu):
                 break
             if not shut:  # something came down in front of her: every other try looks for a way round it
                 shut = self.shutters(r.best_x, r.best_y)
+                if shut and key[1]:
+                    self.shut[key] = shut
             if kept and r.start_h > kept[0] + 15:  # that part only looked good, its speed is gone
                 self.load(kept[1])
                 del self.inputs[kept[2]:]
