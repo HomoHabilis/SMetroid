@@ -550,6 +550,11 @@ class Campaign:
             del g.inputs[n:]
         return found
 
+    def shut_off(self, tiles):
+        """Whether nothing Samus can do by herself leads to the tiles, as the room is now."""
+        room = self.w.rooms[self.g.room]
+        return self.w.flood(room, self.w.here(room), True)[tiles].min(initial=60000) >= 59000
+
     def sit_in_hand(self, seconds):
         """Some statues hold out a hand; once Samus lies in it as a ball they carry her on and open the way."""
         g = self.g
@@ -562,6 +567,12 @@ class Campaign:
                        seconds=seconds, weapons=self.weapons(), acts=dict(morph=2))
         self.say(f"  HAND in {g.room:04X} at {x},{y}", describe(r))
         if r.found:
+            g.play(0, 60)
+            for way in (0x100, 0x200) * 3:  # it only takes a ball that has rolled the right way
+                if g.gs != 8 or g.tiles()[0][y, x] != 0xB:
+                    break
+                g.play(way, 3)
+                g.play(0, 30)
             still, last = 0, None
             while still < 60 and g.gs == 8:  # until she lies still again
                 g.play(0, 10)
@@ -603,7 +614,10 @@ class Campaign:
                 return False
             w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
             return False
+        if self.shut_off(w.exit_tiles(room, idx)) and self.sit_in_hand(seconds):
+            return False
         hp = g.hp
+        alike = {(room.ptr, e, node) for e in [prev, *w.near_entries(room)]}  # no use to come in there instead
         fails = max(w.penalty.get((room.ptr, at, node), 0) for at in (None, prev)) // 1000
         if fails or g.u16(0x9CE) > 3 and (g.tiles()[0] == 0xF).any():
             # the way that needs no ammunition may be too hard, and bombs only reach so far
@@ -642,12 +656,13 @@ class Campaign:
             return True
         k = (room.ptr, prev, node)
         if not r.found:
-            for k in {k} | {(k[0], e, node) for e in w.near_entries(room)}:
+            for k in alike:
                 w.penalty[k] = 2 * w.penalty.get(k, 0) + 2000  # after a few long tries anything else is better
             k = room.ptr, None, node  # it may well be easier from another side of the room
             w.penalty[k] = 2 * w.penalty.get(k, 0) + 300
         elif g.hp < hp and not w.hot(room):  # remember which ways hurt
-            w.penalty[k] = max(w.penalty.get(k, 0), 5 * (hp - g.hp))
+            for k in alike:
+                w.penalty[k] = max(w.penalty.get(k, 0), 5 * (hp - g.hp))
         return bool(r.found)
 
     def step_item(self, node, prev, seconds):
@@ -660,6 +675,8 @@ class Campaign:
             if self.stock((0, 0) + w.ammo_needed(near)):
                 return False
             self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + 1000
+            return False
+        if self.shut_off(near) and self.sit_in_hand(seconds):
             return False
         r = g.attempts("item", it["id"], targets=[i], seconds=seconds,
                        tries=2 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
