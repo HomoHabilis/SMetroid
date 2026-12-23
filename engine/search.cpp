@@ -65,6 +65,8 @@ extern "C" struct Params {
   int32_t push;                 // the boss cannot be hurt, only driven back from this x position (negative: to the left, 0: normal)
   int32_t resume;               // start with what the last search learned about hard places
   int32_t elev[3];              // elevator platform x, y in pixels and button to ride it (0: none)
+  int32_t quant;                // button changes only every so many frames, as the movement network plays (0: any time)
+  float policy, policy_temp;    // how often the movement network picks the buttons, and how freely
 };
 
 extern "C" struct Result {
@@ -1301,6 +1303,9 @@ Status blast(Plan &done) {
   return r;
 }
 
+}  // namespace
+#include "policy.h"
+namespace {
 void worker(int idx, double t0) {
   rng.s = P.seed * 0x9E3779B97F4A7C15ull + idx * 7919 + 12345;
   for (int i = 0; i < 8; i++) rng.next();
@@ -1353,8 +1358,22 @@ void worker(int idx, double t0) {
     int chain = rng.chance(0.3f) ? 3 : 1;
     while (chain-- > 0) {
       Plan p, done;
-      make_plan(p);
       Status r = RUNNING;
+      bool by_net = P.policy > 0 && rng.chance(P.policy);
+      if (by_net) {
+        const Node &from = nodes[parent];  // the buttons before this moment are part of what the network sees
+        memset(g_last, 0, sizeof g_last);
+        for (int i = MAXSEG - 1, k = 0; i >= 0 && k < 3; i--)
+          for (int q = from.seg[i].n / QUANT; q > 0 && k < 3; q--) g_last[k++] = from.seg[i].btn;
+        net_plan(done, rng.range(3, 15), P.policy_temp, r);
+        for (int i = 0; i < done.n; i++) frames += done.s[i].n, ran += done.s[i].n;
+      } else if (P.quant) {
+        make_macro(p);
+        for (int i = 0; i < p.n; i++) {
+          if (p.s[i].btn >= HUNT) { p.n = 0; break; }
+          p.s[i].n = std::max(1, (p.s[i].n + rng.below(P.quant)) / P.quant) * P.quant;
+        }
+      } else make_plan(p);
       if (p.n && p.s[0].btn == SWITCH) {
         int want = want_weapon();
         p.n = 0;
