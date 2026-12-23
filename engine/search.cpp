@@ -216,6 +216,42 @@ int liquid_row() {
   return y < 0 ? 1 << 20 : y / 16;
 }
 
+// Marks the tiles in mid-air that no jump from a floor, wall jump or swing gets up to. Rising there is a
+// way only on paper. c: cost of each tile, 60 and up for solid ones.
+void out_of_reach(const DistMap &m, const std::vector<uint8_t> &c, const uint8_t *ty, int items, std::vector<uint8_t> &out) {
+  if (items & 0x200) return;  // Space Jump
+  const int UP_COST = 3, w = m.w, n = m.w * m.h, wet = liquid_row();
+  int floor_jump = items & 0x100 ? 11 : 6, wall_jump = items & 0x100 ? 9 : 5, grapple = items & 0x4000 ? 9 : 0;
+  std::vector<int8_t> left(n, -1);  // how much further up from here, in thirds of a tile
+  std::vector<std::vector<int>> q(3 * 12 + 1);
+  auto put = [&](int i, int v) {
+    if (v > left[i] && c[i] < 60) left[i] = v, q[v].push_back(i);
+  };
+  auto solid = [&](int i) { return c[i] >= 60 || ty[2 * i + 1] >> 4 == 0xc || ty[2 * i + 1] >> 4 == 0xf; };
+  for (int y = 0; y < m.h; y++)
+    for (int x = 0; x < w; x++) {
+      int i = y * w + x;
+      if (c[i] >= 60) {
+        if (grapple && ty[2 * i + 1] >> 4 == 0xe && y <= wet)
+          for (int k = 1; k <= grapple && i + k * w < n; k++)
+            for (int dx = -k / 2 - 1; dx <= k / 2 + 1; dx++)
+              if (x + dx >= 0 && x + dx < w) put(i + k * w + dx, UP_COST * k);
+        continue;
+      }
+      if (y == m.h - 1 || solid(i + w) || ty[2 * i + 1] >> 4 == 1) put(i, UP_COST * (y > wet ? 4 : floor_jump));
+      else if (y <= wet && ((x > 0 && solid(i - 1)) || (x < w - 1 && solid(i + 1)))) put(i, UP_COST * wall_jump);
+    }
+  for (int v = 3 * 12; v >= 0; v--)
+    for (size_t k = 0; k < q[v].size(); k++) {
+      int i = q[v][k], x = i % w;
+      if (left[i] != v) continue;
+      if (v >= UP_COST && i >= w) put(i - w, v - UP_COST);
+      if (v >= 1 && x > 0) put(i - 1, v - 1);
+      if (v >= 1 && x < w - 1) put(i + 1, v - 1);
+    }
+  for (int i = 0; i < n; i++) out[i] = c[i] < 60 && left[i] < 0;
+}
+
 void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, const int32_t *tgt, int n_tgt, bool strict = false, bool learned = false, bool forward = false) {
   int n = m.w * m.h;
   bool morph = cap.items & 4;
@@ -254,15 +290,9 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
     for (int i = std::min<int64_t>(n, (int64_t)(liquid_row() + 1) * m.w); i < n; i++) c2[i] = std::min(230, c2[i] + 3);
   if (learned)
     for (int i = 0; i < n; i++)
-      c2[i] = std::min<int>(230, c2[i] + std::min<uint32_t>(40, g_effort[region_of(i % m.w * 16, i / m.w * 16)] / 12));
-  // Under water jumps are low: rising more than three tiles above the floor is a way only on paper.
+      c2[i] = std::min<int>(230, c2[i] + std::min<uint32_t>(150, g_effort[region_of(i % m.w * 16, i / m.w * 16)] / 8));
   std::vector<uint8_t> deep(n);
-  if (learned)
-    for (int x = 0; x < m.w; x++)
-      for (int y = m.h - 1, floor = m.h; y > liquid_row(); y--) {
-        if (c[y * m.w + x] >= 60) floor = y;
-        deep[y * m.w + x] = floor - y > 4;
-      }
+  if (learned) out_of_reach(m, c, ty, cap.items, deep);
   m.d.assign(n, 60000);
   std::vector<std::vector<int>> q(256);
   int left = 0;
@@ -286,7 +316,7 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
         // Gates let Samus through in one direction only.
         int going = j2 > 1 ? 0 : (j2 == 0) == forward ? 1 : 2, gt = k >= 0 ? m.gate[forward ? k : i] : 0;
         if (going && (gt == 1 || gt == 2) && gt != going) continue;
-        int to = nd + (k >= 0 && j2 == 3 && !forward && deep[k] ? 20 : 0);
+        int to = nd + (k >= 0 && j2 == 3 && !forward && deep[i] ? 20 : 0);
         if (k >= 0 && !(strict && c2[k] >= 60) && to < m.d[k]) { m.d[k] = to; q[to & 255].push_back(k); left++; }
       }
     }
