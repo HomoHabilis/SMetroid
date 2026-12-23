@@ -957,6 +957,10 @@ bool balled_up() {
 // Whether a power bomb laid here would break something.
 bool blast_helps() {
   int w = u16(0x7a5), h = u16(0x7a7), x = s16(0xaf6) >> 4, y = s16(0xafa) >> 4;
+  if (int i = P.lock_arg >= 0 ? lock_plm() : -1; i >= 0 && u16(0x1c37 + 2 * i) < 0xc872) {  // a door that wants one
+    int at = u16(0x1c87 + 2 * i) / 2;
+    if (abs(at % w - x) <= 8 && abs(at / w - y) <= 7) return true;
+  }
   for (int ty = std::max(0, y - 6); ty <= std::min(h - 1, y + 6); ty++)
     for (int tx = std::max(0, x - 8); tx <= std::min(w - 1, x + 8); tx++) {
       int t = W[0x10002 + 2 * (ty * w + tx) + 1] >> 4, b = W[0x16402 + ty * w + tx];
@@ -975,7 +979,7 @@ void make_plan(Plan &p) {
     return;
   }
   if (P.fight && P.weak[2] && foe && !balled_up() && rng.chance(0.15f)) { p.add(SNIPE, 1); return; }
-  if ((P.weapon_mask & 8) && !P.fight && u16(0x9ce) && (u16(0x9a2) & 4) && !u16(0x592) && rng.chance(0.06f) && blast_helps()) {
+  if ((P.weapon_mask & 8) && !P.fight && u16(0x9ce) && (u16(0x9a2) & 4) && !u16(0x592) && rng.chance(P.lock_arg >= 0 ? 0.12f : 0.06f) && blast_helps()) {
     p.add(BLAST, 1);
     return;
   }
