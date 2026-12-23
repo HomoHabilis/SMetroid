@@ -10,7 +10,7 @@ const ITEMS = { 1: "Varia Suit", 2: "Spring Ball", 4: "Morphing Ball", 8: "Screw
 const BEAMS = { 1: "Wave Beam", 2: "Ice Beam", 4: "Spazer", 8: "Plasma Beam", 0x1000: "Charge Beam" };
 const BOSSES = { 0: { 4: "Bomb Torizo" }, 1: { 1: "Kraid", 2: "Spore Spawn" }, 2: { 1: "Ridley", 2: "Crocomire", 4: "Golden Torizo" },
   3: { 1: "Phantoon" }, 4: { 1: "Draygon", 2: "Botwoon" }, 5: { 2: "Mother Brain" } };
-const PER_FILE = 12;
+const PER_FILE = 12, ENDING = 20000;  // frames without a button after the run, to see the ending
 
 (async () => {
   const [romFile, inputs, from, out] = process.argv.slice(2);
@@ -51,7 +51,7 @@ const PER_FILE = 12;
     was = e.now;
   }
   flush();
-  const buttons = fs.readFileSync(inputs);
+  const buttons = Buffer.concat([fs.readFileSync(inputs), Buffer.alloc(2 * ENDING)]);
   write("buttons", zlib.deflateSync(buttons, { level: 9 }));
   write("core", zlib.deflateSync(fs.readFileSync(path.join(__dirname, "build/core.wasm")), { level: 9 }));
   for (const f of ["index.html", "core.js"]) fs.copyFileSync(path.join(__dirname, f), path.join(out, f));
