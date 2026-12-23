@@ -231,12 +231,13 @@ class Campaign:
                 return False
             hp = left()
             r = g.run_search("boss", bit, fight=1, seconds=20 + 5 * fails, solutions=12, extra=4, hurt_seconds=6,
-                             stage=max(0, hp - max(1, total // 12)), w_boss=80 / max(total, 1), weapons=self.weapons(True), enemy_slot=slot, push=push,
+                             stage=max(0, hp - max(1, total // (12 + 12 * fails))), w_boss=80 / max(total, 1), weapons=self.weapons(True), enemy_slot=slot, push=push,
                              w_frame=-0.01, w_ammo=20.0, w_damage=40.0, weak=weak, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
             self.say(f"  BOSS in {g.room:04X} hp {hp} -> {left()}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)} sup={g.u16(0x9CA)}")
             if r.found:
                 seen = g.weak_spot(*trail[-1], slot)
-                weak = seen if seen[2] else weak
+                if seen[2] and (weak[2] in (0, 1, seen[2]) or fails):  # do not swap a part that works for another
+                    weak = seen
                 trail.append((g.save(), len(g.inputs)))
                 fails = max(0, fails - 1)
             elif push and self.dying(bit):
@@ -248,18 +249,28 @@ class Campaign:
                 del g.inputs[trail[-1][1]:]
         return True
 
-    def dying(self, bit, limit=2400):
-        """Wait to see whether the boss dies by itself. If not, go back in time."""
+    def dying(self, bit, limit=3000):
+        """See whether the boss dies by itself, with Samus waiting or walking to one end of the room (some
+        go on only once she comes near). If not, go back in time."""
         g = self.g
         s, n = g.save(), len(g.inputs)
-        for _ in range(limit // 10):
-            g.play(0, 10)
-            if g.boss_bits(bit >> 8) & bit & 0xFF:
-                return True
-            if g.gs not in (8, 0xC):
-                break
-        g.load(s)
-        del g.inputs[n:]
+        for way in (0, 0x200, 0x100):
+            stop = None  # where walking on hurts
+            for _ in range(4):
+                hp = g.hp
+                for _ in range(limit // 5):
+                    there = stop is not None and (g.x <= stop if way == 0x200 else g.x >= stop)
+                    g.play(0 if there else way, 5)
+                    if g.boss_bits(bit >> 8) & bit & 0xFF:
+                        return True
+                    if g.gs not in (8, 0xC) or g.hp < hp - 5:
+                        break
+                hurt, x = g.hp < hp - 5, g.x
+                g.load(s)
+                del g.inputs[n:]
+                if not hurt or not way:
+                    break
+                stop = x + (30 if way == 0x200 else -30)
         return False
 
     def step_boss(self, node, prev, seconds):

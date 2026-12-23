@@ -36,6 +36,7 @@ enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STA
 enum Act { AC_RUN, AC_JUMP, AC_SHOOT, AC_AIM, AC_WALLJUMP, AC_MORPH, AC_UNMORPH, AC_BOMB, AC_WEAPON, AC_IDLE,
            AC_ELEVATOR, AC_GRAPPLE, AC_LONGRUN, AC_REJUMP, AC_SPARK, AC_FIGHT, AC_N };
 const int MAXSEG = 8;
+const int SWITCH = 0xffff, SNIPE = 0xfffe;  // plans that are worked out while playing
 }  // namespace
 
 extern "C" struct Params {
@@ -57,7 +58,8 @@ extern "C" struct Params {
   int32_t kill;                 // the way out opens once enough enemies are dead
   int32_t lock_arg;             // PLM argument of the coloured door in the way, or -1
   int32_t stage;                // in a fight: enemy health that counts as a win, 0 for the kill
-  int32_t weak[3];              // in a fight: where hits count, relative to the enemy (x, y), and whether known
+  int32_t weak[3];              // in a fight: where hits count, relative to the enemy (x, y), and the
+                                // routine of the part to hit (1: does not matter, 0: nothing known yet)
   int32_t via, n_via;           // a door on the way whose room beyond is searched too (0: none), and how
                                 // many of the targets lead to it; the rest are in the room beyond
   int32_t push;                 // the boss cannot be hurt, only driven back from this x position (negative: to the left, 0: normal)
@@ -395,6 +397,18 @@ float refill_left() {
 int rom8(int bank, int a) { static const uint8_t *rom = sm_rom(); return rom[(bank & 0x7f) << 15 | (a & 0x7fff)]; }
 int rom16(int bank, int a) { return rom8(bank, a) | rom8(bank, a + 1) << 8; }
 
+// Whether the boss's weak part, known by the routine a shot at it runs, is exposed right now.
+bool weak_exposed() {
+  int e = 0xf78 + 64 * P.enemy_slot, bank = u8(e + 0x2e), parts = u16(e + 0x16);
+  if (P.weak[2] < 0x8000 || !(u16(e + 0x10) & 4) || parts < 0x8000) return true;
+  for (int i = 0, n = std::min(rom16(bank, parts), 32); i < n; i++) {
+    int boxes = rom16(bank, parts + 8 + 8 * i);
+    for (int k = 0, m = std::min(rom16(bank, boxes), 16); k < m; k++)
+      if (rom16(bank, boxes + 12 + 12 * k) == P.weak[2]) return true;
+  }
+  return false;
+}
+
 // Whether Samus's beam, bombs or missiles hurt enemy number i, from its species' weakness table.
 bool vulnerable(int i) {
   int id = u16(0xf78 + 64 * i);
@@ -570,6 +584,7 @@ uint64_t cell_key(uint64_t th, int frames) {
   if (!P.fight) k ^= (uint64_t)(damage_dealt() / 30) * 0xC2B2AE3D27D4EB4Full;
   if (P.goal == G_REFILL) k ^= (uint64_t)((int)(refill_left() * 40 + 1) * 2 + (drop_distance() >= 0)) * 0x94D049BB133111EBull;
   if (P.fight && u16(0xcd0)) k ^= u16(0xcd0) >= 60 ? 0x9FB21C651E98DF25ull : 0xD1342543DE82EF95ull;
+  if (P.fight && P.weak[2] && weak_exposed()) k ^= 0x8CB92BA72F3D8DD7ull;
   if (P.fight) k ^= (uint64_t)(enemy_hp() / 20 + 7) * 0xA0761D6478BD642Full + (uint64_t)(frames / 60) * 0xE7037ED1A0B428DBull;
   else k ^= (uint64_t)(u16(0xcd2) > 0) * 0xE7037ED1A0B428DBull;  // bomb out
   for (int i = 0; i < 20; i++) k = (k ^ u8(0xd870 + i)) * 0x100000001b3ull;
@@ -754,7 +769,7 @@ void make_macro(Plan &p) {
     }
     case AC_UNMORPH: p.add(0, 1); p.add(UP, rng.range(2, 8)); if (rng.chance(0.6f)) { p.add(0, 2); p.add(UP, 3); } break;
     case AC_BOMB: p.add(X, 2); p.add(rng.chance(0.6f) ? 0 : d, rng.range(2, 50)); if (rng.chance(0.4f)) p.add(d, rng.range(4, 20)); break;
-    case AC_WEAPON: p.add(0xffff, 1); break;  // expanded while playing
+    case AC_WEAPON: p.add(SWITCH, 1); break;  // expanded while playing
     case AC_IDLE: p.add(0, rng.range(2, 24)); break;
     case AC_ELEVATOR: p.add(0, 1); p.add(rng.chance(0.5f) ? DN : UP, rng.range(6, 30)); break;
     case AC_GRAPPLE: {
@@ -790,12 +805,19 @@ void make_macro(Plan &p) {
   }
 }
 
+bool balled_up() {
+  int mt = u8(0xa1f);
+  return mt == 4 || mt == 7 || mt == 8 || mt == 9 || mt == 0x11 || mt == 0x12 || mt == 0x13;
+}
+
 // Charge beam: hold the shot through movement macros, release it at a target when full.
 void make_plan(Plan &p) {
   int cc = u16(0xcd0), ex, ey, mt = u8(0xa1f);
   bool can = (u16(0x9a6) & 0x1000) && u16(0x9d2) == 0 && mt != 4 && mt != 8 && mt != 0x11;
   bool foe = can && near_enemy(ex, ey);
-  if (can && foe && cc >= 60 && rng.chance(0.5f)) {
+  if (P.fight && P.weak[2] && foe && !balled_up() && rng.chance(0.15f)) { p.add(SNIPE, 1); return; }
+  bool open = !P.fight || !P.weak[2] || weak_exposed();
+  if (can && foe && cc >= 60 && rng.chance(!open ? 0.1f : P.fight && P.weak[2] ? 0.8f : 0.5f)) {
     int d = ex < 0 ? LT : RT, aim = abs(ey) < 24 ? 0 : ey < -2 * abs(ex) ? UP : ey < 0 ? R : L;
     if (rng.chance(0.2f)) { const int aims[4] = {0, UP, R, L}; aim = aims[rng.below(4)]; }
     int keep = rng.chance(0.5f) ? A : 0;
@@ -805,7 +827,7 @@ void make_plan(Plan &p) {
     return;
   }
   make_macro(p);
-  if (!can || !p.n || p.s[0].btn == 0xffff || !(foe || cc) || !rng.chance(cc ? 0.9f : P.fight ? 0.4f : 0.1f)) return;
+  if (!can || !p.n || p.s[0].btn == SWITCH || !(foe || cc) || !rng.chance(cc ? 0.9f : P.fight ? 0.4f : 0.1f)) return;
   for (int i = 0; i < p.n; i++) if (p.s[i].btn & X) return;
   for (int i = 0; i < p.n; i++) p.s[i].btn |= X;
 }
@@ -909,6 +931,7 @@ float estimate(uint64_t th) {
     float f = std::max(0.0f, (g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp);
     h = P.w_boss * enemy_hp() + 60 * f + 25 * f * f * f - 0.6f * std::min(ammo(), 20.0f) + aim;  // drops refill missiles
   }
+  if (P.fight && P.push && u16(0xf9c + 64 * P.enemy_slot)) h -= 4;  // hit, about to stagger back
   return h;
 }
 
@@ -973,6 +996,30 @@ int file_node(int parent, const Plan &played, int frames, bool won, std::vector<
   return id;
 }
 
+// Face the boss, wait with a charged beam or a missile ready until its weak part is exposed, and shoot at it.
+Status snipe(Plan &done) {
+  Status r = RUNNING;
+  auto play = [&](int btn, int most, auto until) {
+    int k = 0;
+    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    done.add(btn, k);
+  };
+  auto never = [] { return false; };
+  int dx, dy, hp = u16(0x9c2), hold = (u16(0x9a6) & 0x1000) && !u16(0x9d2) ? X : 0;
+  weak_offset(dx, dy);
+  if ((dx < 0) != (u8(0xa1e) == 4)) play((dx < 0 ? LT : RT) | hold, 3, never);
+  play(hold, 240, [&] { return (int)u16(0x9c2) < hp || ((!hold || u16(0xcd0) >= 60) && weak_exposed()); });
+  if (r != RUNNING || (int)u16(0x9c2) < hp) return r;
+  weak_offset(dx, dy);
+  int aim = abs(dy) < 24 ? 0 : dy < 0 ? R : L;
+  if (rng.chance(0.3f)) aim = rng.chance(0.5f) ? R : L;
+  play(aim | hold, 2, never);
+  if (hold) play(aim, 3, never);
+  else play(aim | X, 3, never), play(aim, 5, never);
+  play(hold, rng.range(5, 25), never);
+  return r;
+}
+
 void worker(int idx, double t0) {
   rng.s = P.seed * 0x9E3779B97F4A7C15ull + idx * 7919 + 12345;
   for (int i = 0; i < 8; i++) rng.next();
@@ -1027,7 +1074,7 @@ void worker(int idx, double t0) {
       Plan p, done;
       make_plan(p);
       Status r = RUNNING;
-      if (p.n && p.s[0].btn == 0xffff) {
+      if (p.n && p.s[0].btn == SWITCH) {
         int want = want_weapon();
         p.n = 0;
         if (want < 0) break;
@@ -1037,6 +1084,11 @@ void worker(int idx, double t0) {
           done.add(SEL, 2); done.add(0, 2);
           if ((r = status()) != RUNNING) break;
         }
+      }
+      if (p.n && p.s[0].btn == SNIPE) {
+        p.n = 0;
+        r = snipe(done);
+        for (int i = 0; i < done.n; i++) frames += done.s[i].n, ran += done.s[i].n;
       }
       for (int i = 0; i < p.n && r == RUNNING; i++) {
         int k = 0;

@@ -160,19 +160,48 @@ class Game(Emu):
                 self.play(b)
         return r
 
+    def hitboxes(self, slot):
+        """Parts of a large enemy: (left, top, right, bottom relative to its position, routine run when shot)."""
+        at = 0xF78 + 64 * slot
+        bank = (self.u16(at + 0x2E) & 0x7F) << 15
+        word = lambda a: int(self.rom[bank | a & 0x7FFF]) | int(self.rom[bank | a + 1 & 0x7FFF]) << 8
+        signed = lambda a: (word(a) ^ 0x8000) - 0x8000
+        out, parts = [], self.u16(at + 0x16)
+        if not self.u16(at + 0x10) & 4 or parts < 0x8000:
+            return out
+        for p in range(parts + 2, parts + 2 + 8 * min(word(parts), 32), 8):
+            x, y, boxes = signed(p), signed(p + 2), word(p + 6)
+            for b in range(boxes + 2, boxes + 2 + 12 * min(word(boxes), 16), 12):
+                out.append((x + signed(b), y + signed(b + 2), x + signed(b + 4), y + signed(b + 6), word(b + 10)))
+        return out
+
     def weak_spot(self, since, n_inputs, slot):
         """Replay the inputs after n_inputs from snapshot `since`; where the enemy was hit, as Params.weak."""
         now, at, hits = self.save(), 0xF78 + 64 * slot, []
+        seen, touched = {}, []  # how often each part was there, parts with a shot in them: (frame, weak spot)
         self.load(since)
-        for b in self.inputs[n_inputs:]:
+        for t, b in enumerate(self.inputs[n_inputs:]):
             hp, x0 = self.u16(at + 0x14), self.s16(at + 2)
             shots = [(self.s16(0xB64 + 2 * i), self.s16(0xB78 + 2 * i)) for i in range(5) if self.u16(0xC2C + 2 * i)]
             self.step(b, 1)
-            if (self.u16(at + 0x14) < hp or hp > 30000 and self.s16(at + 2) > x0) and shots:
-                x, y = self.s16(at + 2), self.s16(at + 6)
-                hits.append(min(((sx - x, sy - y) for sx, sy in shots), key=lambda d: abs(d[0]) + abs(d[1])))
+            x, y = self.s16(at + 2), self.s16(at + 6)
+            if hp <= 30000:
+                if self.u16(at + 0x14) < hp and shots:
+                    hits.append(min(((sx - x, sy - y, 1) for sx, sy in shots), key=lambda d: abs(d[0]) + abs(d[1])))
+                continue
+            boxes = self.hitboxes(slot)
+            for routine in {b[4] for b in boxes}:
+                seen[routine] = seen.get(routine, 0) + 1
+            for l, top, r, bottom, routine in boxes:  # below 8100: routines shared by all enemies
+                if routine >= 0x8100 and any(l - 8 <= sx - x <= r + 8 and top - 8 <= sy - y <= bottom + 8 for sx, sy in shots):
+                    side = l if self.x < x else r
+                    touched.append((t, (side, (top + bottom) // 2, routine)))
+            if x != x0:  # it flinches a little after the shot; the part that is seldom there is the one that counts
+                recent = [h for h in touched if h[0] > t - 60]
+                if recent:
+                    hits.append(min(recent, key=lambda h: seen[h[1][2]])[1])
         self.load(now)
-        return (*hits[-1], 1) if hits else (0, 0, 0)
+        return hits[-1] if hits else (0, 0, 0)
 
     def attempts(self, *a, seconds=20, tries=3, **kw):
         """Restart the search a few times: run times vary a lot, so short tries beat one long one.
