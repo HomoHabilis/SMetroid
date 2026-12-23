@@ -63,17 +63,17 @@ class Campaign:
         return min(near) if near else min(opts) if opts else None
 
     def weapons(self, supers=False, pbs=False):
-        """HUD items the search may select, as a bit mask (0: nothing). Rare ammunition only on request."""
+        """HUD items the search may select, as a bit mask (1: beam only). Rare ammunition only on request."""
         g = self.g
         m = 1 | 2 * bool(g.u16(0x9C6)) | 4 * bool(supers and g.u16(0x9CA)) | 8 * bool(pbs and g.u16(0x9CE))
-        return m if m != 1 else 0
+        return m
 
     AMOUNTS = (0x9C2, 0x9C6, 0x9CA, 0x9CE)  # health, missiles, supers, power bombs
     LIMITS = (0x9C4, 0x9C8, 0x9CC, 0x9D0)
 
     def low(self):
         g = self.g
-        return g.hp < 0.45 * g.u16(0x9C4) or g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8))
+        return g.hp < min(120, 0.45 * g.u16(0x9C4)) or g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8))
 
     def lacking(self, want):
         """The part of want = (health, missiles, supers, power bombs) that Samus could carry but does not have."""
@@ -93,8 +93,9 @@ class Campaign:
         while any(lack := self.lacking(want)):
             if not any(g.u16(0xF78 + 64 * k) and 0 < g.u16(0xF8C + 64 * k) < 2000 for k in range(32)):
                 break
-            for _ in range(3):  # luck decides: short tries beat a long one
-                r = g.run_search("refill", 1, rect=lack, seconds=4, solutions=2, extra=0.3, hurt_seconds=1, w_hurt=0.3,
+            full = [m if m > g.u16(a) else 0 for a, m in zip(self.AMOUNTS, map(g.u16, self.LIMITS))]
+            for _ in range(2):  # luck decides: short tries beat a long one; any drop is welcome
+                r = g.run_search("refill", 1, rect=full, seconds=4, solutions=2, extra=0.3, hurt_seconds=1, w_hurt=0.3, weapons=1,
                                  w_kill=0.05, acts=dict(fight=4, shoot=3))
                 if r.found:
                     break
@@ -330,7 +331,7 @@ class Campaign:
             self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + max(4000, self.item_value(it))
         return bool(r.found)
 
-    def run(self, until, seconds=20):
+    def run(self, until, seconds=30):
         came, g = ("at",), self.g
         while time.time() - self.t0 < until:
             if self.w.boss(self.w.rooms[g.room]) and self.boss_awake():
@@ -339,7 +340,7 @@ class Campaign:
                 self.seen.add(g.room)
                 self.save(f"room{g.room:04X}")
             if self.low():
-                self.stock((int(0.7 * g.u16(0x9C4)), 10, 1, 0), enough=lambda: not self.low())
+                self.stock((min(250, int(0.7 * g.u16(0x9C4))), 10, 1, 0), enough=lambda: not self.low())
                 came = ("at",)
             self.w.feel_heat()
             best = self.w.explore()

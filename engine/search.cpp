@@ -273,6 +273,18 @@ const DistMap &dist_map(uint64_t th) {
   return m;
 }
 
+// Whether there is a wall right next to a position, to jump off.
+bool wall_near(int x, int y) {
+  int w = u16(0x7a5), row = std::clamp(y >> 4, 0, u16(0x7a7) - 1) * w;
+  for (int dx = -14; dx <= 14; dx += 28) {
+    int t = (x + dx) >> 4;
+    if (t < 0 || t >= w) continue;
+    int ty = W[0x10002 + 2 * (row + t) + 1] >> 4;
+    if (ty == 8 || ty >= 0xb) return true;
+  }
+  return false;
+}
+
 float heuristic(uint64_t th) {
   if (targets.empty()) return 0;
   const DistMap &m = dist_map(th);
@@ -284,7 +296,33 @@ float heuristic(uint64_t th) {
     int yy = ty + dy;
     if (yy >= 0 && yy < m.h) best = std::min<int>(best, m.d[yy * m.w + tx]);
   }
-  return best;
+  if (best >= 59000) return best;
+  // Credit for height that Samus can still gain: follow the way ahead as far as a jump, a wall jump
+  // or her upward speed can carry her. An apex below a ledge is worth less than a running start.
+  int mt = u8(0xa1f);
+  bool rising = u16(0xb36) == 1, air = u16(0xb36) != 0;
+  float jump = u16(0x9a2) & 0x100 ? 10 : 5, gain = 0;
+  if (mt == 4 || mt == 8 || mt == 0x11 || mt == 7 || mt == 9 || mt == 0x12 || mt == 0x13) gain = rising ? 2 : 0;
+  else if (!air || ((mt == 3 || mt == 0x14) && wall_near(x, y))) gain = jump;
+  if (rising) {
+    float v = u16(0xb2e) + u16(0xb2c) / 65536.0f;
+    gain = std::max(gain, std::min(jump * 1.5f, v * v / 0.27f / 16));
+  }
+  int cx = tx, cy = ty;
+  for (int dy = -r; dy <= r; dy++) {
+    int yy = ty + dy;
+    if (yy >= 0 && yy < m.h && m.d[yy * m.w + tx] < m.d[cy * m.w + cx]) cy = yy;
+  }
+  for (int k = 0; k < 18; k++) {
+    int i = cy * m.w + cx, d = m.d[i], bx = cx, by = cy;
+    if (cx > 0 && m.d[i - 1] < d) d = m.d[i - 1], bx = cx - 1, by = cy;
+    if (cx < m.w - 1 && m.d[i + 1] < d) d = m.d[i + 1], bx = cx + 1, by = cy;
+    if (cy > 0 && m.d[i - m.w] < d) d = m.d[i - m.w], bx = cx, by = cy - 1;
+    if (cy < m.h - 1 && m.d[i + m.w] < d) d = m.d[i + m.w], bx = cx, by = cy + 1;
+    if ((bx == cx && by == cy) || (by < cy && (gain -= 1) < 0) || m.tight[by * m.w + bx]) break;
+    cx = bx, cy = by;
+  }
+  return best - 0.75f * std::max(0, best - m.d[cy * m.w + cx]);
 }
 
 // Which way the distance map points from here, used to favour fitting macros.
@@ -407,6 +445,36 @@ int lock_hits_left() {
   return u16(0x1c37 + 2 * i) < 0xc88a ? 1 : std::max(1, 5 - u8(0xdf0c + 2 * i));
 }
 
+// Tile distances to each enemy that is worth killing, as it stood when the search began.
+DistMap foe_map[32];
+void map_foes() {
+  for (DistMap &m : foe_map) m.d.clear();
+  if (P.goal != G_REFILL && !P.kill) return;
+  Caps cap = {u16(0x9a4), u16(0x9ca), u16(0x9ce)};
+  int w = u16(0x7a5), h = u16(0x7a7);
+  for (int i = 0; i < 32; i++) {
+    int e = 0xf78 + 64 * i;
+    if (!u16(e) || !u16(e + 0x14) || !vulnerable(i)) continue;
+    std::vector<int32_t> at;
+    int x = s16(e + 2) >> 4, y = s16(e + 6) >> 4;
+    for (int dy = -1; dy <= 1; dy++)
+      for (int dx = -1; dx <= 1; dx++)
+        if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h) at.push_back((y + dy) * w + x + dx);
+    foe_map[i].w = w;
+    foe_map[i].h = h;
+    flood(foe_map[i], W + 0x10002, W + 0x16402, cap, at.data(), at.size());
+  }
+}
+// From Samus to enemy i, in tiles.
+float foe_distance(int i) {
+  int e = 0xf78 + 64 * i;
+  float d = (abs(s16(e + 2) - s16(0xaf6)) + abs(s16(e + 6) - s16(0xafa))) / 16.0f;
+  const DistMap &m = foe_map[i];
+  if (m.d.empty() || d < 6) return d;
+  int x = std::clamp(s16(0xaf6) >> 4, 0, m.w - 1), y = std::clamp(s16(0xafa) >> 4, 0, m.h - 1);
+  return std::max(d, (float)std::min<int>(m.d[y * m.w + x], 1000));
+}
+
 // For doors that stay shut until enemies are dead: enemies left, then distance to the closest.
 float kill_cost() {
   int left = u16(0xe52) - u16(0xe50);
@@ -417,7 +485,7 @@ float kill_cost() {
   for (int i = 0; i < 32; i++) {
     int e = 0xf78 + 64 * i;
     if (!u16(e) || !u16(e + 0x14) || !vulnerable(i)) continue;
-    float d = (abs(s16(e + 2) - s16(0xaf6)) + abs(s16(e + 6) - s16(0xafa))) / 16.0f;
+    float d = foe_distance(i);
     if (P.goal == G_REFILL) d += 5 / std::max(0.05f, drop_chance(i));
     if (d < best) best = d, hp = u16(e + 0x14);
   }
@@ -541,7 +609,7 @@ void make_macro(Plan &p) {
   else w[AC_UNMORPH] = w[AC_BOMB] = 0;
   if (!(eq & 0x4000)) w[AC_GRAPPLE] = 0;
   if (!(eq & 0x2000)) w[AC_SPARK] = 0;
-  if (!P.weapon_mask) w[AC_WEAPON] = 0;
+  if (!P.weapon_mask || (P.weapon_mask == 1 && !u16(0x9d2))) w[AC_WEAPON] = 0;
   int ex = 0, ey = 0;
   bool foe = near_enemy(ex, ey);
   if (foe && P.lock_arg >= 0 && lock_hits_left() && u16(0x9d2) == 0) w[AC_WEAPON] *= 4;
@@ -553,6 +621,10 @@ void make_macro(Plan &p) {
   } else if (balled && !hint.tight) w[AC_UNMORPH] *= 3;
   if (hint.dy < 0) { w[AC_JUMP] *= 1.5f; w[AC_WALLJUMP] *= 2.5f; }
   else w[AC_WALLJUMP] *= 0.5f;
+  if ((mt == 3 || mt == 0x14) && hint.dy < 0) {  // shooting would end the spin that wall jumps need
+    w[AC_SHOOT] *= 0.2f; w[AC_AIM] *= 0.2f; w[AC_FIGHT] *= 0.2f; w[AC_IDLE] *= 0.3f;
+    if (wall_side()) w[AC_WALLJUMP] *= 4;
+  }
   for (float v : w) sum += v;
   float t = rng.unit() * sum;
   int a = 0;
@@ -586,8 +658,8 @@ void make_macro(Plan &p) {
       if (!spinning) p.add(to | dash | A, rng.range(6, 30));
       else if (!wall || rng.chance(0.2f)) p.add(to | A, rng.range(2, 16));
       for (int k = rng.chance(0.4f) ? 2 : 1; k > 0; k--) {
-        p.add(to ^ (LT | RT), rng.range(1, 3));
-        p.add((to ^ (LT | RT)) | A, rng.range(1, 8));
+        p.add(to ^ (LT | RT), rng.range(2, 4));
+        p.add((to ^ (LT | RT)) | A, rng.chance(0.6f) ? rng.range(1, 8) : rng.range(8, 40));
         p.add((rng.chance(0.85f) ? to : to ^ (LT | RT)) | A, rng.range(6, 32));
       }
       break;
@@ -937,6 +1009,7 @@ int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *ou
   for (int i = 0; i < 4; i++) g_root_stock[i] = u16(i ? 0x9c2 + 4 * i : 0x9c2);
   g_root_ammo = ammo();
   g_root_enemies = enemies_total();
+  map_foes();
   std::vector<uint8_t> st(snap);
   rng.s = P.seed + 99;
   file_node(-1, Plan(), 0, false, st);
