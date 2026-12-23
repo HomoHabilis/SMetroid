@@ -27,6 +27,9 @@ hang_block      = $7FFE04       ; offset of the ledge's block in the level data
 HAND            = 14            ; the hand is this far above Samus's centre
 GRAB_DEPTH      = 8             ; how far below the edge the hand may be when it catches
 
+.import spider_try
+.export set_pose, stop
+
 .a16
 .i16
 
@@ -37,7 +40,10 @@ GRAB_DEPTH      = 8             ; how far below the edge the hand may be when it
 .segment "BANK90"
 after_move:
         jsr $EEE7
-        lda hang_wait
+        jsr spider_try
+        bcc :+
+        rts
+:       lda hang_wait
         beq :+
         dec a
         and #$000F

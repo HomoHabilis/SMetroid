@@ -1,6 +1,6 @@
 """Builds the SR388 tribute hack from your own ROM: python3 build.py ROM.sfc OUTDIR
 
-Needs the Japan/USA ROM, numpy, pillow and cc65 (ca65, ld65). Writes sr388.sfc, sr388.ips and room.png.
+Needs the Japan/USA ROM, numpy, pillow and cc65 (ca65, ld65). Writes sr388.sfc, sr388.ips and a picture of each room.
 """
 import hashlib
 import os
@@ -17,7 +17,7 @@ import room
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHA1 = "da957f0d63d14cb441d215462904c4fa8519c613"
-STATION, TILESET = 2, 29
+STATION, FIRST_TILESET = 2, 29
 EQUIPMENT = 0x1004                                      # morph ball, bombs
 FG_PAL, BG_PAL = 4, 5
 TILES = 0x280                                           # room for the area's own 8x8 tiles
@@ -25,10 +25,10 @@ TILES = 0x280                                           # room for the area's ow
 # name: (bank, address, room for bytes)
 SEGMENTS = {
     "HOOK_MOVE": (0x90, 0xA347, 3), "HOOK_NEW": (0x82, 0xEED9, 6), "HOOK_TILESET": (0x82, 0xDF02, 3),
-    "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA3": (0xA3, 0xF311, 0xCE0),
+    "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA3": (0xA3, 0xF311, 0xCC0),
 }
 # where data tables go
-FREE = {0x83: 0xAD66, 0x8F: 0xE99A, 0xA0: 0xF7D3, 0xA1: 0xEBD1, 0xB4: 0xF4B8, 0xE0: 0x8000}
+FREE = {0x83: 0xAD66, 0x8F: 0xE99A, 0xA0: 0xF7D3, 0xA1: 0xEBD1, 0xB4: 0xF4B8, 0xB8: 0x8000, **{b: 0x8000 for b in range(0xE0, 0xF0)}}
 
 
 def pc(bank, addr):
@@ -59,6 +59,11 @@ class Rom:
         self.put(bank, a, data)
         self.free[bank] = a + len(data)
         return a
+
+    def far(self, data):
+        """Put data in any bank of the extension, return its three byte address."""
+        bank = next(b for b in range(0xE0, 0xF0) if self.free[b] + len(data) <= 0x10000)
+        return long(bank, self.add(bank, data))
 
 
 FLIPS = [(0, lambda a: a), (0x4000, lambda a: a[:, ::-1]), (0x8000, lambda a: a[::-1]), (0xC000, lambda a: a[::-1, ::-1])]
@@ -117,7 +122,7 @@ def assemble(rom, symbols):
         open(f"{tmp}/arm.bin", "wb").write(art.sheet_4bpp(art.arm()))
         open(f"{tmp}/l.cfg", "w").write(cfg)
         objs = []
-        for src in ("hang", "start", "icicle"):
+        for src in ("hang", "spider", "start", "icicle", "plant"):
             objs.append(f"{tmp}/{src}.o")
             subprocess.run(["ca65", "-g", "--cpu", "65816", "-I", tmp, "--bin-include-dir", tmp, "-o", objs[-1],
                             *(x for k, v in symbols.items() for x in ("-D", f"{k}={v}")),
@@ -130,18 +135,17 @@ def assemble(rom, symbols):
         return {l.split()[2].lstrip("."): int(l.split()[1], 16) for l in open(f"{tmp}/labels")}
 
 
-def draw_room(rom):
-    t, bts = room.build()
-    m = room.mask(t, bts)
-    fg, bg = art.ice(m), art.cave()
+def draw_room(r):
+    draw_fg, fg_pal, draw_bg, bg_pal = art.LOOKS[r.look]
+    fg, bg = draw_fg(r.mask()), draw_bg()
     tiles = Tiles()
     tiles.get(np.zeros((8, 8), np.uint8))
 
     # foreground: 16x16 blocks, numbered from 0x100
     blocks, table = {}, bytearray()
     level = bytearray()
-    for y in range(room.H):
-        for x in range(room.W):
+    for y in range(r.H):
+        for x in range(r.W):
             a = fg[y * 16:y * 16 + 16, x * 16:x * 16 + 16]
             if not a.any():
                 n = 0xFF
@@ -149,18 +153,19 @@ def draw_room(rom):
                 k = a.tobytes()
                 if k not in blocks:
                     blocks[k] = 0x100 + len(blocks)
-                    for r in (0, 8):
+                    for q in (0, 8):
                         for c in (0, 8):
-                            table += w(tiles.get(a[r:r + 8, c:c + 8]) | FG_PAL << 10)
+                            table += w(tiles.get(a[q:q + 8, c:c + 8]) | FG_PAL << 10)
                 n = blocks[k]
-            level += w(n | int(t[y, x]) << 12)
-    level = w(len(level)) + level + bts.tobytes()
+            level += w(n | int(r.t[y, x]) << 12)
+    level = w(len(level)) + level + r.b.tobytes()
     n_fg = len(tiles.list)
+    assert n_fg < TILES - 100 and len(blocks) <= 0x300, (n_fg, len(blocks))
 
     # background: 64 x 32 tiles, simplified to fit the space that is left
     budget = TILES - n_fg
     while True:
-        small = reduce_tiles(bg, art.ROCK, budget)
+        small = reduce_tiles(bg, bg_pal, budget)
         trial = {s for y in range(0, 256, 8) for x in range(0, 512, 8)
                  for s in [min(f(small[y:y + 8, x:x + 8]).tobytes() for _, f in FLIPS)]}
         if len(trial) <= TILES - n_fg:
@@ -170,63 +175,88 @@ def draw_room(rom):
     for y in range(0, 256, 8):
         for x in range(0, 512, 8):
             maps[x // 256].extend(w(tiles.get(small[y:y + 8, x:x + 8]) | BG_PAL << 10))
-    print(f"{n_fg} foreground tiles, {len(tiles.list) - n_fg} background tiles, {len(blocks)} blocks")
-    view = np.where((fg > 0)[..., None], art.ICE[fg], np.tile(art.ROCK[small], (2, 2, 1))[:room.H * 16, :room.W * 16])
+    print(f"{r.name}: {n_fg} foreground tiles, {len(tiles.list) - n_fg} background tiles, {len(blocks)} blocks")
+    view = np.where((fg > 0)[..., None], fg_pal[fg], np.tile(bg_pal[small], (2, 2, 1))[:r.H * 16, :r.W * 16])
     return level, b"".join(map(art.to_4bpp, tiles.list)), bytes(table), bytes(maps[0] + maps[1]), view
+
+
+# kind: picture, colours, health, damage, half width, half height, sound when hurt, properties, header entries for the code
+ENEMIES = {
+    "icicle": (art.icicle, art.SPRITE, 10, 15, 5, 14, 0x21, 0x2800, "icicle_init", "icicle_main", 0x802D),
+    "plant": (art.plant, art.PLANT, 40, 15, 7, 7, 0x21, 0x2000, "plant_init", "plant_main", 0x802D),
+    "fire": (art.fire, art.FIRE, 20, 20, 6, 5, 0x21, 0x2D00, "fire_init", "fire_main", 0x804C),
+}
+
+
+def add_enemies(rom, labels):
+    ids = {}
+    a3 = 0xFFD0 - 32 * len(ENEMIES)                     # colours have to be in the bank of the code
+    rom.free[0xA0] = (rom.free[0xA0] + 63) // 64 * 64
+    for kind, (pic, pal, health, damage, wide, high, cry, _, init, main, shot) in ENEMIES.items():
+        sheet = art.sheet_4bpp(pic())
+        at = long(0xB8, rom.add(0xB8, sheet))    # the loader needs a bank that shows the RAM too
+        rom.put(0xA3, a3, art.bgr15(pal))
+        head = bytearray(64)
+        for o, v in {0: len(sheet), 2: a3, 4: health, 6: damage, 8: wide, 10: high, 12: 0xA3, 14: cry,
+                     0x12: labels[init], 0x14: 1, 0x18: labels[main], 0x1A: 0x800A, 0x1C: 0x804C,
+                     0x1E: 0x8041, 0x30: 0x8023, 0x32: shot, 0x3A: 0xF206, 0x3C: 0xEC1C}.items():
+            head[o:o + 2] = w(v)
+        head[0x36:0x3A] = at + bytes([5])
+        ids[kind] = rom.add(0xA0, head)
+        a3 += 32
+    return ids
 
 
 def build(src):
     if hashlib.sha1(src).hexdigest() != SHA1:
         raise SystemExit("This is not the unheadered Japan/USA ROM of Super Metroid.")
     rom = Rom(src)
-    level, gfx, table, bgmap, view = draw_room(rom)
+    rooms = {r.name: r for r in (f() for f in room.ROOMS)}
+    common = lz.decompress(src, pc(0xC2, 0xAD7C))       # colours of the common blocks and the status bar stay
 
-    # tileset: colours of the common blocks and the status bar stay, the rest is ours
-    off = pc(0xC2, 0xAD7C)
-    pal = bytearray(lz.decompress(src, off))
-    pal[FG_PAL * 32:FG_PAL * 32 + 32] = art.bgr15(art.ICE)
-    pal[BG_PAL * 32:BG_PAL * 32 + 32] = art.bgr15(art.ROCK)
-    at = {k: long(0xE0, rom.add(0xE0, lz.compress(v))) for k, v in
-          dict(level=level, gfx=gfx, table=table, map=bgmap, pal=pal).items()}
-    ours = rom.add(0x8F, at["table"] + at["gfx"] + at["pal"])
-    tilesets = rom.add(0x8F, w(ours))
+    views, data, tilesets = {}, {}, []
+    for r in rooms.values():
+        level, gfx, table, bgmap, views[r.name] = draw_room(r)
+        pal = bytearray(common)
+        pal[FG_PAL * 32:FG_PAL * 32 + 32] = art.bgr15(art.LOOKS[r.look][1])
+        pal[BG_PAL * 32:BG_PAL * 32 + 32] = art.bgr15(art.LOOKS[r.look][3])
+        at = {k: rom.far(lz.compress(v)) for k, v in dict(level=level, gfx=gfx, table=table, map=bgmap, pal=pal).items()}
+        data[r.name] = at
+        tilesets.append(rom.add(0x8F, at["table"] + at["gfx"] + at["pal"]))
+    labels = assemble(rom, dict(OUR_TILESETS=rom.add(0x8F, w(*tilesets)), START_STATION=STATION, EQUIPMENT=EQUIPMENT))
+    kinds = add_enemies(rom, labels)
 
-    labels = assemble(rom, dict(OUR_TILESETS=tilesets, START_STATION=STATION, EQUIPMENT=EQUIPMENT))
-
-    # icicle: graphics, colours, enemy header
-    a3 = {"free": 0xF311 + 0x600}
-    sheet = art.sheet_4bpp(art.icicle())
-    rom.put(0xA3, a3["free"], sheet)
-    rom.put(0xA3, a3["free"] + len(sheet), art.bgr15(art.SPRITE))
-    head = bytearray(64)
-    for o, v in {0: len(sheet), 2: a3["free"] + len(sheet), 4: 10, 6: 15, 8: 5, 10: 14, 12: 0xA3, 14: 0x21,
-                 0x12: labels["icicle_init"], 0x14: 1, 0x18: labels["icicle_main"], 0x1A: 0x800A, 0x1C: 0x804C,
-                 0x1E: 0x8041, 0x30: 0x8023, 0x32: 0x802D, 0x36: a3["free"], 0x3A: 0xF206, 0x3C: 0xEC1C}.items():
-        head[o:o + 2] = w(v)
-    head[0x38], head[0x39] = 0xA3, 5
-    rom.free[0xA0] = (rom.free[0xA0] + 63) // 64 * 64
-    icicle = rom.add(0xA0, head)
-    enemies = rom.add(0xA1, b"".join(w(icicle, int(x * 16), int(y * 16) + 16, 0, 0x2800, 0, 0, 0)
-                                     for x, y in room.ICICLES) + b"\xff\xff\x00")
-    enemy_set = rom.add(0xB4, w(icicle, 1) + b"\xff\xff")
-
-    # the room itself
-    plms = rom.add(0x8F, b"".join(w(p, x | y << 8, 0x50 + i) for i, (x, y, p) in enumerate(room.ITEMS)) + w(0))
-    scrolls = rom.add(0x8F, bytes([2]) * (room.W // 16 * (room.H // 16)))
-    doors = rom.add(0x8F, w(0))
-    back = rom.add(0x8F, w(4) + at["map"] + w(0x4000) + w(2) + long(0x7E, 0x4000) + w(0x4800, 0x800)
-                   + w(2) + long(0x7E, 0x4800) + w(0x4C00, 0x800) + w(0))
-    fx = rom.add(0x83, w(0, -1, -1, 0) + bytes([0, room.FX, 2, room.FX_BLEND, 0, 0, 0, 0]))
-    head = bytes([0, 0, 0, 0, room.W // 16, room.H // 16, 0x70, 0xA0, 0]) + w(doors, 0xE5E6)
-    state = at["level"] + bytes([TILESET]) + bytes(room.MUSIC) + w(fx, enemies, enemy_set) + bytes([0x81, 0x41]) \
-        + w(scrolls, 0, 0, plms, back, 0x91D5)
-    here = rom.add(0x8F, head + state)
-    door = rom.add(0x83, w(here) + bytes([0, 0, 0, 0, 0, 1]) + w(0x8000, 0))
-    x, y = room.START
-    rom.put(0x80, 0xC4C5 + 14 * STATION,
-            w(here, door, 0, 0, 256, y * 16 + 16 - 24 - 256, x * 16 + 8 - 128))
-    print(f"room {here:04X}, {rom.free[0xE0] - 0x8000} bytes in bank E0")
-    return rom.d, view, labels
+    # rooms and doors point at each other: fix the places first
+    where, entry = {}, {}
+    for r in rooms.values():
+        r.door_list = rom.add(0x8F, bytes(2 * len(r.doors) or 2))
+        where[r.name] = rom.add(0x8F, bytes(9 + 2 + 2 + 26))
+    first_item = 0x50
+    for n, r in enumerate(rooms.values()):
+        doors = [rom.add(0x83, w(where[to]) + bytes([0, side == "left", 0x2E if side == "left" else 1, ty * 16 + 6, tx, ty])
+                         + w(0x8000, 0)) for to, side, _, tx, ty in r.doors]
+        rom.put(0x8F, r.door_list, w(*doors))
+        mobs = [(kinds[k], int(x * 16), int(y * 16), 0, ENEMIES[k][7], 0, *(tuple(p) + (0, 0))[:2]) for k, x, y, *p in r.enemies]
+        enemies = rom.add(0xA1, b"".join(w(*m) for m in mobs) + b"\xff\xff\x00")
+        used = list(dict.fromkeys(k for k, *_ in r.enemies))
+        enemy_set = rom.add(0xB4, b"".join(w(kinds[k], i + 1) for i, k in enumerate(used)) + b"\xff\xff")
+        plms = rom.add(0x8F, b"".join(w(p, x | y << 8, first_item + i) for i, (x, y, p) in enumerate(r.items)) + w(0))
+        first_item += len(r.items)
+        scrolls = rom.add(0x8F, bytes([2]) * (r.w * r.h))
+        back = rom.add(0x8F, w(4) + data[r.name]["map"] + w(0x4000) + w(2) + long(0x7E, 0x4000) + w(0x4800, 0x800)
+                       + w(2) + long(0x7E, 0x4800) + w(0x4C00, 0x800) + w(0))
+        fx = rom.add(0x83, w(0, -1, -1, 0) + bytes([0, 0, 2, 2, 0, 0, 0, 0]) if r.lava is None else
+                     w(0, r.lava, -1, 0) + bytes([0, 2, 2, 0x1E, 0x0B, 0, 0, 2]))
+        head = bytes([n, 0, *r.map, r.w, r.h, 0x70, 0xA0, 0]) + w(r.door_list, 0xE5E6)
+        state = data[r.name]["level"] + bytes([FIRST_TILESET + n, *r.music]) + w(fx, enemies, enemy_set) \
+            + bytes(r.scroll) + w(scrolls, 0, 0, plms, back, 0x91D5)
+        rom.put(0x8F, where[r.name], head + state)
+    name, x, y = room.START
+    door = rom.add(0x83, w(where[name]) + bytes([0, 0, 0, 0, x // 16, y // 16]) + w(0x8000, 0))
+    rom.put(0x80, 0xC4C5 + 14 * STATION, w(where[name], door, 0, x // 16 * 256, y // 16 * 256,
+                                         y % 16 * 16 + 16 - 24, x % 16 * 16 + 8 - 128))
+    labels.update({f"room_{k}": v for k, v in where.items()})
+    return rom.d, views, labels
 
 
 def ips(old, new):
@@ -253,8 +283,9 @@ if __name__ == "__main__":
     src = open(sys.argv[1], "rb").read()
     dst = sys.argv[2]
     os.makedirs(dst, exist_ok=True)
-    new, view, labels = build(src)
+    new, views, labels = build(src)
     open(f"{dst}/sr388.sfc", "wb").write(new)
     open(f"{dst}/sr388.ips", "wb").write(ips(src, new))
-    Image.fromarray(view.astype(np.uint8)).save(f"{dst}/room.png")
+    for name, view in views.items():
+        Image.fromarray(view.astype(np.uint8)).save(f"{dst}/{name}.png")
     open(f"{dst}/labels.txt", "w").write("".join(f"{v:04X} {k}\n" for k, v in sorted(labels.items(), key=lambda t: t[1])))

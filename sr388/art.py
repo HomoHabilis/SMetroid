@@ -14,6 +14,14 @@ ROCK = rgb("000000", "080a10", "0e1118", "161a22", "1f252c", "2a3338", "364347",
            "6a7f7f", "788e8d", "879d9b", "97adaa", "a9bfbb", "121820")
 SPRITE = rgb("000000", "0a1218", "1d3540", "34606c", "528892", "7ab2b7", "a6d6d6", "d2f2ee", "ffffff", "4a5c64",
              "8aa0a4", "2a4450", "c0e4e4", "e8fcf8", "68999f", "101820")
+STONE = rgb("000000", "030102", "0c0304", "180708", "260c0b", "38130e", "4c1b12", "632617", "7c331d", "964325",
+            "b0572f", "c66d3d", "da8850", "eba66c", "1a0a10", "f6c890")
+GLOW = rgb("000000", "020102", "160404", "2a0705", "400c06", "571307", "6f1c08", "88280a", "a0370d", "b84812",
+           "cb5b18", "da7020", "02040f", "050920", "090f30", "0c0608")
+PLANT = rgb("000000", "160c04", "2c2408", "5a5a10", "8c8418", "bcb028", "ece468", "701008", "c82018", "ffb0a0", "f08020",
+            "f8d060", "304010", "482008", "a09830", "fffff0")
+FIRE = rgb("000000", "601008", "902008", "c03808", "e05810", "f88020", "ffa838", "ffd060", "fff0a0", "ffffff", "401008",
+           "200804", "b04818", "d87828", "ffc050", "ffe890")
 BAYER = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + .5) / 16 - .5
 
 
@@ -142,6 +150,62 @@ def paint(rows, legend):
     return np.array([[legend[c] for c in r] for r in rows], np.uint8)
 
 
+def pebbles(p, n, seed, radius):
+    """Rounded stones on a p x p pattern: brightness 0..1 and distance from each stone's middle."""
+    rng = np.random.default_rng(seed)
+    c = p / n
+    pts = [((i + .5 + rng.uniform(-.3, .3)) * c, (j + .5 + rng.uniform(-.3, .3)) * c, rng.uniform(.8, 1.15))
+           for i in range(n) for j in range(n)]
+    y, x = np.mgrid[:p, :p] + .5
+    best, light = np.full((p, p), 9.), np.zeros((p, p))
+    for px, py, size in pts:
+        dx, dy = (x - px + p / 2) % p - p / 2, (y - py + p / 2) % p - p / 2
+        r = np.hypot(dx, dy) / (radius * size)
+        l = np.clip(.62 - .42 * dx / radius - .52 * dy / radius - .3 * r, 0, 1)
+        near = r < best
+        best, light = np.where(near, r, best), np.where(near, l, light)
+    return light, best
+
+
+def rock(mask):
+    """The foreground of the lava cave: a crust of round stones around black rock."""
+    h, w = mask.shape
+    big = mask
+    d = np.minimum.reduce([run_length(big, 64), run_length(big[::-1], 64)[::-1],
+                           run_length(big.T, 64).T, run_length(big.T[::-1], 64)[::-1].T])
+    P = 32
+    light, dist = (tiled(a, h, w) for a in pebbles(P, 4, 12, 5.4))
+    n = tiled(fractal(P, P, 4, 4, 14), h, w)
+    depth = d - 5 * (n - .5)
+    v = np.clip(light * 1.15, 0, 1) * np.clip(1.25 - depth / 13, 0, 1)
+    v = np.where(dist > .95, v * .35, v)
+    out = dither(v, 1, 13, .5)
+    out = np.where((d <= 2) & (dist > 1.0), 0, out)          # gaps between stones make the outline bumpy
+    return np.where(mask, out, 0).astype(np.uint8)
+
+
+def glow():
+    """The background of the lava cave: firelight from below, night blue above, dark peaks between."""
+    w, h = 512, 256
+    x, y = np.arange(w), np.arange(h)[:, None]
+    smoke = tiled(fractal(128, 128, 2, 3, 61, 3), h, w)
+    # the lowest rows continue into the first ones out of sight, behind the status bar
+    heat = np.clip((y - 70) / 165., 0, 1) ** 1.25 * (.72 + .56 * smoke)
+    warm = dither(np.clip(heat, 0, 1), 1, 11, .9)
+    blue = dither(np.clip((smoke - .42) * 2.4, 0, 1), 12, 14, 1.0)
+    sky = (heat + .22 * (smoke - .5)) < .07
+    out = np.where(sky, np.where(smoke > .5, blue, 1), warm)
+
+    def ridge(cells, seed, base, tall):
+        n = fractal(w, 1, cells, 1, seed, 5)[0]
+        return base - tall * np.abs(n - .5) * 2.6
+    far = y > ridge(5, 71, 226, 150)
+    near = y > ridge(4, 82, 246, 120)
+    out = np.where(far, np.where(out >= 12, 1, np.maximum(1, np.minimum(out, 12) * 5 // 11)), out)
+    out = np.where(near, 1, out)
+    return out.astype(np.uint8)
+
+
 def arm():
     """Samus's left forearm and hand reaching up to a ledge on the left. Colours of her own palette."""
     rows = ["................",
@@ -195,6 +259,46 @@ def icicle():
     return sheet
 
 
+def plant():
+    """A wall plant with a red eye, looking right: shut and open, 16 x 16 each."""
+    sheet = np.zeros((16, 32), np.uint8)
+    for i, gape in enumerate((1, 4)):
+        im = Image.new("P", (16, 16))
+        d = ImageDraw.Draw(im)
+        d.polygon([(0, 15), (1, 9), (4, 10), (7, 15)], fill=3, outline=1)             # leaves at the wall
+        d.polygon([(0, 0), (1, 6), (4, 5), (5, 0)], fill=3, outline=1)
+        d.line([(2, 14), (3, 11)], fill=5)
+        d.line([(1, 1), (2, 4)], fill=5)
+        d.polygon([(2, 7), (6, 7 + gape // 2), (15, 7 + gape), (9, 11 + gape // 2), (4, 12)], fill=4, outline=1)   # lower beak
+        d.polygon([(2, 8), (3, 3), (8, 2), (15, 7 - gape), (7, 8 - gape // 2)], fill=5, outline=1)                 # upper beak
+        d.line([(8, 3), (13, 6 - gape // 2)], fill=6)
+        d.ellipse([3, 3, 8, 8], fill=8, outline=1)
+        d.point([(5, 4), (6, 4), (5, 5)], fill=9)
+        if gape > 2:
+            d.line([(8, 8), (11, 8)], fill=10)
+        sheet[:, i * 16:i * 16 + 16] = np.array(im)
+    return np.pad(sheet, ((0, 0), (0, 96)))
+
+
+def fire():
+    """Two frames of a flying flame, 32 x 16 each, and three of it bursting. Flies right."""
+    sheet = np.zeros((16, 128), np.uint8)
+    y, x = np.mgrid[:16, :32] + .5
+    for i in range(2):
+        n = fractal(32, 16, 8, 4, 90 + i, 2)
+        u = (x - 23) / np.where(x > 23, 8, 23)
+        half = np.where(x > 23, 7, 7 * (1 - np.abs(u) ** 1.3) + .5)
+        r = np.hypot(u, (y - 8) / half)
+        v = 1.08 - r + .55 * (n - .5)
+        sheet[:, i * 32:i * 32 + 32] = np.where(v > .08, np.clip((v * 10).astype(int) + 1, 1, 9), 0)
+    y, x = np.mgrid[:16, :16] + .5
+    for i, (a, b) in enumerate(((0, 6), (2, 7.5), (5, 8))):
+        n = fractal(16, 16, 4, 4, 95 + i, 2)
+        r = np.hypot(x - 8, y - 8) + 4 * (n - .5)
+        sheet[:, 64 + i * 16:80 + i * 16] = np.where((r < b) & (r >= a), np.clip(9 - (r * 1.1).astype(int) - i, 1, 9), 0)
+    return sheet
+
+
 def to_4bpp(tile):
     b = bytearray(32)
     for y in range(8):
@@ -212,3 +316,7 @@ def sheet_4bpp(a):
 
 def bgr15(pal):
     return b"".join(int((int(r) >> 3) | (int(g) >> 3) << 5 | (int(b) >> 3) << 10).to_bytes(2, "little") for r, g, b in pal)
+
+
+# look: (foreground, its colours, background, its colours)
+LOOKS = {"ice": (ice, ICE, cave, ROCK), "lava": (rock, STONE, glow, GLOW)}

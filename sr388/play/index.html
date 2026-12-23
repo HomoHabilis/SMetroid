@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,viewport-fit=cover">
-<title>Ice cave test room</title>
-<meta name="claude:search" content="A playable test room for a Super Metroid hack: an ice cave with falling icicles and a new move, hanging from ledges. The player opens their own Japan/USA ROM, the page patches it and runs it in a SNES emulator with touch buttons or a keyboard. Cold teal page with the game screen above a drawn game pad.">
+<title>SR388 test rooms</title>
+<meta name="claude:search" content="Two playable test rooms for a Super Metroid hack: an ice cave and a lava cave, with two new moves, hanging from ledges and a ball that clings to walls and ceilings. The player opens their own Japan/USA ROM, the page patches it and runs it in a SNES emulator with touch buttons or a keyboard. Cold teal page with the game screen above a drawn game pad.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@400;600&family=Saira+Condensed:wght@600&display=swap">
 <style>
 :root{color-scheme:dark;--bg:#16444d;--deep:#0a2329;--panel:#1f5964;--line:#4b8d97;--ink:#f1fffd;--soft:#b5dcdc;--hot:#f0523d;--hotink:#1c0502}
@@ -40,7 +40,7 @@ label.pick{display:grid;place-items:center;background:var(--hot);color:var(--hot
 #acts span{position:absolute;width:37%;height:37%;border-radius:50%;font-size:15px;min-height:0}
 #acts [data-b="6"]{left:31.5%;top:0}#acts [data-b="7"]{right:0;top:31.5%}#acts [data-b="15"]{left:31.5%;bottom:0}#acts [data-b="14"]{left:0;top:31.5%}
 #how{padding:36px 16px 56px}#how>div{max-width:760px;margin:auto}
-dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;margin:0}dt{font-weight:600}dd{margin:0}
+h2.next{margin-top:36px}dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;margin:0}dt{font-weight:600}dd{margin:0}
 #how p{max-width:66ch;color:var(--soft);margin:22px 0 0}
 @media(orientation:landscape) and (max-height:560px){
 #play{max-width:none;display:grid;grid-template-columns:minmax(120px,1fr) auto minmax(120px,1fr);gap:12px;align-items:center}
@@ -52,7 +52,7 @@ dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;margin:0}
 </head>
 <body>
 <section id="stage">
-  <div id="top"><h1>Ice cave test room</h1><div><button id="again" disabled>Start over</button><button id="full" disabled>Full screen</button></div></div>
+  <div id="top"><h1>SR388 test rooms</h1><div><button id="again" disabled>Start over</button><button id="full" disabled>Full screen</button></div></div>
   <div id="play">
     <div id="screen">
       <canvas id="tv" width="256" height="224" aria-label="Game screen"></canvas>
@@ -77,9 +77,16 @@ dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;margin:0}
     <dt>Leap</dt><dd>Hold away from the ledge and press Jump.</dd>
     <dt>Let go</dt><dd>Press down.</dd>
   </dl>
-  <p>There is an energy tank at the top right and a missile pack at the bottom right. The room has no exit. Icicles shake before they drop, and you can shoot them.</p>
+  <h2 class="next">Roll on walls and ceilings</h2>
+  <dl>
+    <dt>Curl up</dt><dd>Press down twice.</dd>
+    <dt>Cling</dt><dd>Hold either aim button. The ball sticks to whatever it touches.</dd>
+    <dt>Roll</dt><dd>Hold a direction. Keep holding it to go on up the wall, along the ceiling and round corners.</dd>
+    <dt>Drop</dt><dd>Release the aim button, or press Jump.</dd>
+  </dl>
+  <p>The ice cave's exit is at the bottom right and leads to the lava cave. Each cave holds an energy tank and a missile pack. You can shoot the icicles and the plants, but not the fireballs.</p>
   <p>Keyboard: arrows, X jump, Z dash, S shoot, A cancel, Q aim down, W aim up, Shift missiles, Enter start.</p>
-  <p>A tribute to Metroid: SR388, the cancelled fan game by Von Richter and team. The art and the code of this room are new and use none of their files. The page runs the snes9x emulator.</p>
+  <p>A tribute to Metroid: SR388, the cancelled fan game by Von Richter and team. The art and the code of these rooms are new and use none of their files. The page runs the snes9x emulator.</p>
 </div></section>
 <script src="core.js"></script>
 <script>
@@ -121,7 +128,7 @@ async function check(rom) {
   if (rom[0] === 0x50 && rom[1] === 0x4b) rom = await unzip(rom) || rom;
   if (rom.length === SIZE + 512) rom = rom.slice(512);
   const sum = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", rom)), b => b.toString(16).padStart(2, "0")).join("");
-  if (sum !== SHA1) throw new Error("This is another game or version. The room needs the unmodified Japan/USA ROM.");
+  if (sum !== SHA1) throw new Error("This is another game or version. The rooms need the unmodified Japan/USA ROM.");
   return rom;
 }
 
@@ -156,7 +163,7 @@ async function boot(rom) {
   say("Starting the console");
   const [wasm, ips] = await Promise.all([data("core.txt"), data("patch.txt")]);
   const c = await Core.open(await unpack(wasm, "deflate"), patch(rom, ips));
-  // press Start through the menus until the room is there
+  // press Start through the menus until the first room is there
   for (let f = 0; c.u16(0x998) !== 8; f++) {
     if (f > 4000) throw new Error("The game did not start.");
     one[0] = f > 200 && f % 40 < 4 ? START : 0;
