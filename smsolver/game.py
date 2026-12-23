@@ -287,6 +287,8 @@ class Game(Emu):
         for way, path, solid in sorted(options, key=lambda o: -len(o[1]))[:tries]:
             if time.time() - began > 2 * seconds:
                 break
+            if any(self.in_lane(path)):
+                self.clear_lane(path, weapons)
             for x, y in solid + path[:1]:
                 if (x, y) in solid and self.tiles()[0][y, x] in (0, 1):
                     continue  # gone together with another one
@@ -306,12 +308,37 @@ class Game(Emu):
             del self.inputs[n:]
         return r
 
+    def in_lane(self, path):
+        """Numbers of the enemies that can be killed and would get in the way of a run along the path."""
+        rows = dict(path)
+        for k in range(32):
+            at = 0xF78 + 64 * k
+            x, y = self.s16(at + 2) >> 4, self.s16(at + 6)
+            if self.u16(at) and 0 < self.u16(at + 0x14) < 1000 and not self.u16(at + 14) & 0x400 and x in rows and abs(16 * rows[x] - 8 - y) < 40:
+                yield k + 1
+
+    def clear_lane(self, path, weapons, tries=5):
+        """Kill what would stop a run along the path, as far as that is quickly done."""
+        w = self.u16(0x7A5)
+        for _ in range(tries):
+            foes = list(self.in_lane(path))
+            if not foes:
+                break
+            x, y = min(((self.s16(0xF3A + 64 * k), self.s16(0xF3E + 64 * k)) for k in foes), key=lambda p: abs(p[0] - self.x))
+            r = self.run_search("kills", self.u16(0xE50) + 1, kill=1, targets=[(y >> 4) * w + (x >> 4)], seconds=4, solutions=4, extra=0.5,
+                                weapons=weapons & 3, acts=dict(fight=3, shoot=3))
+            if self.verbose:
+                print("      clearing the runway of", len(foes), describe(r), flush=True)
+            if not r.found:
+                break
+
     def long_jump(self, way, path, goal, *a, seconds=20, **kw):
         """Run down a runway and jump off at different places; search on from each jump."""
         start, n = self.save(), len(self.inputs)
         run, room, tries = 0x8000 | (0x100 if way > 0 else 0x200), self.room, []
         spots = [x for x, _ in path[len(path) // 3:]]
-        for take_off in [path[-1][0] + 2 * way] + spots[::-max(2, len(spots) // 12)][::-1]:
+        far = [path[-1][0] + 2 * way]
+        for take_off, hold in [(x, 250) for x in far + spots[::-max(2, len(spots) // 12)][::-1]] + [(x, h) for x in far + spots[-1:-9:-4] for h in (12, 0)]:
             for k in range(600):
                 if self.gs != 8 or self.room != room or (self.x - 16 * take_off) * way >= 0:
                     break
@@ -322,7 +349,7 @@ class Game(Emu):
             for t in range(250):  # until she lands or bumps into something
                 if self.gs != 8 or self.room != room or t > 5 and (not self.u16(0xB2E) and not self.u16(0xB2C) or not self.u16(0xB42)):
                     break
-                self.play(run | (0x80 if self.u16(0xB36) != 2 else 0))
+                self.play(run | (0x80 if t < hold and self.u16(0xB36) != 2 else 0))
             if self.gs == 8 and self.room == room:
                 state, m = self.save(), len(self.inputs)
                 r = self.run_search(goal, *a, seconds=1.0, extra=0.3, **kw)
