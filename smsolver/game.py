@@ -2,6 +2,7 @@
 import ctypes as C
 import json
 import os
+import time
 
 import numpy as np
 
@@ -50,7 +51,8 @@ class Game(Emu):
 
     def checkpoint(self, path):
         with open(path, "wb") as f:
-            np.savez_compressed(f, state=np.frombuffer(self.freeze(), np.uint8), inputs=np.array(self.inputs, np.uint16))
+            np.savez_compressed(f, state=np.frombuffer(self.freeze(), np.uint8), inputs=np.array(self.inputs, np.uint16),
+                                wram=self.ram.copy())
 
     def restore(self, path):
         z = np.load(path)
@@ -124,7 +126,18 @@ class Game(Emu):
         middle = np.mean([int(t) % w for t in kw["targets"]])
         ways = [r for r in self.runways() if (middle - r[2][-1][0]) * r[1] > 0]
         r = Result()
-        for _, way, path, solid in ways[:tries]:
+        t, bts = self.tiles()
+        fast = (t == 0xB) & ((bts & 0xF) >= 0xE)
+        options = []
+        for length, way, path, solid in ways:  # blocks that need the boost cut off the first part of a runway
+            cuts = [0] + [k + 1 for k in range(length - 1) for x, y in [path[k]] if fast[y - 2:y + 1, x].any()
+                          and not fast[path[k + 1][1] - 2:path[k + 1][1] + 1, path[k + 1][0]].any()]
+            options += [(way, path[k:], [b for b in solid if (b[0] - path[k][0]) * way >= 0])
+                        for k in cuts if length - k >= 16]
+        began = time.time()
+        for way, path, solid in sorted(options, key=lambda o: -len(o[1]))[:tries]:
+            if time.time() - began > 2 * seconds:
+                break
             for x, y in solid + path[:1]:
                 if (x, y) in solid and self.tiles()[0][y, x] in (0, 1):
                     continue  # gone together with another one
@@ -132,6 +145,8 @@ class Game(Emu):
                 box = (x - 1, y - 2, x + 2, y + 1) if last else (x - 1, y - 1, x + 2, y + 2)
                 r = self.attempts("region", int(last), rect=[16 * v for v in box], targets=[y * w + x], seconds=seconds / 2,
                                   tries=2, weapons=weapons, w_ammo=10.0, acts=dict(weapon=1.5, shoot=4))
+                if self.verbose:
+                    print("      runway", path[0], path[-1], "at", (x, y), describe(r), flush=True)
                 if not r.found:
                     break
             if r.found:
@@ -147,11 +162,14 @@ class Game(Emu):
         start, n = self.save(), len(self.inputs)
         run, room, tries = 0x8000 | (0x100 if way > 0 else 0x200), self.room, []
         spots = [x for x, _ in path[len(path) // 3:]]
-        for take_off in spots[::-max(2, len(spots) // 12)][::-1]:
-            for _ in range(600):
+        for take_off in [path[-1][0] + 2 * way] + spots[::-max(2, len(spots) // 12)][::-1]:
+            for k in range(600):
                 if self.gs != 8 or self.room != room or (self.x - 16 * take_off) * way >= 0:
                     break
+                was = self.x
                 self.play(run)
+                if self.x == was and k > 30:
+                    break  # stopped by something
             for t in range(250):  # until she lands or bumps into something
                 if self.gs != 8 or self.room != room or t > 5 and (not self.u16(0xB2E) and not self.u16(0xB2C) or not self.u16(0xB42)):
                     break

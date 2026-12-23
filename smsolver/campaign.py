@@ -382,9 +382,16 @@ class Campaign:
             return False
         hp = g.hp
         fails = w.penalty.get((room.ptr, None, node), 0) // 1000
-        r = g.goto_door(node[1], seconds=seconds, tries=3 + (fails > 0), first=3 * (fails > 0), **kw)
-        if not r.found and g.items & 0x2000 and not room.doors[idx].elevator:
-            r = g.goto_door(node[1], by=g.run_up, seconds=seconds, **dict(kw, weapons=kw["weapons"] | self.weapons(False, True)))
+        walk = lambda: g.goto_door(node[1], seconds=seconds, tries=3 + (fails > 0), first=3 * (fails > 0), **kw)
+        run = lambda: g.goto_door(node[1], by=g.run_up, seconds=seconds, **dict(kw, weapons=kw["weapons"] | self.weapons(False, True)))
+        ways = [walk]
+        if g.items & 0x2000 and not room.doors[idx].elevator:
+            t, bts = g.tiles()  # blocks in the way that only a boosted run breaks?
+            ways = [run, walk] if ((t == 0xB) & ((bts & 0xF) >= 0xE)).any() else [walk, run]
+        for way in ways:
+            r = way()
+            if r.found:
+                break
         self.say(f"  {room.ptr:04X} -> {w.rom.door(node[1]).dest:04X}", describe(r), f"hp={g.hp}")
         k = (room.ptr, prev, node)
         if not r.found:
@@ -476,9 +483,12 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     g = Game()
     g.seed = a.seed * 1000
-    g.restore(a.start)
+    if a.start:
+        g.restore(a.start)
+    else:
+        g.boot()
     c = Campaign(g, a.out)
-    learned = a.start.replace(".npz", ".learned")
+    learned = (a.start or "").replace(".npz", ".learned")
     if os.path.exists(learned):
         c.w.penalty, c.hopeless, c.w.opened = (*ast.literal_eval(open(learned).read()), {})[:3]
     c.run(a.time)
