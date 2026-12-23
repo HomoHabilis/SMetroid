@@ -187,7 +187,9 @@ int tile_cost(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const C
     case 0: case 1: case 3: case 4: case 6: case 7: case 9: return 1;
     case 2: return 6;
     case 5: case 0xd: return 1;
-    case 0xb: return bts >= 0xe && bts <= 0xf ? (speed ? 20 : 200) : bts < 8 ? 3 : 200;
+    case 0xb:
+      if (bts == 0x45) return 2;  // an item: gone at a touch
+      return bts >= 0xe && bts <= 0xf ? (speed ? 20 : 200) : bts < 8 ? 3 : 200;
     case 0xc:
       if (bts < 8) return 3;
       if (bts < 0xa) return cap.pbs ? 8 : 200;
