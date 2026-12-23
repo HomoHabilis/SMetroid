@@ -308,6 +308,26 @@ class Campaign:
         mask = kw.get("weapons", 0) | self.weapons(sup, pb)
         return dict(kw, weapons=mask, w_ammo=min(kw.get("w_ammo", 4.0), 10.0), acts=dict(kw.get("acts", {}), weapon=1.5, shoot=4))
 
+    def sit_in_hand(self, seconds):
+        """Some statues hold out a hand; once Samus lies in it as a ball they carry her on and open the way."""
+        g = self.g
+        t, bts = g.tiles()
+        hands = np.argwhere((t == 0xB) & (bts == 0x80))
+        if not len(hands) or not g.items & 4:
+            return False
+        y, x = (int(v) for v in hands[0])
+        r = g.attempts("region", 3, rect=[16 * x - 8, 16 * y - 24, 16 * x + 24, 16 * y + 8], targets=[(y - 1) * t.shape[1] + x],
+                       seconds=seconds, weapons=self.weapons(), acts=dict(morph=2))
+        self.say(f"  HAND in {g.room:04X} at {x},{y}", describe(r))
+        if r.found:
+            still, last = 0, None
+            while still < 60 and g.gs == 8:  # until she lies still again
+                g.play(0, 10)
+                still, last = still + 1 if (g.x, g.y) == last else 0, (g.x, g.y)
+            self.say("   ", g.info())
+            self.save("carried")
+        return bool(r.found)
+
     def step_door(self, node, prev, seconds):
         g, w = self.g, self.w
         w.note_openings()
@@ -386,6 +406,9 @@ class Campaign:
                 came = ("at",)
                 best = self.w.explore()
                 c = self.choose(best)
+            if not c and self.sit_in_hand(seconds):
+                came = ("at",)
+                continue
             if not c:
                 self.say("nothing reachable", g.info())
                 return

@@ -476,8 +476,8 @@ Status status() {
   if (P.goal == G_REGION) {
     int x = s16(0xaf6), y = s16(0xafa);
     if (x >= P.rect[0] && x < P.rect[2] && y >= P.rect[1] && y < P.rect[3] &&
-        (P.goal_arg == 0 || (P.goal_arg == 1 && u8(0xa1f) == 0 && !u16(0xb42) && !u16(0xb2e)) ||
-         (P.goal_arg == 2 && (u16(0xa1c) == 0x89 || u16(0xa1c) == 0x8a)))) return WON;  // 1: standing still, 2: pushing a wall
+        (P.goal_arg == 0 || (P.goal_arg == 3 && u8(0xa1f) == 4 && !u16(0xb2e)) || (P.goal_arg == 1 && u8(0xa1f) == 0 && !u16(0xb42) && !u16(0xb2e)) ||
+         (P.goal_arg == 2 && (u16(0xa1c) == 0x89 || u16(0xa1c) == 0x8a)))) return WON;  // 1: standing still, 2: pushing a wall, 3: rolled up on the floor
   }
   return RUNNING;
 }
