@@ -52,6 +52,7 @@ slide_try:
 @ice:   lda move_type
         and #$00FF
         tax
+        jsl $B30000 + settle
         lda sliding
         beq :+
         jmp @active
@@ -379,6 +380,20 @@ chips:  ldy #.loword(CHIP_TILES)
 
 ; These two only count, so they live where there is room.
 .segment "BANKB3"
+
+; Braking undoes a turn. The game must not take that turn for the pose before this one, or
+; the next turn finds no picture for it and she freezes. X is the kind of movement, and is kept.
+settle: cpx #14
+        beq :+
+        lda $0A23
+        and #$00FF
+        cmp #14
+        bne :+
+        lda pose
+        sta $0A20
+        lda facing
+        sta $0A22
+:       rtl
 slide_turn:                     ; carry: draw the stance
         lda glide               ; go one step towards the stance for this moment
         cmp #STANCE

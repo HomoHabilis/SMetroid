@@ -17,6 +17,7 @@ No ROM, savestate or other data from the game is in this repository. You need yo
 | `smsolver/game.py` | One running game: state, inputs so far, searches, runways for boosted jumps, weak spots of bosses. |
 | `smsolver/campaign.py` | Decides where to go next: items, ammunition, bosses, detours after something failed. |
 | `smsolver/verify.py` | Replays the buttons of a run from power-on on an unmodified core and compares the console's memory. |
+| `grader/` | Checks a hack: reachable items, freezes, slowdown, and graphics measured against the original game. |
 | `player/` | A web page that plays a run in real time, with speed control and jumps between rooms. The viewer opens their own ROM. |
 
 ## Use
