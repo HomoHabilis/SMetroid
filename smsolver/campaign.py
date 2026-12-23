@@ -460,13 +460,32 @@ class Campaign:
         if not self.fight(bit, slot):
             self.hopeless[node] = self.hopeless.get(node, 0) + 5000
             return False
-        for _ in range(200):
-            if g.boss_bits(bit >> 8) & bit & 0xFF:
-                break
-            g.play(0, 10)
+        self.outlast(bit, room.w * 256)
         g.settle()
-        self.save(f"boss{room.ptr:04X}")
+        if g.hp:
+            self.save(f"boss{room.ptr:04X}")
         return bool(g.boss_bits(bit >> 8) & bit & 0xFF)
+
+    def outlast(self, bit, width):
+        """A boss without health may still rage for a while. Wait for its end, or hop about if waiting
+        costs health, in the part of the room where that costs least."""
+        g = self.g
+        start, n, best = g.save(), len(g.inputs), None
+        for at in (None, 0.5, 0.35, 0.65, 0.2, 0.8):
+            g.load(start)
+            del g.inputs[n:]
+            hp, over = g.hp, False
+            for i in range(400):
+                over = bool(g.boss_bits(bit >> 8) & bit & 0xFF)
+                if over or not g.hp or g.gs not in (8, 0xC, 0x1B):
+                    break
+                g.play(0 if at is None else (LEFT if g.x > at * width else RIGHT) | (A if i % 12 < 8 else 0), 5)
+            if best is None or (over, g.hp) > best[0]:
+                best = (over, g.hp), g.save(), g.inputs[n:]
+            if over and g.hp > 0.8 * hp:
+                break
+        g.load(best[1])
+        g.inputs[n:] = best[2]
 
     def ammo_way(self, tiles, kw):
         """Allow supers or power bombs if the way to the tiles needs them. None: out of them, plan again."""
