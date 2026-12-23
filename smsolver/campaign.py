@@ -599,6 +599,13 @@ class Campaign:
                     w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
                     return False
             kw = dict(kw, kill=1, acts=dict(fight=4))
+        elif plm and w.grey(plm) and plm.arg >> 10 & 31 == w.STATUES:
+            for _ in range(12):
+                if g.goto_door(node[1], seconds=2, tries=1, weapons=1).found:
+                    return True
+                g.play(0, 240)
+            w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
+            return False
         elif plm and not w.grey(plm):
             if lock == 500:
                 if self.stock((0,) + w.key_cost(plm)):

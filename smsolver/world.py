@@ -47,6 +47,7 @@ def decompress(d, o):
 class World:
     KILL = 61  # lock_cost of a door that opens once the room's enemies are dead
     HEAT = 12  # how much longer a tile of way feels in a hot room
+    STATUES = 5  # kind of grey door that opens once the statues have done their show
     WET = 12 # ... and under water without the Gravity Suit
     BOSS = 400  # ... once the boss in this room is dead
 
@@ -220,6 +221,8 @@ class World:
             kind = p.arg >> 10 & 31
             if kind == 3:
                 return self.KILL
+            if kind == self.STATUES:
+                return 1  # a while after Samus came in
             if kind < 3 and g.boss_bits(room.area) >> kind & 1:
                 return 0
             return self.BOSS if self.boss(room) else None
