@@ -36,7 +36,7 @@ def TT():
 def run(inp,outp):
     t0=time.time(); ds=[d for x in pickle.load(open(inp,'rb')) for d in x['demos']]
     ds.sort(key=lambda d:(d['visit'],d['m'],bytes(np.array(d['pre'],np.uint16))))
-    with Pool(4,initializer=fresh) as p: rs=sum(p.imap_unordered(one,[ds[i:i+20] for i in range(0,len(ds),20)]),[])
+    with Pool(NP,initializer=fresh) as p: rs=sum(p.imap_unordered(one,[ds[i:i+20] for i in range(0,len(ds),20)]),[])
     bad=sum(isinstance(r,str) for r in rs); rs=[r for r in rs if not isinstance(r,str)]
     np.savez(outp,**{k:np.concatenate([r[k] for r in rs]) for k in rs[0]})
     print('feats',outp,'demos',len(rs),'of',len(ds),'not reproduced',bad,'samples',sum(len(r['act']) for r in rs),round(time.time()-t0),'s',flush=True)

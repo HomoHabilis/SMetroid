@@ -81,11 +81,11 @@ if __name__=='__main__':
             for t in order:
                 if time.time()-t0>=secs: return
                 k+=1; yield (t,0 if r.random()<.4 else r.randint(1,10**6),r.randint(1,10**6),6,2.5)
-    with Pool(4,initializer=fresh) as p:
+    with Pool(NP,initializer=fresh) as p:
         # feed lazily so the time limit holds
         import itertools; it=jobs(); pend=[]
         while True:
-            while len(pend)<8:
+            while len(pend)<2*NP:
                 j=next(it,None)
                 if j is None: break
                 pend.append(p.apply_async(job,(j,)))

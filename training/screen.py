@@ -33,7 +33,7 @@ if __name__=='__main__':
         k=(t['room'],t['door'])
         if per.get(k,0)<2 and per.get(t['room'],0)<6: per[k]=per.get(k,0)+1; per[t['room']]=per.get(t['room'],0)+1; keep.append(t)
     T=keep; print('kept',len(T),flush=True); out=[]
-    with Pool(4,initializer=fresh) as p:
+    with Pool(NP,initializer=fresh) as p:
         for o in p.imap_unordered(one,T,chunksize=1):
             out.append(o)
             if len(out)%40==0: pickle.dump(out,open(D+'tasks_raw.pkl','wb')); print(len(out),sum(t['found'] for t in out),round(time.time()-t0),flush=True)

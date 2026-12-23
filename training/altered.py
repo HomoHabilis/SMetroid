@@ -6,7 +6,7 @@ def solvable(a):
     return t['id'],m,bool(r.found),r.frames_out//4
 if __name__=='__main__':
     T=[t for t in pickle.load(open(D+'tasks.pkl','rb')) if t['split']=='test']
-    with Pool(4,initializer=fresh) as p: S=p.map(solvable,[(t,900000+t['id']) for t in T],chunksize=1)
+    with Pool(NP,initializer=fresh) as p: S=p.map(solvable,[(t,900000+t['id']) for t in T],chunksize=1)
     ok={i:(m,n) for i,m,f,n in S if f}; A=[dict(t,len=ok[t['id']][1]) for t in T if t['id'] in ok]; mut={i:m for i,(m,n) in ok.items()}
     print('altered crossings the search can still solve',len(A),'of',len(T),flush=True)
     for name,w in (('macros',None),('network',D+'w_hist.npy')):

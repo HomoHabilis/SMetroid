@@ -4,6 +4,7 @@ sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..'))
 import numpy as np
 from smsolver.policy import *
 D=os.path.join(os.environ['SM_DATA'],'')  # working folder: checkpoints/, visits, examples, weights; never in git
+NP=int(os.environ.get('SM_CORES') or os.cpu_count())  # emulators to run side by side
 _g=None;_V=None
 def G():
     global _g

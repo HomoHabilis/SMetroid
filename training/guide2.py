@@ -7,7 +7,7 @@ if __name__=='__main__':
     for i,t in enumerate(F): t['id']=1000+i
     print('failed before, never trained on:',len(F),'rooms',len({t['room'] for t in F}),flush=True)
     J=[(t,wf,s,k+1,lim) for k in range(reps) for t in F for s in shares]; t0=time.time()
-    with Pool(4,initializer=fresh) as p: R=p.map(one,J,chunksize=1)
+    with Pool(NP,initializer=fresh) as p: R=p.map(one,J,chunksize=1)
     pickle.dump(R,open(D+'guide2.pkl','wb'))
     for s in shares:
         q=[r for r in R if r[1]==s]; w={}

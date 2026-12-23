@@ -17,7 +17,7 @@ if __name__=='__main__':
     T=pickle.load(open(D+'tasks.pkl','rb')); te=[t for t in T if t['split']=='test']
     J=[(t,wf,s,k+1,lim) for k in range(reps) for t in te for s in shares]
     t0=time.time()
-    with Pool(4,initializer=fresh) as p: R=p.map(one,J,chunksize=1)
+    with Pool(NP,initializer=fresh) as p: R=p.map(one,J,chunksize=1)
     pickle.dump(R,open(D+'guide.pkl','wb'))
     for s in shares:
         q=[r for r in R if r[1]==s]; sec=np.array([r[4] if r[2] else lim for r in q])

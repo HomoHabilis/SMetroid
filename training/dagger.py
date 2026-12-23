@@ -37,9 +37,9 @@ if __name__=='__main__':
             o=T[:]; r.shuffle(o)
             for t in o: yield (t,0 if r.random()<.5 else r.randint(1,10**6),r.randint(1,10**6),wf,1.0 if r.random()<.5 else .6)
     it=jobs()
-    with Pool(4,initializer=fresh) as p:
+    with Pool(NP,initializer=fresh) as p:
         while True:
-            while len(pend)<8 and time.time()-t0<secs: pend.append(p.apply_async(job,(next(it),)))
+            while len(pend)<2*NP and time.time()-t0<secs: pend.append(p.apply_async(job,(next(it),)))
             if not pend: break
             dn=[q for q in pend if q.ready()]
             for q in dn: pend.remove(q); res.append(q.get())

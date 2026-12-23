@@ -2,6 +2,7 @@ import sys,os,glob,pickle,time
 sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..'))
 import numpy as np
 from multiprocessing import Pool
+NP=int(os.environ.get('SM_CORES') or os.cpu_count())
 CK=os.path.join(os.environ['SM_DATA'],'checkpoints','')
 run=np.load(CK+'ending.npz')['inputs']
 cks=sorted([(len(np.load(f)['inputs']),f) for f in glob.glob(CK+'*.npz')])
@@ -27,7 +28,7 @@ if __name__=='__main__':
     jobs=[(b[i][0],b[i][1],b[i+1][0]) for i in range(len(b)-1)]
     jobs.sort(key=lambda j:j[0]-j[2])
     t=time.time()
-    with Pool(4,maxtasksperchild=1) as p: r=p.map(seg,jobs,chunksize=1)
+    with Pool(NP,maxtasksperchild=1) as p: r=p.map(seg,jobs,chunksize=1)
     v=sorted(sum(r,[]),key=lambda v:v['frame'])
     pickle.dump(v,open(os.path.join(os.environ['SM_DATA'],'visits.pkl'),'wb'))
     print(time.time()-t,len(v),len({x['room'] for x in v}))

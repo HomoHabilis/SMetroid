@@ -71,7 +71,7 @@ if __name__=='__main__':
     ds=[d for d in ds if d['kind']!='branch' or r.random()<share]
     ds.sort(key=lambda d:(d['visit'],d['m'],bytes(np.array(d['pre'],np.uint16)))); ch=[ds[i:i+6] for i in range(0,len(ds),6)]; r.shuffle(ch)
     res=[]
-    with Pool(4,initializer=fresh) as p:
+    with Pool(NP,initializer=fresh) as p:
         for i,o in enumerate(p.imap_unordered(one,ch)):
             res+=o
             if time.time()-t0>1500: break
