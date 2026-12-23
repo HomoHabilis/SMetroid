@@ -1,0 +1,24 @@
+# SR388 tribute
+
+A Super Metroid hack inspired by *Metroid: SR388*, the cancelled PC fan game by Von Richter (ProjectLeaderGuy)
+and team. The graphics are drawn by `art.py` and the code is written from scratch: nothing of theirs is used,
+and no ROM is included. So far it is one test room, an ice cave, and a new game starts in it.
+
+`sr388.ips` is for the unheadered Japan/USA ROM (SHA-1 `da957f0d63d14cb441d215462904c4fa8519c613`).
+
+## New in the engine
+
+- **Ledge hanging** (`asm/hang.s`): Samus catches a ledge when she falls past its edge while holding towards it.
+  Up, down and away, or the aim buttons aim, and she can fire. Jump climbs, away + Jump leaps off, down lets go.
+- **Icicles** (`asm/icicle.s`): an enemy that shakes when Samus is below, falls, shatters and grows back.
+- **Own tilesets** (`asm/start.s`): tileset numbers from 29 on are read from a table of our own.
+
+## Build
+
+    apt install cc65 && pip install numpy pillow
+    python3 sr388/build.py ROM.sfc OUTDIR          # sr388.sfc, sr388.ips, room.png
+
+`room.py` holds the collision map, items and icicles. The tiles are drawn to fit whatever shape it describes.
+
+`play/` is a web page with touch buttons that patches and runs the player's own ROM. After `engine/build.sh` and
+`player/build.sh`, `play/pack.sh sr388/sr388.ips OUTDIR` collects its files.
