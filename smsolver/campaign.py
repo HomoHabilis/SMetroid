@@ -61,14 +61,15 @@ class Campaign:
                 continue
             opts.append((c - v, n))
             if v >= 4 * c:
-                near.append((c, n))
+                near.append((c * (0.4 if n[0] == "boss" else 1), n))
         return min(near) if near else min(opts) if opts else None
 
     def weapons(self, supers=False, pbs=False):
         """HUD items the search may select, as a bit mask (1: beam only). Rare ammunition only on request."""
         g = self.g
         m = 1 | 2 * bool(g.u16(0x9C6)) | 4 * bool(supers and g.u16(0x9CA)) | 8 * bool(pbs and g.u16(0x9CE))
-        m |= 16 * bool(g.items & 0x4000 and (g.tiles()[0] == 0xE).any())  # something to grapple
+        t, bts = g.tiles()
+        m |= 16 * bool(g.items & 0x4000 and ((t == 0xE) | (t == 0xA) & (bts == 3)).any())  # something to grapple
         return m
 
     AMOUNTS = (0x9C2, 0x9C6, 0x9CA, 0x9CE)  # health, missiles, supers, power bombs
@@ -216,9 +217,10 @@ class Campaign:
         g = self.g
         return any(g.u16(0xF78 + 64 * k) and g.u16(0xF8C + 64 * k) >= 700 for k in range(8))
 
-    def fight(self, bit, slot, limit=600):
+    def fight(self, bit, slot, limit=400):
         """Wear a boss down in stages. Each one keeps the cheapest of several ways to hurt it; a stage
-        that finds none rewinds the fight by one stage, then two, and so on."""
+        that finds none rewinds the fight by one stage, then two, and so on. Gives up after limit seconds
+        without progress."""
         g, t = self.g, time.time()
         at = 0xF8C + 64 * slot
         x = g.s16(at - 0x12)
@@ -226,7 +228,7 @@ class Campaign:
         push = away * x if g.u16(at) > 30000 else 0  # cannot be killed by shots, only driven back
         left = lambda: 2000 - away * g.s16(at - 0x12) + push if push else g.u16(at)
         total = 480 if push else left()
-        trail, fails, weak = [(g.save(), len(g.inputs))], 0, (0, 0, 0)
+        trail, fails, weak, lowest = [(g.save(), len(g.inputs))], 0, (0, 0, 0), left()
         while left() and not g.boss_bits(bit >> 8) & bit & 0xFF:
             if time.time() - t > limit:
                 g.load(trail[0][0])
@@ -242,12 +244,13 @@ class Campaign:
                 if seen[2] and (weak[2] in (0, 1, seen[2]) or fails):  # do not swap a part that works for another
                     weak = seen
                 trail.append((g.save(), len(g.inputs)))
-                fails = max(0, fails - 1)
+                if left() < lowest:
+                    lowest, fails, t = left(), 0, time.time()
             elif push and self.dying(bit):
                 return True
             else:
                 fails += 1
-                del trail[max(1, len(trail) - fails // 2):]
+                del trail[max(1, len(trail) - (fails + 1) // 2):]
                 g.load(trail[-1][0])
                 del g.inputs[trail[-1][1]:]
         return True
@@ -382,6 +385,8 @@ class Campaign:
             return False
         hp = g.hp
         fails = w.penalty.get((room.ptr, None, node), 0) // 1000
+        if fails:  # the way that needs no ammunition may be too hard: try the ones that do
+            kw = dict(kw, weapons=kw["weapons"] | self.weapons(True, True), w_ammo=min(kw["w_ammo"], 10.0))
         walk = lambda: g.goto_door(node[1], seconds=seconds, tries=3 + (fails > 0), first=3 * (fails > 0), **kw)
         run = lambda: g.goto_door(node[1], by=g.run_up, seconds=seconds, **dict(kw, weapons=kw["weapons"] | self.weapons(False, True)))
         ways = [walk]
@@ -455,7 +460,7 @@ class Campaign:
             fights = [r for n in path if n[0] == "door" and self.w.boss(r := self.w.rooms[self.w.rom.door(n[1]).dest])]
             if fights and len(path) < 5 and self.prepared < 3:
                 self.prepared += 1
-                n, ammo = len(g.inputs), self.w.boss_needs_ammo(fights[0])
+                n, ammo = len(g.inputs), self.w.boss_needs_ammo(fights[0]) or max(self.w.enemy_hp(self.w.state(fights[0]))) > 3000
                 self.stock((int(0.85 * g.u16(0x9C4)), 30 * ammo, 10 * ammo, 0))
                 if len(g.inputs) != n:
                     came = ("at",)

@@ -326,7 +326,7 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
 }
 
 const DistMap &dist_map(uint64_t th) {
-  Caps cap = {u16(0x9a4), u16(0x9ca), u16(0x9ce)};
+  Caps cap = {u16(0x9a4), P.weapon_mask & 4 ? u16(0x9ca) : 0, P.weapon_mask & 8 ? u16(0x9ce) : 0};
   uint64_t key = th ^ (uint64_t)(cap.items * 4 + (cap.supers > 0) * 2 + (cap.pbs > 0)) * 0x9E3779B97F4A7C15ull;
   auto it = dist_cache.find(key);
   if (it != dist_cache.end()) return it->second;
@@ -607,7 +607,7 @@ float drop_distance() {
 
 uint64_t cell_key(uint64_t th, int frames) {
   int x = s16(0xaf6), y = s16(0xafa), mt = u8(0xa1f);
-  int pose = mt == 4 || mt == 8 || mt == 0x11 ? 1 : mt == 3 || mt == 0x14 ? 2 : mt == 0x16 ? 3 : mt == 2 || mt == 6 ? 4 : 0;
+  int pose = mt == 4 || mt == 8 || mt == 0x11 ? 1 : mt == 3 || mt == 0x14 ? 2 : mt == 0x16 ? 3 : mt == 0x1a ? 5 : mt == 2 || mt == 6 ? 4 : 0;
   int vy = u16(0xb2e) ? (u16(0xb36) == 1 ? 1 : 2) : 0;
   int vx = u16(0xb42) + u16(0xb46);
   int vb = vx >= 6 ? 3 : vx >= 4 ? 2 : vx >= 2 ? 1 : 0;
@@ -695,6 +695,29 @@ bool near_enemy(int &dx, int &dy) {
 
 // Hanging from the grapple beam.
 bool hanging() { return u16(0x9d2) == 4 && u8(0xa1f) == 0x16; }
+
+// Carried off by a boss (Draygon does it).
+bool held() { return u8(0xa1f) == 0x1a; }
+
+// Block types the grapple beam catches on: grapple blocks and the sparking spikes left by broken turrets.
+bool catches(int b) { return W[0x10002 + 2 * b + 1] >> 4 == 0xe || (W[0x10002 + 2 * b + 1] >> 4 == 0xa && W[0x16402 + b] == 3); }
+
+// While held: the buttons to aim the grapple beam at something it catches on, or 0.
+int live_wire() {
+  int w = u16(0x7a5), h = u16(0x7a7), x = s16(0xaf6), y = s16(0xafa);
+  const int dirs[5][3] = {{-1, 0, LT}, {1, 0, RT}, {0, -1, UP}, {-1, -1, LT | R}, {1, -1, RT | R}};
+  for (auto &d : dirs) {
+    float step = d[0] && d[1] ? 5.6f : 8;
+    for (int k = 2; k < 18; k++) {
+      int tx = (int)(x + d[0] * step * k) >> 4, ty = (int)(y + d[1] * step * k) >> 4;
+      if (tx < 0 || tx >= w || ty < 0 || ty >= h) break;
+      int b = ty * w + tx, t = W[0x10002 + 2 * b + 1] >> 4;
+      if (catches(b)) return d[2];
+      if (t == 8 || t > 0xa) break;
+    }
+  }
+  return 0;
+}
 
 // Whether the grapple beam fired up (dir 0) or diagonally up (-1 left, 1 right) would catch on something.
 bool can_grapple(int dir) {
@@ -882,6 +905,7 @@ void make_plan(Plan &p) {
   int cc = u16(0xcd0), ex, ey, mt = u8(0xa1f);
   bool can = (u16(0x9a6) & 0x1000) && u16(0x9d2) == 0 && mt != 4 && mt != 8 && mt != 0x11;
   bool foe = can && near_enemy(ex, ey);
+  if (P.fight && (P.weapon_mask & 16) && held() && rng.chance(0.7f)) { p.add(SWING, 1); return; }
   if ((P.weapon_mask & 16) && !balled_up() && !hanging() && (can_grapple(-1) || can_grapple(0) || can_grapple(1)) && rng.chance(0.4f)) {
     p.add(SWING, 1);
     return;
@@ -1000,7 +1024,7 @@ float estimate(uint64_t th) {
   }
   if (P.fight) {
     float f = std::max(0.0f, (g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp);
-    h = P.w_boss * enemy_hp() + 60 * f + 25 * f * f * f - 0.6f * std::min(ammo(), 20.0f) + aim;  // drops refill missiles
+    h = P.w_boss * enemy_hp() + 60 * f + 25 * f * f * f - 0.4f * std::min(ammo(), 100.0f) + aim;  // drops refill missiles
   }
   if (P.fight && P.push && u16(0xf9c + 64 * P.enemy_slot)) h -= 4;  // hit, about to stagger back
   return h;
@@ -1114,6 +1138,22 @@ Status swing(Plan &done) {
       if (u16(0x9d2) == at || (at = u16(0x9d2)) == 0) break;
     }
     if (at != 4) return r;
+  }
+  if (held()) {  // earth the boss through Samus once something live comes within reach
+    int hp = enemy_hp(), wire = 0;
+    play(0, 1500, [&] { return !held() || (wire = live_wire()); });
+    if (!wire || r != RUNNING) return r;
+    play(wire, 1, never);
+    play(wire | X, 24, [&] { return enemy_hp() < hp; });
+    int k = 0;  // hold on for as long as it hurts, also past the goal of this stage
+    for (int last = 0; enemy_hp() < hp && enemy_hp() > 0 && held() && last < 30 && k < 300 && r != LOST; k++) {
+      int before = enemy_hp();
+      sm_step(X, 1, 0);
+      last = enemy_hp() < before ? 0 : last + 1;
+      if (Status now = status(); r != WON || now == LOST) r = now;
+    }
+    done.add(X, k);
+    return r;
   }
   int aim = dir ? R | (dir < 0 ? LT : RT) : UP;
   play(aim, 2, never);
