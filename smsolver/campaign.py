@@ -26,6 +26,7 @@ class Campaign:
         self.stocking = False
         self.seen = set()
         self.far_stock = None
+        self.refills = {}  # (room, goal): how often the way there was left for health
         self.prepared = 0
         self.deep = None  # the boss at the end of a long way that Samus has come
         self.last = 0
@@ -715,7 +716,10 @@ class Campaign:
                 w.penalty[k] = 2 * w.penalty.get(k, 0) + 2000  # after a few long tries anything else is better
             k = room.ptr, None, node  # it may well be easier from another side of the room
             w.penalty[k] = 2 * w.penalty.get(k, 0) + 300
-        elif g.hp < hp and not w.hot(room):  # remember which ways hurt
+        else:
+            for k in (*alike, (room.ptr, None, node)):  # it can be done after all
+                w.penalty[k] = min(w.penalty.get(k, 0), 300)
+        if r.found and g.hp < hp and not w.hot(room):  # remember which ways hurt
             for k in alike:
                 w.penalty[k] = max(w.penalty.get(k, 0), 5 * (hp - g.hp))
         return bool(r.found)
@@ -763,7 +767,11 @@ class Campaign:
             self.tally()
             best = self.w.explore()
             c = self.choose(best)
+            if self.low() and c and self.refills.get((g.room, c[1]), 0) >= 2 and g.hp > 90:
+                self.brave = True  # going back for health has cost as much as it brought, twice
             if self.low() and not self.brave and not (c and self.close(best[c[1]][0], len(self.w.path(best, c[1])))):  # unless the goal is close
+                if c:
+                    self.refills[g.room, c[1]] = self.refills.get((g.room, c[1]), 0) + 1
                 want = min(500, int(0.7 * g.u16(0x9C4))), 10, 1, 0
                 if not self.stock(want, enough=lambda: not self.low()) and self.low():
                     self.stock(want)  # further away, then
@@ -790,10 +798,10 @@ class Campaign:
                     came = ("at",)
                     continue
             ahead = fights[0].ptr if fights and len(path) >= 8 else g.room if c[1][0] == "door" and c[0] < -2500 else None
-            short = g.hp < 0.75 * g.u16(0x9C4) or g.u16(0x9C6) < 0.15 * g.u16(0x9C8)
+            short = g.hp < 0.6 * g.u16(0x9C4) or fights and (g.hp < 0.75 * g.u16(0x9C4) or g.u16(0x9C6) < 0.15 * g.u16(0x9C8))
             if ahead and short and self.far_stock != (ahead if fights else c[1]):
                 self.far_stock = ahead if fights else c[1]  # supplies are easier to find before the last stretch
-                self.stock((int(0.85 * g.u16(0x9C4)), min(40, g.u16(0x9C8) // 2), 0, 0))
+                self.stock((int(0.85 * g.u16(0x9C4)), min(40, g.u16(0x9C8) // 2) if fights else 0, 0, 0))
                 came = ("at",)
                 continue
             if self.last < 3 and any(n[0] == "door" and self.w.statues(self.w.rom.door(n[1]).dest) for n in path):
