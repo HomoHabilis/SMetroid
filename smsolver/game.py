@@ -26,7 +26,7 @@ class Params(C.Structure):
 
 class Result(C.Structure):
     _fields_ = [("found", C.c_int32), ("nodes", C.c_int32), ("cells", C.c_int32), ("frames_out", C.c_int32),
-                ("n_inputs", C.c_int32), ("frames_run", C.c_int64), ("seconds", C.c_float), ("best_h", C.c_float),
+                ("n_inputs", C.c_int32), ("frames_run", C.c_int64), ("seconds", C.c_float), ("best_h", C.c_float), ("start_h", C.c_float),
                 ("best_x", C.c_int32), ("best_y", C.c_int32), ("hp", C.c_int32)]
 
 
@@ -132,7 +132,7 @@ class Game(Emu):
 
     def run_search(self, goal, arg=0, rect=(0, 0, 0, 0), targets=(), seconds=60, solutions=6, extra=2.0, acts=None,
                    workers=None, w_dist=1.0, w_visit=1.0, w_damage=6.0, w_ammo=4.0, w_frame=0.01, w_noise=2.0,
-                   w_boss=0.05, w_region=0.03, w_kill=0.08, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, stage=0, weak=(0, 0, 0), w_hurt=0.5, hurt_seconds=8.0, commit=True):
+                   w_boss=0.05, w_region=0.03, w_kill=0.08, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, stage=0, weak=(0, 0, 0), w_hurt=0.5, hurt_seconds=8.0, commit=True, partial=False):
         p = Params()
         p.goal, p.goal_arg = GOAL[goal], arg
         p.rect[:] = rect
@@ -154,7 +154,7 @@ class Game(Emu):
         out = np.zeros(200000, np.uint16)
         r = Result()
         self.lib.search_run(C.byref(p), tg.ctypes.data, tg.size, out.ctypes.data, out.size, C.byref(r))
-        if r.n_inputs and commit:  # a refill search also returns partial success
+        if r.n_inputs and commit and (r.found or partial or goal == "refill"):
             for b in out[:r.n_inputs].tolist():
                 self.play(b)
         return r
@@ -174,13 +174,26 @@ class Game(Emu):
         return (*hits[-1], 1) if hits else (0, 0, 0)
 
     def attempts(self, *a, seconds=20, tries=3, **kw):
-        """Restart the search a few times: run times vary a lot, so short tries beat one long one."""
-        total = 0.0
-        for i in range(tries):
-            r = self.run_search(*a, seconds=seconds * (0.5 + 0.5 * i), **dict(dict(w_visit=(1.0, 2.0, 0.5)[i % 3],
-                                cell_px=(16, 16, 8)[i % 3]), **kw))
+        """Restart the search a few times: run times vary a lot, so short tries beat one long one.
+
+        A try that ends well on the way is kept and the next ones go on from there; if they all fail,
+        Samus is back where she started."""
+        start, n, total, i = self.save(), len(self.inputs), 0.0, 0
+        while True:
+            before, n_before = self.save(), len(self.inputs)
+            r = self.run_search(*a, seconds=seconds * (0.5 + 0.5 * min(i, 3)), partial=True,
+                                **dict(dict(w_visit=(1.0, 2.0, 0.5)[i % 3], cell_px=(16, 16, 8)[i % 3]), **kw))
             total += r.seconds
             if r.found:
+                break
+            if r.start_h - r.best_h > max(20, 0.4 * r.start_h) and total < 6 * seconds:
+                continue  # got far enough to carry on from here
+            i += 1
+            self.load(before)
+            del self.inputs[n_before:]
+            if i >= tries:
+                self.load(start)
+                del self.inputs[n:]
                 break
         r.seconds = total
         return r

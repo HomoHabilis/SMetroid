@@ -64,7 +64,7 @@ extern "C" struct Params {
 extern "C" struct Result {
   int32_t found, nodes, cells, frames_out, n_inputs;
   int64_t frames_run;
-  float seconds, best_h;
+  float seconds, best_h, start_h;
   int32_t best_x, best_y, hp;
 };
 
@@ -492,6 +492,13 @@ float kill_cost() {
   return 60 * left + best + 0.1f * std::min(hp, 200);
 }
 
+bool can_open_lock(int hits) {
+  int id = u16(0x1c37 + 2 * lock_plm()), mis = u16(0x9c6), supers = u16(0x9ca), pbs = u16(0x9ce);
+  if (id < 0xc872) return pbs;     // yellow
+  if (id < 0xc88a) return supers;  // green
+  return mis >= hits || supers || (pbs && !eye_door(id));
+}
+
 // Tiles to the closest thing dropped by an enemy, or -1.
 float drop_distance() {
   float best = -1;
@@ -546,7 +553,11 @@ struct Plan {
   }
 };
 
+// Facing direction while running with some speed, else 0.
+int running() { return u16(0xb42) + u16(0xb46) >= 3 ? (u8(0xa1e) == 8 ? RT : LT) : 0; }
+
 int pick_dir(float none = 0.15f) {
+  if (int r = running()) if (rng.chance(0.7f)) return r;  // momentum is worth keeping
   if (rng.chance(none)) return 0;
   if (hint.dx && rng.chance(0.4f)) return hint.dx < 0 ? LT : RT;
   return rng.chance(0.5f) ? LT : RT;
@@ -609,6 +620,7 @@ void make_macro(Plan &p) {
   else w[AC_UNMORPH] = w[AC_BOMB] = 0;
   if (!(eq & 0x4000)) w[AC_GRAPPLE] = 0;
   if (!(eq & 0x2000)) w[AC_SPARK] = 0;
+  else if (abs(hint.dx) >= 3) w[AC_LONGRUN] *= 5;
   if (!P.weapon_mask || (P.weapon_mask == 1 && !u16(0x9d2))) w[AC_WEAPON] = 0;
   int ex = 0, ey = 0;
   bool foe = near_enemy(ex, ey);
@@ -634,7 +646,7 @@ void make_macro(Plan &p) {
     p.add(P.elev[2], rng.range(4, 14));
     return;
   }
-  int d = pick_dir(), dash = rng.chance(0.6f) ? B : 0;
+  int d = pick_dir(), dash = rng.chance(running() ? 0.95f : 0.6f) ? B : 0;
   int aim = 0;
   switch (a) {
     case AC_RUN: p.add(pick_dir(0) | dash, rng.range(3, 20)); break;
@@ -687,7 +699,12 @@ void make_macro(Plan &p) {
       if (rng.chance(0.5f)) p.add(d, rng.range(2, 16));
       break;
     }
-    case AC_LONGRUN: p.add(pick_dir(0) | B, rng.range(20, 90)); break;
+    case AC_LONGRUN: {
+      int r = pick_dir(0) | B;
+      p.add(r, rng.range(20, eq & 0x2000 ? 140 : 90));
+      if (rng.chance(0.4f)) { p.add(r | A, rng.range(3, 30)); p.add(r, rng.range(1, 30)); }
+      break;
+    }
     case AC_REJUMP: { int k = rng.range(1, 3); while (k--) { p.add(d, rng.range(1, 4)); p.add(d | A, rng.range(3, 24)); } break; }
     case AC_SPARK: p.add(DN, rng.range(3, 8)); p.add(0, rng.range(1, 8)); p.add(A, 3); p.add(A | (rng.chance(0.5f) ? UP : d), rng.range(10, 60)); break;
     case AC_FIGHT: {
@@ -726,7 +743,16 @@ void make_plan(Plan &p) {
   for (int i = 0; i < p.n; i++) p.s[i].btn |= X;
 }
 
+// Tiles between Samus and the locked door in the way (0: none).
+float lock_distance() {
+  int i = P.lock_arg >= 0 ? lock_plm() : -1;
+  if (i < 0) return 0;
+  int b = u16(0x1c87 + 2 * i) / 2, w = std::max(1, u16(0x7a5));
+  return std::max(abs(b % w - (s16(0xaf6) >> 4)), abs(b / w - (s16(0xafa) >> 4)));
+}
+
 int want_weapon() {
+  if (lock_distance() > 14) return 0;  // save the ammunition for the door
   int opts[6], n = 0;
   for (int i = 0; i < 6; i++) if (P.weapon_mask >> i & 1) {
     if (i == 1 && !u16(0x9c6)) continue;
@@ -793,7 +819,8 @@ float estimate(uint64_t th) {
   if (P.lock_arg >= 0) {
     int hits = lock_hits_left();
     h += 12 * hits;
-    if (hits > u16(0x9c6) + 5 * u16(0x9ca) && !u16(0x9ce)) h += 100;  // wasted the ammunition
+    h += 2 * ammo_wasted();
+    if (hits && !can_open_lock(hits)) h += 100;  // wasted the ammunition
   }
   h += P.w_hurt * 100 * std::max(0.0f, g_root_cost_hp - u16(0x9c2)) / g_root_cost_hp;
   if (P.goal != G_REFILL) h += 0.02f * P.w_ammo * ammo_wasted();
@@ -871,7 +898,7 @@ int file_node(int parent, const Plan &played, int frames, bool won, std::vector<
     c->node = id;
     hpush({prio(nd), id});
     if (P.goal == G_REFILL && refill_left() < S->best_refill - 0.02f) { S->best_refill = refill_left(); S->best_partial = id; }
-    if (h < S->best_h) { S->best_h = h; S->best_x = s16(0xaf6); S->best_y = s16(0xafa); }
+    if (h < S->best_h) { S->best_h = h; if (P.goal != G_REFILL && P.goal != G_BOSS) S->best_partial = id; S->best_x = s16(0xaf6); S->best_y = s16(0xafa); }
   }
   unlock();
   return id;
@@ -1013,6 +1040,7 @@ int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *ou
   std::vector<uint8_t> st(snap);
   rng.s = P.seed + 99;
   file_node(-1, Plan(), 0, false, st);
+  float start_h = S->best_h;
   double t0 = now();
   std::vector<pid_t> kids;
   for (int i = 0; i < P.workers; i++) {
@@ -1029,6 +1057,7 @@ int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *ou
   res->cells = S->n_cells;
   res->frames_run = S->frames;
   res->best_h = S->best_h;
+  res->start_h = start_h;
   res->best_x = S->best_x;
   res->best_y = S->best_y;
   if (S->best_sol < 0 && !S->best_partial) return 0;
