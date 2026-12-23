@@ -622,12 +622,6 @@ class Campaign:
                 r = q
             if r.found:
                 break
-            shut = way is ways[0] and g.shutters(q.best_x, q.best_y)
-            if shut:  # something came down in front of her: look for a way round it
-                q = g.goto_door(node[1], seconds=seconds, shut=shut, **kw)
-                if q.found:
-                    r = q
-                    break
         for _ in range(2):  # too costly: see whether another try gets hurt less
             if not r.found or hp - g.hp < 0.15 * g.u16(0x9C4):
                 break
