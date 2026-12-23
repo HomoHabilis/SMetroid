@@ -132,49 +132,50 @@ SLIDE_BODY = [(0x4B, 0, 0, 2), (9, 7, 0, 2), (9, 7, 0, 3), (9, 7, 0, 4), (9, 7, 
 
 
 def skier(joints):
-    """Samus's armoured legs for one step of the slide, 32 x 32, from (-14, -6). Colours of her own palette."""
+    """Samus's armoured legs for one step of the slide, 32 x 32, from (-14, -6). Shaded like the game's own
+    pictures of her: dark olive towards both edges and at the joints, a small bright spot in the middle of each part."""
     k = 6
     y, x = (np.mgrid[:32 * k, :32 * k] + .5) / k
     x, y = x - 14, y - 6
-    tone, line, depth = np.full(x.shape, -1.), np.zeros(x.shape, bool), 0
+    tone, line = np.full(x.shape, -1.), np.zeros(x.shape, bool)
+    owner = np.zeros(x.shape, int)                      # which leg a point belongs to
 
-    def part(x0, y0, x1, y1, r0, r1, base, shine=.5, edge=True, flat=0.):
-        """A rounded piece over what is there, lit from the upper left, with a dark line around it."""
+    def part(leg, a, b, ra, rb, top, spot=.5, wide=1., edge=True):
+        """A rounded piece from a to b, `top` bright at `spot` along it."""
+        (x0, y0), (x1, y1) = a, b
         dx, dy = x1 - x0, y1 - y0
-        t = np.clip(((x - x0) * dx + (y - y0) * dy) / max(dx * dx + dy * dy, .01), 0, 1)
-        ox, oy, r = x - x0 - t * dx, y - y0 - t * dy, r0 + t * (r1 - r0)
+        n = max(np.hypot(dx, dy), .1)
+        t = np.clip(((x - x0) * dx + (y - y0) * dy) / n ** 2, 0, 1)
+        ox, oy, r = x - x0 - t * dx, y - y0 - t * dy, ra + t * (rb - ra)
         d = np.hypot(ox, oy) / r
-        up = np.sqrt(np.clip(1 - d * d, 0, 1))
-        lit = base + shine * ((-.58 * ox - .50 * oy) / r + .62 * up - .45) - flat * t
         inside = d < 1
-        if edge:
-            rim = (d < 1 + 1.0 / r) & ~inside
-            tone[rim], line[rim] = 0, True
-        tone[inside], line[inside] = np.clip(lit, .02, 1)[inside], False
+        # the light sits a little up and to the left of the middle
+        q = np.hypot(ox + .20 * r, oy + .16 * r) / r
+        lit = top * np.clip(1.08 - q ** 1.5 * 1.05, 0, 1) * (1 - .62 * np.clip(np.abs(t - spot) * 2 / wide, 0, 1.2) ** 2)
+        if edge:                                        # a dark line against the other leg, a soft one on the same
+            rim = (d < 1 + .95 / r) & ~inside
+            hard = rim & (owner != leg)
+            tone[rim & ~hard] = np.minimum(tone[rim & ~hard], .10)
+            tone[hard], line[hard], owner[hard] = 0, True, leg
+        tone[inside], line[inside], owner[inside] = np.clip(lit, .06 if top else 0, 1)[inside], False, leg
 
-    for far, (hip, knee, ankle, toe) in ((True, joints[:4]), (False, joints[4:])):
-        dim = -.30 if far else 0
-        shin = ankle - knee
-        mid = knee + shin * .42
-        heel = ankle + (ankle - toe) * .28 + np.array([0, 1.2])
-        part(*ankle, *(ankle + [0, 1.2]), 1.9, 2.2, .26 + dim / 3, .3)                  # ankle joint
-        part(*heel, *(toe - (toe - ankle) * .12), 1.9, 1.25, .60 + dim, .75)            # boot
-        part(*(heel + (toe - heel) * .55 + [0, -.6]), *(toe - (toe - ankle) * .2), 1.0, .8, .86 + dim, .4, edge=False)
-        part(*hip, *(hip + (knee - hip) * .8), 3.5, 2.8, .60 + dim, .85)                # thigh
-        part(*(hip + (knee - hip) * .82), *(knee + shin * .1), 2.3, 2.2, .20 + dim / 3, .3, edge=False)  # joint
-        part(*mid, *(ankle - shin * .08), 2.75, 1.7, .56 + dim, .85)                    # shin guard
-        part(*(knee + shin * .10), *(knee + shin * .2), 2.5, 2.2, .72 + dim, .8)        # knee cap
-        if not far:
-            part(*(ankle - shin * .16), *(ankle - shin * .12), 1.9, 1.9, .30, .3, edge=False)
-    h0, h1 = joints[0], joints[4]
-    part(*(h1 + [1.2, -1.6]), *(h0 + [-1.4, -1.5]), 2.0, 1.9, .20, .45)                  # hips
+    for leg, (hip, knee, ankle, toe) in ((1, joints[:4]), (2, joints[4:])):
+        m = .76 if leg == 1 else 1.                     # the far leg lies in shadow
+        shin, thigh, foot = ankle - knee, knee - hip, toe - ankle
+        heel = ankle - foot * .28 + [0, 1.2]
+        part(leg, ankle, ankle + [0, 1.2], 1.6, 1.9, .40 * m)                           # ankle joint
+        part(leg, heel, toe - foot * .12, 1.65, 1.1, .98 * m, .60, 1.3)                 # boot
+        part(leg, hip, hip + thigh * .8, 3.2, 2.5, 1.10 * m, .52, 1.1)                   # thigh
+        part(leg, hip + thigh * .84, knee + shin * .08, 1.9, 1.9, 0, edge=False)  # joint
+        part(leg, knee + shin * .40, ankle - shin * .08, 2.5, 1.45, 1.10 * m, .22, 1.3)   # shin guard
+        part(leg, knee + shin * .08, knee + shin * .2, 2.0, 1.9, .84 * m, .4, 2.)       # knee cap
+    part(2, joints[4] + [1.2, -1.6], joints[0] + [-1.4, -1.5], 2.0, 1.9, .36, edge=False)     # hips
 
     small, dark = tone.reshape(32, k, 32, k), line.reshape(32, k, 32, k)
-    cover = (small >= 0).mean((1, 3))
-    lines = dark.mean((1, 3))
+    cover, lines = (small >= 0).mean((1, 3)), dark.mean((1, 3))
     solid = (small >= 0) & ~dark
     mean = np.where(solid, small, 0).sum((1, 3)) / np.maximum(solid.sum((1, 3)), 1)
-    c = np.array([11, 11, 12, 12, 10, 10, 2, 2, 6])[np.clip((mean * 9).astype(int), 0, 8)]
+    c = np.select([mean < .05, mean < .11, mean < .39, mean < .66, mean < .95], [3, 1, 11, 10, 2], 6)
     return np.where(cover < .55, 0, np.where(lines > .5 * cover, 3, c)).astype(np.uint8)
 
 

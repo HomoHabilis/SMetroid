@@ -1,7 +1,7 @@
 """The one-eyed flyer, sculpted from rounded parts. Colours: 1 to 9 dark to bright, 10 and 14 blue, 11 to 13 red."""
 import numpy as np
 
-from noise import BAYER, tiled
+from noise import BAYER, noise, tiled
 from relief import OFF, Relief
 
 SIZE, EYE = 96, (48, 38)                                # the picture, and the middle of the eye in it
@@ -15,13 +15,30 @@ def canvas():
     return r
 
 
+def hide(r, deep=1.):
+    """Roughen what has been sculpted: pores, dents and fine wrinkles, mirrored like the rest."""
+    k, h, w = r.k, *r.z.shape
+    grain = lambda size, seed: noise(w, h, w // (size * k), h // (size * k), seed) - .5
+    left = grain(3, 1) * 1.1 + grain(2, 2) * .8 + grain(8, 3) * 1.6
+    wrinkle = np.abs(np.sin((r.y + 7 * grain(12, 4) + 4 * grain(6, 5)) * 1.55))
+    left += np.where(wrinkle < .30, -.55, 0) * (grain(9, 6) > -.05)
+    rough = left.copy()
+    rough[:, :w // 2] = rough[:, w // 2:][:, ::-1]
+    soft = np.isin(r.kind, (SHELL, SKIN))
+    r.z = np.where(soft & (r.z > OFF), r.z + rough * .55 * deep, r.z)
+    r.tint = np.where(soft, r.tint + rough * .07 * deep, r.tint)
+
+
 def paint(r):
-    v, kind, edge, cover = r.light(direction=(0, -.80, .60))
+    hide(r)
+    v, kind, edge, cover = r.light(direction=(0, -.86, .50), ambient=.17, diffuse=.72, shine=.30, gloss=26, shadow=.42)
+    y = np.arange(SIZE)[:, None]
+    v = v * np.clip(1.10 - np.maximum(y - EYE[1], 0) / 190, .8, 1.1)              # the light hangs above
     b = np.hstack([tiled(BAYER, SIZE, SIZE // 2), tiled(BAYER, SIZE, SIZE // 2)[:, ::-1]])
-    t = v * 9.6 + (b - .5) * .55
-    shell = np.clip(np.rint(t), 2, 9)
-    skin = np.clip(np.rint(t * .80 - .3), 2, 7)
-    joint = np.select([v < .34, v < .62, v < .86], [15, 11, 12], 13)
+    t = v * 9.4 + b * .9
+    shell = np.array([1, 1, 15, 3, 4, 5, 6, 7, 8, 9])[np.clip(np.rint(t), 1, 9).astype(int)]
+    skin = np.array([1, 1, 15, 2, 3, 4, 5, 6, 7, 7])[np.clip(np.rint(t * .92 - .2), 1, 9).astype(int)]
+    joint = np.select([v < .22, v < .48, v < .80], [15, 11, 12], 13)
     out = np.select([kind == SKIN, kind == JOINT, kind == DARK], [skin, joint, np.clip(np.rint(t * .5), 1, 4)], shell)
     out = np.where(edge > .42, 1, out)
     out = np.where(cover > .5, out, 0).astype(np.uint8)
@@ -114,6 +131,11 @@ def wings(name):
         q = np.clip(((r.x - ax) * (bx - ax) + (r.y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2), 0, 1)
         near = np.minimum(near, np.hypot(r.x - ax - q * (bx - ax), r.y - ay - q * (by - ay)))
     r.put(np.where(on, -4 - 3.2 * np.exp(-near / 3.5) + .5 * np.sin(np.hypot(r.x - wrist[0], r.y - wrist[1]) * .9), OFF), SKIN, .02)
+    fan = np.arctan2(r.y - wrist[1], r.x - wrist[0])
+    away = np.hypot(r.x - wrist[0], r.y - wrist[1])
+    vein = np.abs(np.sin(fan * 9 + .7 * np.sin(away * .45))) < .13 + .5 / np.maximum(away, 2)
+    r.groove(on & vein & (away > 6) & (r.kind == SKIN), -.5, .16)
+    r.tint = np.where(on, r.tint - .16 * np.clip((12 - r.x) / 10 + .4, 0, 1) - .10 * np.clip(1 - near / 3, 0, 1), r.tint)
     for t, w in zip(tips[:3], (1.5, 1.4, 1.3)):
         r.limb(wrist, t, w + .4, .7, -1, -3, SHELL, .05)
     r.limb(root, wrist, 3.2, 2.3, 0, 0, SHELL, 0, (.35, .7))
@@ -139,7 +161,7 @@ def arms(closed):
     r.horn([e + [1, -1], e + [5, -3], e + [8, -8]], 2.0, 1, SHELL)
     r.ball(*elbow, 2, 3.4, 3.4, 3.6, JOINT)
     r.horn([wrist, (bend[0] - 6, bend[1] - 5), (tip[0] - 1 if closed else tip[0] - 2, tip[1] - 8)], 1.9, .5, SHELL, -.12)
-    r.horn([wrist, bend, tip], 3.1, 2, SHELL, .06)
+    r.horn([wrist, bend, tip], 3.1, 2, SHELL, .14)
     r.ball(*wrist, 2, 2.7, 2.7, 3, JOINT)
     return paint(r)
 

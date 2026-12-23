@@ -57,7 +57,7 @@ class Relief:
         self.z = np.where(on, self.z - deep, self.z)
         self.tint = np.where(on, self.tint - dark, self.tint)
 
-    def light(self, direction=(-.35, -.75, .56), shine=.35, ambient=.30, jump=2.2):
+    def light(self, direction=(-.35, -.75, .56), shine=.35, ambient=.30, jump=2.2, diffuse=.62, shadow=.30, gloss=14):
         """Returns brightness 0..1, material and outline (0..1 cover of dark line) in real pixels, and the cover."""
         k = self.k
         z = np.where(self.z > OFF, self.z, -6.)
@@ -67,13 +67,13 @@ class Relief:
         lam = np.clip((-gx * d[0] - gy * d[1] + d[2]) / n, 0, 1)
         half = d + [0, 0, 1]
         half /= np.linalg.norm(half)
-        spec = np.clip((-gx * half[0] - gy * half[1] + half[2]) / n, 0, 1) ** 14
+        spec = np.clip((-gx * half[0] - gy * half[1] + half[2]) / n, 0, 1) ** gloss
         # what lies under something higher is in its shadow
         shade = np.zeros(z.shape)
         for s in range(1, 6):
             up = np.roll(z, (int(s * k * .8), int(s * k * .4)), (0, 1)) - z
             shade = np.maximum(shade, np.clip((up - s * 1.1) / 5, 0, 1))
-        v = np.clip(ambient + .62 * lam + shine * spec + self.tint - .30 * shade, 0, 1)
+        v = np.clip(ambient + diffuse * lam + shine * spec + self.tint - shadow * shade, 0, 1)
         lower = np.zeros(z.shape)
         for a, b in ((0, k - 1), (0, 1 - k), (1, k - 1), (1, 1 - k)):
             lower = np.maximum(lower, np.roll(z, b, a) - z)
