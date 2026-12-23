@@ -126,7 +126,7 @@ def lava_cave():
     fire = ("fire", 4, 2)
     r = Room("lava", "lava", 3, 2, (0x15, 5), (4, 0),
              items=[(4, 7, ENERGY), (40, 24, SPIDER), (42, 8, MISSILE)],
-             enemies=[("plant", 37, 15.5, 1, 0), fire, ("plant", 21, 25.5, 1, 60), fire, ("plant", 26, 25.5, 0, 100), fire],
+             enemies=[("plant", 37, 15.5, 1, 0), fire, ("plant", 21, 26, 1, 60), fire, ("plant", 26, 26, 0, 100), fire],
              doors=[("ice", "left", 1, 2, 1)], lava=456, scroll=(0x81, 0x11))
     r.air(2, 3, 46, 31)
     r.solid(2, 26, 10, 31)           # inside the doorway
@@ -137,7 +137,9 @@ def lava_cave():
         r.slope(x0 - 1, 27, UP, FULL)
         r.slope(x1 - 1, 27, FULL, DOWN)
         r.solid(x0 - 1, 28, x1 + 1, 31)
-    r.solid(22, 24, 25, 31)
+    r.solid(22, 25, 25, 31)
+    for x0, x1 in ((11, 12), (19, 21), (26, 28), (35, 37)):    # low stones, so that a short jump is not a bath in the lava
+        r.solid(x0, 28, x1, 31)
     # the right bank: the Spider Ball lies in a chamber, and only a ball fits through the way out
     r.solid(38, 26, 46, 31)
     r.mound(40, 25)
