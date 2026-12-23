@@ -204,7 +204,7 @@ class Game(Emu):
             if not r.found:
                 self.load(start)
                 del self.inputs[n:]
-            r = self.long_jump(way, path, goal, *a, seconds=seconds, **kw)
+            r = self.long_jump(way, path, goal, *a, seconds=seconds, until=time.time() + 2 * seconds, **kw)
             if self.verbose:
                 print("      leap from", path[0], path[-1], describe(r), flush=True)
             if not r.found:
@@ -302,12 +302,16 @@ class Game(Emu):
         began = time.time()
         # The boost itself takes less than 20 tiles, so for blocks that need it the nearest runway will do.
         near = lambda o: abs(o[1][0][0] - (self.x >> 4)) + abs(o[1][0][1] - (self.y >> 4))
-        for way, path, solid in sorted(options, key=lambda o: (len(o[1]) < 20, near(o)) if fast.any() else -len(o[1]))[:tries]:
+        for way, path, solid in sorted(options, key=lambda o: (len(o[1]) < 20, near(o)) if self.boost_needed(o[0], o[1]) else (True, -len(o[1])))[:tries]:
             if time.time() - began > 2 * seconds:
                 break
             if any(self.in_lane(path)):
                 self.clear_lane(path, weapons)
+            r = Result()
             for x, y in solid + path[:1]:
+                if time.time() - began > 2 * seconds:
+                    r.found = 0
+                    break
                 if (x, y) in solid and self.tiles()[0][y, x] in (0, 1):
                     continue  # gone together with another one
                 last = (x, y) == path[0]
@@ -319,7 +323,7 @@ class Game(Emu):
                 if not r.found:
                     break
             if r.found:
-                r = self.long_jump(way, path, goal, *a, seconds=seconds, until=began + 3 * seconds, weapons=weapons & 3, **kw)
+                r = self.long_jump(way, path, goal, *a, seconds=seconds, until=began + 2 * seconds, weapons=weapons & ~8, **kw)
                 if r.found:
                     return r
             self.load(start)
@@ -350,14 +354,20 @@ class Game(Emu):
             if not r.found:
                 break
 
+    def boost_needed(self, way, path):
+        """Whether blocks on a runway or just behind its end need the speed boost, rather than a high speed."""
+        t, bts = self.tiles()
+        fast = (t == 0xB) & ((bts & 0xF) >= 0xE)
+        ahead = [(path[-1][0] + k * way, path[-1][1]) for k in range(1, 13)]
+        return bool(self.items & 0x2000) and any(fast[max(0, y - 3):y + 2, x].any() for x, y in [*path, *ahead] if 0 <= x < t.shape[1])
+
     def long_jump(self, way, path, goal, *a, seconds=20, until=None, **kw):
         """Run down a runway and jump off at different places; search on from each jump."""
         start, n = self.save(), len(self.inputs)
         run, room, tries = 0x8000 | (0x100 if way > 0 else 0x200), self.room, []
         spots = [x for x, _ in path[len(path) // 3:]]
         far = [path[-1][0] + 2 * way]
-        t, bts = self.tiles()
-        short = bool(self.items & 0x2000 and ((t == 0xB) & ((bts & 0xF) >= 0xE)).any())  # blocks that need the boost, not a high speed
+        short = self.boost_needed(way, path)
         for take_off, hold in [(x, 250) for x in far + spots[::-max(2, len(spots) // 12)][::-1]] + [(x, h) for x in far + spots[-1:-9:-4] for h in (12, 0)]:
             if until and tries and time.time() > until:
                 break

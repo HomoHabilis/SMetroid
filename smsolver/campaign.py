@@ -782,9 +782,10 @@ class Campaign:
                     came = ("at",)
                     continue
             ahead = fights[0].ptr if fights and len(path) >= 5 else g.room if c[1][0] == "door" and c[0] < -2500 else None
-            if ahead and g.hp < 0.6 * g.u16(0x9C4) and self.far_stock != (ahead if fights else c[1]):
-                self.far_stock = ahead if fights else c[1]  # health is easier to find before the last stretch
-                self.stock((int(0.85 * g.u16(0x9C4)), 0, 0, 0))
+            short = g.hp < 0.75 * g.u16(0x9C4) or g.u16(0x9C6) < 0.15 * g.u16(0x9C8)
+            if ahead and short and self.far_stock != (ahead if fights else c[1]):
+                self.far_stock = ahead if fights else c[1]  # supplies are easier to find before the last stretch
+                self.stock((int(0.85 * g.u16(0x9C4)), min(40, g.u16(0x9C8) // 2), 0, 0))
                 came = ("at",)
                 continue
             if self.last < 3 and any(n[0] == "door" and self.w.statues(self.w.rom.door(n[1]).dest) for n in path):
