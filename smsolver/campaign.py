@@ -28,6 +28,7 @@ class Campaign:
         self.far_stock = None
         self.prepared = 0
         self.stands = 0
+        self.home = None  # the room where the game began
 
     def say(self, *a):
         self.log(f"[{time.time() - self.t0:6.0f}s]", *a, flush=True)
@@ -56,6 +57,13 @@ class Campaign:
             ships = [(c, n) for n, (c, _) in best.items() if n[0] == "station" and self.w.stations[n[1:]] == "ship"]
             if ships:
                 return min(ships)
+            if self.home:  # out by the way she came in
+                if self.g.room == self.home:
+                    best["home",] = 0, ("at",)
+                    return 0, ("home",)
+                back = [(c, n) for n, (c, _) in best.items() if n[0] == "door" and self.w.rom.door(n[1]).dest == self.home]
+                if back:
+                    return min(back)
         for n, rooms in self.w.frontiers(best).items():
             room = self.w.rom.door(n[1]).dest
             v = 300 * rooms - self.hopeless.get(("frontier", room), 0)
@@ -73,6 +81,8 @@ class Campaign:
             opts.append((c - v, n))
             if v >= 4 * c:
                 near.append((c * (0.4 if n[0] == "boss" else 1), n))
+        if not opts:  # nothing to gain in sight: look at rooms not seen yet
+            opts = [(c, n) for n, (c, _) in best.items() if n[0] == "door" and self.w.rom.door(n[1]).dest not in self.seen]
         return min(near) if near else min(opts) if opts else None
 
     def weapons(self, supers=False, pbs=False):
@@ -134,6 +144,8 @@ class Campaign:
         self.stocking, fails = True, {}
         try:
             for _ in range(30):
+                if self.g.won:
+                    return True
                 if not any(self.lacking(want)):
                     self.save("stocked")
                     return True
@@ -198,6 +210,19 @@ class Campaign:
         g.load(best[1])
         g.inputs += best[2]
         return True
+
+    def step_home(self, node, prev, seconds):
+        """Leave the way the game began, up the shaft Samus came down, and wait until she has landed elsewhere."""
+        g, room = self.g, self.g.room
+        w = self.w.rooms[room].w * 16
+        y, x = self.start
+        r = g.run_search("state", 0x20, targets=[y * w + x + k for k in (-1, 0)], seconds=seconds)
+        self.say(f"  LEAVE {room:04X}", describe(r), g.info())
+        for _ in range(4000):
+            if not r.found or g.gs == 8 and g.room != room and g.in_control():
+                break
+            g.play(0, 5)
+        return bool(r.found)
 
     def step_station(self, node, prev, seconds):
         g, kind = self.g, self.w.stations[node[1:]]
@@ -451,6 +476,10 @@ class Campaign:
         quiet = 0
         for _ in range(limit):
             g.play(0, 50)
+            if g.countdown:
+                self.say(f"  a countdown started in {g.room:04X}", g.info())
+                self.save("countdown")
+                return
             now = look()
             quiet, last = 0 if (now != last).any() else quiet + 1, now
             changed = ((first != 0) & (now == 0)).any() and g.hp
@@ -655,7 +684,7 @@ class Campaign:
             path = self.w.path(best, c[1])
             goal = self.w.items[c[1][1]] if c[1][0] == "item" else c[1]
             self.say(f"goal {goal} score {c[0]} steps {len(path)}")
-            steps = dict(door=self.step_door, item=self.step_item, station=self.step_station, boss=self.step_boss, secret=self.step_secret)
+            steps = dict(door=self.step_door, item=self.step_item, station=self.step_station, boss=self.step_boss, secret=self.step_secret, home=self.step_home)
             fights = [r for n in path if n[0] == "door" and self.w.boss(r := self.w.rooms[self.w.rom.door(n[1]).dest])]
             if fights and len(path) < 5 and self.prepared < 3:
                 self.prepared += 1
@@ -684,8 +713,9 @@ class Campaign:
                 if self.low():
                     break  # restock first
             else:
-                if c[1][0] == "door" and not self.formidable():
-                    self.watch()
+                if c[1][0] == "door" and not self.formidable() and not g.countdown:
+                    invincible = any(g.u16(0xF78 + 64 * k) and g.u16(0xF8C + 64 * k) == 0x7FFF for k in range(8))
+                    self.watch(240 if invincible else 90)
 
 
 def main():
@@ -703,6 +733,8 @@ def main():
     else:
         g.boot()
     c = Campaign(g, a.out)
+    if not a.start:
+        c.home, c.start = g.room, (g.y >> 4, g.x >> 4)
     learned = (a.start or "").replace(".npz", ".learned")
     if os.path.exists(learned):
         c.w.penalty, c.hopeless, c.w.opened = (*ast.literal_eval(open(learned).read()), {})[:3]
