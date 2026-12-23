@@ -36,7 +36,7 @@ enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STA
 enum Act { AC_RUN, AC_JUMP, AC_SHOOT, AC_AIM, AC_WALLJUMP, AC_MORPH, AC_UNMORPH, AC_BOMB, AC_WEAPON, AC_IDLE,
            AC_ELEVATOR, AC_GRAPPLE, AC_LONGRUN, AC_REJUMP, AC_SPARK, AC_FIGHT, AC_N };
 const int MAXSEG = 24;
-const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa;  // plans that are worked out while playing
+const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa, CLIMB = 0xfff9, LEAP = 0xfff8;  // plans that are worked out while playing
 }  // namespace
 
 extern "C" struct Params {
@@ -147,6 +147,8 @@ inline int u16(int a) { return W[a & 0x1ffff] | W[(a & 0x1ffff) + 1] << 8; }
 inline int s16(int a) { return (int16_t)u16(a); }
 
 // ---- distance map -------------------------------------------------------------------------
+std::vector<int32_t> g_shut;  // tiles that something other than the map closes, such as a shutter
+
 struct DistMap { int w, h; std::vector<uint16_t> d; std::vector<uint8_t> tight, crumble, gate; };
 std::unordered_map<uint64_t, DistMap> dist_cache;
 
@@ -221,10 +223,10 @@ int liquid_row() {
 
 // Marks the tiles in mid-air that no jump from a floor, wall jump or swing gets up to. Rising there is a
 // way only on paper. c: cost of each tile, 60 and up for solid ones.
-void out_of_reach(const DistMap &m, const std::vector<uint8_t> &c, const uint8_t *ty, int items, std::vector<uint8_t> &out) {
+void out_of_reach(const DistMap &m, const std::vector<uint8_t> &c, const uint8_t *ty, const uint8_t *bt, int items, std::vector<uint8_t> &out, bool walls = true, bool dry = false) {
   if (items & 0x200) return;  // Space Jump
-  const int UP_COST = 3, w = m.w, n = m.w * m.h, wet = liquid_row();
-  int floor_jump = items & 0x100 ? 11 : 6, wall_jump = items & 0x100 ? 9 : 5, grapple = items & 0x4000 ? 9 : 0;
+  const int UP_COST = 3, w = m.w, n = m.w * m.h, wet = dry ? m.h : liquid_row();
+  int floor_jump = items & 0x100 ? 11 : 6, wall_jump = !walls ? 0 : items & 0x100 ? 9 : 5, grapple = items & 0x4000 ? 9 : 0;
   std::vector<int8_t> left(n, -1);  // how much further up from here, in thirds of a tile
   std::vector<std::vector<int>> q(3 * 12 + 1);
   auto put = [&](int i, int v) {
@@ -241,8 +243,8 @@ void out_of_reach(const DistMap &m, const std::vector<uint8_t> &c, const uint8_t
               if (x + dx >= 0 && x + dx < w) put(i + k * w + dx, UP_COST * k);
         continue;
       }
-      if (y == m.h - 1 || solid(i + w) || ty[2 * i + 1] >> 4 == 1) put(i, UP_COST * (y > wet ? 4 : floor_jump));
-      else if (y <= wet && ((x > 0 && solid(i - 1)) || (x < w - 1 && solid(i + 1)))) put(i, UP_COST * wall_jump);
+      if (y == m.h - 1 || solid(i + w) || (ty[2 * i + 1] >> 4 == 1 && !(bt[i] & 0x80))) put(i, UP_COST * (y > wet ? 4 : floor_jump));
+      else if (wall_jump && y <= wet && ((x > 0 && solid(i - 1)) || (x < w - 1 && solid(i + 1)))) put(i, UP_COST * wall_jump);
     }
   for (int v = 3 * 12; v >= 0; v--)
     for (size_t k = 0; k < q[v].size(); k++) {
@@ -276,6 +278,9 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
     }
     m.crumble[i] = k >= 0 && k < n && ty[2 * k + 1] >> 4 == 0xb && bt[k] < 8;
   }
+  if (learned)
+    for (int i : g_shut)
+      if (i >= 0 && i < n) c[i] = c2[i] = 200;
   for (int x = 0; x < m.w; x++)
     for (int y = 0; y < m.h; y++) {
       int i = y * m.w + x;
@@ -297,17 +302,25 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
   if (learned)  // blocks to bomb in a ceiling take a trick, so having done it is worth a lot
     for (int i = 0; i + m.w < n; i++)
       if (int t = ty[2 * i + 1] >> 4; c[i] == 8 && t != 0xc && c[i + m.w] == 1 && ty[2 * (i + m.w) + 1] >> 4 == 0) c2[i] = std::min(230, c2[i] + 40);
-  std::vector<uint8_t> deep(n);
-  if (learned) out_of_reach(m, c, ty, cap.items, deep);
+  std::vector<uint8_t> deep(n), hard(n);
+  if (learned) out_of_reach(m, c, ty, bt, cap.items, deep);
+  if (forward) {  // plans prefer a longer way over one that takes wall jumps, and those over one nobody can jump
+    out_of_reach(m, c, ty, bt, cap.items, hard, false, true);
+    out_of_reach(m, c, ty, bt, cap.items, deep, true, true);
+    // Frozen enemies are steps: with the Ice Beam (0x10000 in items) tall rooms are less bad.
+    // One or two wall jumps are fair play. A whole shaft of them is not what a room is made for.
+    for (int i = n - 1; i >= 0; i--)
+      if (hard[i]) hard[i] = std::min(200, i + m.w < n ? hard[i + m.w] + 1 : 1);
+  }
   m.d.assign(n, 60000);
-  std::vector<std::vector<int>> q(256);
+  std::vector<std::vector<int>> q(1024);
   int left = 0;
   for (int j = 0; j < n_tgt; j++) {
     int t = tgt[j];
     if (t >= 0 && t < n) { m.d[t] = 0; q[0].push_back(t); left++; }
   }
   for (int d = 0; left > 0 && d < 59000; d++) {
-    auto &b = q[d & 255];
+    auto &b = q[d & 1023];
     for (size_t j = 0; j < b.size(); j++) {
       int i = b[j];
       left--;
@@ -322,8 +335,9 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
         // Gates let Samus through in one direction only.
         int going = j2 > 1 ? 0 : (j2 == 0) == forward ? 1 : 2, gt = k >= 0 ? m.gate[forward ? k : i] : 0;
         if (going && (gt == 1 || gt == 2) && gt != going) continue;
-        int to = nd + (k >= 0 && j2 == 3 && !forward && deep[i] ? 20 : 0);
-        if (k >= 0 && !(strict && c2[k] >= 60) && to < m.d[k]) { m.d[k] = to; q[to & 255].push_back(k); left++; }
+        int to = nd + (k >= 0 && j2 == 3 && !forward && deep[i] ? 20 : 0) + (k >= 0 && j2 == 2 && forward ? (!hard[k] ? 0 : hard[k] <= 3 ? 15 : hard[k] <= 8 ? 40 : cap.items & 0x10000 ? 100 : 500) + 150 * deep[k] : 0);
+        to = std::min(to, d + 1023);  // as far as the queue goes
+        if (k >= 0 && !(strict && c2[k] >= 60) && to < m.d[k]) { m.d[k] = to; q[to & 1023].push_back(k); left++; }
       }
     }
     b.clear();
@@ -456,6 +470,7 @@ bool weak_exposed() {
 
 // Whether Samus's beam, bombs or missiles hurt enemy number i, from its species' weakness table.
 bool vulnerable(int i) {
+  if (u16(0xf78 + 64 * i + 0xe) & 0x400) return false;  // nothing touches it, as elevators
   int id = u16(0xf78 + 64 * i);
   if (!id) return false;
   int table = rom16(0xa0, id + 0x3c);
@@ -512,10 +527,11 @@ Status status() {
   if (P.goal == G_KILLS && u16(0xe50) >= P.goal_arg) return WON;
   if (P.goal == G_REFILL && (refill_left() <= 0 || (P.goal_arg && gained()))) return WON;
   if (P.goal == G_REGION) {
-    int x = s16(0xaf6), y = s16(0xafa);
+    if (P.goal_arg == 4 && !(u16(0x9d2) == 4 && u8(0xa1f) == 0x16)) return RUNNING;
+    int x = s16(P.goal_arg == 4 ? 0xd08 : 0xaf6), y = s16(P.goal_arg == 4 ? 0xd0c : 0xafa);
     if (x >= P.rect[0] && x < P.rect[2] && y >= P.rect[1] && y < P.rect[3] &&
-        (P.goal_arg == 0 || (P.goal_arg == 3 && u8(0xa1f) == 4 && !u16(0xb2e)) || (P.goal_arg == 1 && u8(0xa1f) == 0 && !u16(0xb42) && !u16(0xb2e)) ||
-         (P.goal_arg == 2 && (u16(0xa1c) == 0x89 || u16(0xa1c) == 0x8a)))) return WON;  // 1: standing still, 2: pushing a wall, 3: rolled up on the floor
+        (P.goal_arg == 0 || P.goal_arg == 4 || (P.goal_arg == 3 && u8(0xa1f) == 4 && !u16(0xb2e)) || (P.goal_arg == 1 && u8(0xa1f) == 0 && !u16(0xb42) && !u16(0xb2e)) ||
+         (P.goal_arg == 2 && (u16(0xa1c) == 0x89 || u16(0xa1c) == 0x8a)))) return WON;  // 1: standing still, 2: pushing a wall, 3: rolled up on the floor, 4: grappled to it
   }
   return RUNNING;
 }
@@ -677,11 +693,14 @@ float ammo_wasted() {
 }
 
 // ---- macro actions -------------------------------------------------------------------------
+std::vector<int32_t> g_way;  // the way to follow with LEAP, as ledge_path gives it
+
 struct Plan {
   Seg s[MAXSEG];
   int n = 0;
   void add(int btn, int len) {
-    if (len > 0 && n < MAXSEG) s[n++] = {(uint16_t)btn, (uint16_t)len};
+    if (len > 0 && n && s[n - 1].btn == btn && btn < LEAP) s[n - 1].n += len;
+    else if (len > 0 && n < MAXSEG) s[n++] = {(uint16_t)btn, (uint16_t)len};
   }
 };
 
@@ -813,6 +832,7 @@ void make_macro(Plan &p) {
     if (hanging()) for (int i = 0; i < AC_N; i++) w[i] *= i == AC_GRAPPLE ? 20 : 0.05f;
     else w[AC_GRAPPLE] *= 8;
   } else w[AC_GRAPPLE] = 0;
+  if (!g_way.empty() && !balled && mt != 0xa && rng.chance(0.4f)) { p.add(LEAP, 1); return; }
   for (float v : w) sum += v;
   float t = rng.unit() * sum;
   int a = 0;
@@ -866,9 +886,11 @@ void make_macro(Plan &p) {
       break;
     }
     case AC_WALLJUMP: {
+      if (hint.dy < 0 && rng.chance(0.35f)) { p.add(CLIMB, 1); break; }
       // Spin into a wall, press away from it, jump again, and steer back for the next one.
       int wall = wall_side(), to = wall ? wall : rng.chance(0.5f) ? LT : RT;
       bool spinning = mt == 3 || mt == 0x14;
+      if (!spinning && !u16(0xb36) && mt != 1) p.add(to | dash, rng.range(4, 20));  // only a jump out of a run spins
       if (!spinning) p.add(to | dash | A, rng.range(6, 30));
       else if (!wall || rng.chance(0.2f)) p.add(to | A, rng.range(2, 16));
       for (int k = rng.chance(0.4f) ? 2 : 1; k > 0; k--) {
@@ -941,6 +963,10 @@ bool balled_up() {
 // Whether a power bomb laid here would break something.
 bool blast_helps() {
   int w = u16(0x7a5), h = u16(0x7a7), x = s16(0xaf6) >> 4, y = s16(0xafa) >> 4;
+  if (int i = P.lock_arg >= 0 ? lock_plm() : -1; i >= 0 && u16(0x1c37 + 2 * i) < 0xc872) {  // a door that wants one
+    int at = u16(0x1c87 + 2 * i) / 2;
+    if (abs(at % w - x) <= 8 && abs(at / w - y) <= 7) return true;
+  }
   for (int ty = std::max(0, y - 6); ty <= std::min(h - 1, y + 6); ty++)
     for (int tx = std::max(0, x - 8); tx <= std::min(w - 1, x + 8); tx++) {
       int t = W[0x10002 + 2 * (ty * w + tx) + 1] >> 4, b = W[0x16402 + ty * w + tx];
@@ -954,12 +980,12 @@ void make_plan(Plan &p) {
   bool can = (u16(0x9a6) & 0x1000) && u16(0x9d2) == 0 && mt != 4 && mt != 8 && mt != 0x11;
   bool foe = can && near_enemy(ex, ey);
   if (P.fight && (P.weapon_mask & 16) && held() && rng.chance(0.7f)) { p.add(SWING, 1); return; }
-  if ((P.weapon_mask & 16) && !balled_up() && !hanging() && (can_grapple(-1) || can_grapple(0) || can_grapple(1)) && rng.chance(0.4f)) {
+  if ((P.weapon_mask & 16) && !balled_up() && (hanging() || can_grapple(-1) || can_grapple(0) || can_grapple(1)) && rng.chance(hanging() ? 0.7f : 0.4f)) {
     p.add(SWING, 1);
     return;
   }
   if (P.fight && P.weak[2] && foe && !balled_up() && rng.chance(0.15f)) { p.add(SNIPE, 1); return; }
-  if ((P.weapon_mask & 8) && !P.fight && u16(0x9ce) && (u16(0x9a2) & 4) && !u16(0x592) && rng.chance(0.06f) && blast_helps()) {
+  if ((P.weapon_mask & 8) && !P.fight && u16(0x9ce) && (u16(0x9a2) & 4) && !u16(0x592) && rng.chance(P.lock_arg >= 0 ? 0.12f : 0.06f) && (P.goal == G_KILLS ? foe : blast_helps())) {
     p.add(BLAST, 1);
     return;
   }
@@ -1213,9 +1239,25 @@ Status swing(Plan &done) {
     return r;
   }
   int aim = dir ? R | (dir < 0 ? LT : RT) : UP;
-  play(aim, 2, never);
-  play(aim | X, 24, hanging);
-  if (hanging()) play(d | X, rng.range(10, 110), never);
+  if (!hanging()) play(aim, 2, never), play(aim | X, 24, hanging);
+  if (!hanging() || r != RUNNING) return r;
+  if (rng.chance(0.2f)) {
+    play(d | X, rng.range(10, 110), never);
+    return r;
+  }
+  if (rng.chance(0.8f)) {  // the rope pulls in by itself; a long one swings further
+    play(X, 60, [] { return !hanging() || u16(0xcfe) <= 8; });
+    play(DN | X, rng.range(10, 45), [] { return !hanging(); });
+  }
+  int lead = rng.range(0, 90), was = s16(0xaf6), push = d;  // let go on the way there, that far past the block
+  for (int k = 0; k < 260 && r == RUNNING && hanging(); k++) {
+    int x = s16(0xaf6);
+    if (x != was) push = x > was ? RT : LT;  // along with the swing, to make it grow
+    if ((x - was) * way > 0 && (x - s16(0xd08)) * way >= lead) break;
+    was = x;
+    play(push | X, 1, never);
+    if (done.n + 3 >= MAXSEG) break;
+  }
   return r;
 }
 
@@ -1274,6 +1316,107 @@ Status fly(Plan &done) {
     if (rng.chance(0.2f)) d = d == LT ? RT : LT;
     play(d | hold, 1, never);
     play(d | A | hold, rng.range(2, 12), never);
+  }
+  return r;
+}
+
+// Wall jump up one wall, over and over: away from it, jump, and back to it, each time as the rise ends.
+Status climb(Plan &done) {
+  Status r = RUNNING;
+  auto play = [&](int btn, int most, auto until) {
+    int k = 0;
+    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    done.add(btn, k);
+  };
+  auto never = [] { return false; };
+  auto spinning = [] { return u8(0xa1f) == 3 || u8(0xa1f) == 0x14; };
+  int to = wall_side(), hops = rng.range(1, 5), hp = u16(0x9c2);
+  if (!to) to = pick_dir(0);
+  int from = to ^ (LT | RT);
+  // How fast she still rises when she kicks off again: the slower, the higher, but the wall can end.
+  int speed = rng.chance(0.6f) ? 0x40 : rng.range(0, 0x200);
+  auto ripe = [&] { return !spinning() || (wall_near(s16(0xaf6), s16(0xafa)) && (u16(0xb36) != 1 || (int)u16(0xb2d) <= speed)); };
+  if (!u16(0xb36)) {  // only a jump out of a run spins
+    if (rng.chance(0.6f)) play(from, rng.range(1, 40), never);
+    play(to, 30, [] { return u8(0xa1f) == 1; });
+    play(to, rng.range(1, 10), never);
+    play(to | A, 6, never);
+  }
+  while (hops-- && r == RUNNING && (int)u16(0x9c2) >= hp && done.n + 4 < MAXSEG) {
+    play(to | A, 90, ripe);
+    if (!spinning() || r != RUNNING) break;
+    play(from, rng.range(2, 4), never);
+    play(from | A, rng.chance(0.7f) ? rng.range(1, 7) : rng.range(7, 24), never);  // far out, to get around a ledge
+  }
+  if (r == RUNNING && rng.chance(0.5f)) play((rng.chance(0.7f) ? to : from) | A, rng.range(4, 40), never);
+  return r;
+}
+
+// One leap along the way given with set_way: a run-up, a spinning jump, and in the air she steers for the next bit
+// of the way, kicking off walls where she would otherwise sink below it. Only the timing is left to chance.
+Status leap(Plan &done) {
+  Status r = RUNNING;
+  auto play = [&](int btn, int n) {
+    int k = 0;
+    while (k < n && r == RUNNING) sm_step(btn, 1, 0), k++, r = status();
+    if (done.n && done.s[done.n - 1].btn == btn) done.s[done.n - 1].n += k;
+    else done.add(btn, k);
+  };
+  const int w = u16(0x7a5), n = g_way.size(), hp = u16(0x9c2);
+  auto wx = [&](int i) { return (g_way[i] & 0xffff) % w * 16 + 8; };
+  auto wy = [&](int i) { return (g_way[i] & 0xffff) / w * 16 + 8; };
+  auto feet = [] { return s16(0xafa) + u16(0xb00) - 8; };
+  auto near = [&](int from, int to) {
+    int best = from, least = INT32_MAX;
+    for (int i = from; i < std::min(n, to); i++) {
+      int d = abs(wx(i) - s16(0xaf6)) + abs(wy(i) - feet());
+      if (d < least) least = d, best = i;
+    }
+    return best;
+  };
+  auto spinning = [] { return u8(0xa1f) == 3 || u8(0xa1f) == 0x14; };
+  auto towards = [&](int x, int slack) { int d = x - s16(0xaf6); return d > slack ? RT : d < -slack ? LT : 0; };
+  int at = near(0, n), dash = rng.chance(0.6f) ? B : 0;
+  if (!u16(0xb36)) {
+    // The side to jump to: where the way goes once it has left the floor.
+    int off = at;
+    while (off < n - 1 && g_way[off] & 0x10000) off++;
+    int side = 0;
+    for (int i = off; i < n && !side; i++) side = towards(wx(i), 12);
+    if (!side || rng.chance(0.15f)) side = rng.chance(0.5f) ? LT : RT;
+    if (rng.chance(0.5f)) play(side ^ (LT | RT) | dash, rng.range(1, 50));
+    for (int k = 0; k < 20 && r == RUNNING && u8(0xa1f) != 1; k++) play(side | dash, 1);
+    if (rng.chance(0.4f)) for (int k = 0; k < 90 && r == RUNNING && !u16(0xb36) && towards(wx(off), 0) == side; k++) play(side | dash, 1);
+    else play(side | dash, rng.range(1, 40));
+    play(side | dash | A, 5);
+  }
+  const int ahead = rng.range(1, 6), slack = rng.range(2, 10);
+  auto rate = [] { return rng.chance(0.4f) ? 0x40 : rng.range(0, 0x500); };  // how fast she may still rise when she kicks off
+  int speed = rate();
+  const int most = rng.chance(0.3f) ? rng.range(20, 120) : 400;
+  int dir = 0, reach = at;
+  for (int t = 0; t < most && r == RUNNING && done.n + 4 < MAXSEG && (int)u16(0x9c2) >= hp; t++) {
+    if (!u16(0xb36)) break;  // landed
+    at = near(at, at + 12);
+    reach = std::max(reach, at);
+    int aim = std::min(n - 1, at + ahead);
+    int wall = 0;
+    for (int i = at; i <= aim && !wall; i++)
+      if (g_way[i] & 0x20000) {  // here she needs the wall
+        int k = (g_way[i] & 0xffff), l = k % w ? W[0x10002 + 2 * (k - 1) + 1] >> 4 : 8;
+        wall = l == 8 || l >= 0xb ? LT : RT;
+      }
+    if (spinning() && (u16(0xb36) != 1 || (int)u16(0xb2d) <= speed) && wall_near(s16(0xaf6), s16(0xafa)) && (wall || feet() > wy(aim) + 4)) {
+      int off = wall_side() ^ (LT | RT);
+      play(off, rng.range(2, 4));
+      play(off | A, rng.chance(0.5f) ? rng.range(1, 8) : rng.range(8, 45));
+      dir = 0, speed = rate();
+      continue;
+    }
+    int want = wall ? wall : towards(wx(aim), slack);
+    if (t % 4 == 0 || !dir) dir = want;
+    bool rise = feet() > wy(aim) - 24 || spinning();
+    play(dir | (rise ? A : 0) | dash, 1);
   }
   return r;
 }
@@ -1385,8 +1528,8 @@ void worker(int idx, double t0) {
           if ((r = status()) != RUNNING) break;
         }
       }
-      if (p.n && p.s[0].btn >= HUNT && p.s[0].btn != SWITCH) {
-        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : fly(done);
+      if (p.n && p.s[0].btn >= LEAP && p.s[0].btn != SWITCH) {
+        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : p.s[0].btn == CLIMB ? climb(done) : p.s[0].btn == LEAP ? leap(done) : fly(done);
         p.n = 0;
         for (int i = 0; i < done.n; i++) frames += done.s[i].n, ran += done.s[i].n;
       }
@@ -1434,6 +1577,84 @@ void flood_static(int w, int h, const uint8_t *ty, const uint8_t *bt, int items,
   flood(m, ty, bt, Caps{items, supers, pbs}, tgt, n_tgt, strict, false, true);
   memcpy(out, m.d.data(), 2 * (size_t)w * h);
 }
+
+// The way from tile src to any of the targets that needs the easiest jumps, as a person would take it: from floor
+// to floor if there are floors, with few wall jumps in a row if not. The live room. Writes the tiles from start to
+// goal, with 0x10000 added where Samus stands and 0x20000 where she kicks off a wall; returns how many, 0 if none.
+int ledge_path(int src, const int32_t *tgt, int n_tgt, int items, int supers, int pbs, int32_t *out, int cap) {
+  W = sm_wram();
+  const int w = u16(0x7a5), h = u16(0x7a7), n = w * h, K = 4, wet = liquid_row();
+  const uint8_t *ty = W + 0x10002, *bt = W + 0x16402;
+  const int floor_jump = items & 0x100 ? 10 : 5, wall_jump = items & 0x100 ? 7 : 4, B = 3 * floor_jump + 1;
+  if (src < 0 || src >= n) return 0;
+  Caps caps{items, supers, pbs};
+  std::vector<uint8_t> c(n), gate(n), goal(n);
+  for (int i = 0; i < n; i++) c[i] = tile_cost(ty, bt, i, w, n, caps);
+  for (int i = 0; i < n; i++)
+    if ((gate[i] = gate_side(ty, bt, i, w, caps))) c[i] = gate[i] == 3 ? 200 : 10;
+  for (int j = 0; j < n_tgt; j++) if (tgt[j] >= 0 && tgt[j] < n) goal[tgt[j]] = 1;
+  auto open = [&](int i) { return c[i] < 60; };
+  auto type = [&](int i) { return ty[2 * i + 1] >> 4; };
+  auto floor = [&](int i) { return i + w >= n || !open(i + w) || type(i + w) == 0xc || type(i + w) == 0xf || type(i + w) == 0xb || (type(i) == 1 && !(bt[i] & 0x80)); };
+  auto low = [&](int i) { return i < w || !open(i - w); };  // no room to stand
+  // A state is a tile, how much further up she can still get (in thirds of a tile), and wall jumps so far.
+  auto id = [&](int i, int up, int k) { return (i * B + up) * K + k; };
+  std::vector<int32_t> dist((size_t)n * B * K, INT32_MAX), from((size_t)n * B * K, -1);
+  std::vector<std::vector<int>> q(1024);
+  int left = 0, end = -1;
+  auto put = [&](int s, int d, int prev) {
+    if (d < dist[s]) dist[s] = d, from[s] = prev, q[d & 1023].push_back(s), left++;
+  };
+  auto arrive = [&](int i, int up, int k, int d, int prev) {
+    if (!open(i)) return;
+    d += c[i] + (low(i) ? (items & 4 ? 4 : 200) : 0);
+    if (floor(i)) put(id(i, low(i) ? 3 : 3 * (i / w > wet ? std::min(floor_jump, 4) : floor_jump), 0), d, prev);  // under a low roof she can only roll
+    else if (!low(i)) put(id(i, up, k), d, prev);
+    else if (items & 4) put(id(i, 0, k), d + 20, prev);
+  };
+  arrive(src, 0, 0, 0, -1);
+  if (!left) put(id(src, 0, 0), 0, -1);
+  for (int d = 0; left > 0 && end < 0; d++) {
+    auto &b = q[d & 1023];
+    for (size_t j = 0; j < b.size() && end < 0; j++) {
+      int s = b[j], k = s % K, up = s / K % B, i = s / K / B, x = i % w, y = i / w;
+      left--;
+      if (dist[s] != d) continue;
+      if (goal[i]) { end = s; break; }
+      bool ground = floor(i);
+      if (y > 0 && up >= 3) arrive(i - w, up - 3, k, d, s);
+      if (y < h - 1 && !ground) arrive(i + w, 0, k, d, s);
+      if (y < h - 1 && ground && open(i + w)) arrive(i + w, 0, k, d + 4, s);  // blocks that break
+      for (int dx = -1; dx <= 1; dx += 2) {
+        if (x + dx < 0 || x + dx >= w) continue;
+        int t = i + dx, going = dx < 0 ? 1 : 2;
+        if (gate[t] && gate[t] != going) continue;
+        if (!open(t)) {
+          if (!ground && !low(i) && y <= wet && wall_jump && k < K - 1 && 3 * wall_jump > up)
+            put(id(i, 3 * wall_jump, k + 1), d + (k == 0 ? 25 : k == 1 ? 50 : 150), s);
+        } else if (ground || up) arrive(t, ground ? up : up - 1, k, d, s);
+        else if (y < h - 1 && open(i + w)) arrive(t + w, 0, k, d + 1, s);  // drifting while she falls
+      }
+      if (k == K - 1 && !ground) continue;
+    }
+    b.clear();
+  }
+  std::vector<int32_t> way;
+  for (int s = end; s >= 0; s = from[s]) {
+    int i = s / K / B, p = from[s], flags = (floor(i) ? 0x10000 : 0) | (p >= 0 && p / K / B == i ? 0x20000 : 0);
+    way.push_back(i | flags);
+  }
+  std::reverse(way.begin(), way.end());
+  int m = std::min<int>(way.size(), cap);
+  std::copy(way.begin(), way.begin() + m, out);
+  return m;
+}
+
+// The way that the next searches may follow, as from ledge_path; n = 0 for none.
+void set_way(const int32_t *way, int n) { g_way.assign(way, way + n); }
+
+// Tiles that the next searches take for walls; n = 0 for none.
+void set_shut(const int32_t *tiles, int n) { g_shut.assign(tiles, tiles + n); dist_cache.clear(); }
 
 // Search from the emulator's current state. On success out[] receives one button word per frame.
 int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *out, int out_cap, Result *res) {

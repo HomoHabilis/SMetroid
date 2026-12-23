@@ -67,6 +67,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("run")
     ap.add_argument("--core", required=True)
+    ap.add_argument("--after", type=int, default=0, help="frames to go on for without touching a button")
+    ap.add_argument("--picture", help="save the last picture here (.npy)")
     a = ap.parse_args()
     run = np.load(a.run)
     core, t0, room = Core(a.core, rom_path()), time.time(), 0
@@ -81,6 +83,14 @@ def main():
     if want is not None:
         differ = np.nonzero(core.ram != want)[0]
         print("same memory" if not len(differ) else f"{len(differ)} bytes differ: {[hex(v) for v in differ[:20]]}")
+    for _ in range(a.after):
+        core.frame(0)
+    if a.picture:
+        core.want_video = True
+        for _ in range(3):
+            core.frame(0)
+        np.save(a.picture, core.picture)
+    print(f"game state {core.u16(0x998):#x} (0x27: ending)", "in", time.strftime("%H:%M:%S", time.gmtime(n / 50)), "of PAL time")
 
 
 if __name__ == "__main__":

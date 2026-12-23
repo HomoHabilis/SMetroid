@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Winning run player</title>
+<meta name="claude:search" content="A player that shows a solver beating Super Metroid in real time. It runs a SNES emulator in the page and feeds it the recorded button presses. The viewer opens their own ROM file, then can pause, speed up, skip from room to room and jump to bosses and items. Dark crimson page with the game screen on top and a list of moments below.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Chakra+Petch:wght@600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#2b0e15;--deep:#1c080d;--panel:#43161f;--line:#6b2a34;--ink:#fdeee2;--soft:#dcb3a8;--hot:#ffc02e;--hotink:#2b0e15}
+*{box-sizing:border-box;min-width:0}
+html{height:100%}
+body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Chakra Petch",Barlow,sans-serif;font-weight:600;line-height:1.1;margin:0}
+h1{font-size:22px}h2{font-size:22px;margin-bottom:12px}
+button,select{font:600 16px Barlow,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 14px;cursor:pointer}
+button:hover{border-color:var(--hot)}button[aria-pressed=true],#play{background:var(--hot);color:var(--hotink);border-color:var(--hot)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#stage{background:var(--deep);padding:0 16px 16px}
+#stage>div{max-width:920px;margin:auto}
+#top{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:14px 0;flex-wrap:wrap}
+#where{color:var(--soft)}
+#screen{position:relative;width:min(100%,calc((100vh - 330px)*1.306));min-width:min(100%,300px);margin:auto;aspect-ratio:1.306;background:#000}
+canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
+#screen:fullscreen{width:100vw;height:100vh;display:grid;place-items:center}
+#screen:fullscreen canvas{width:min(100vw,130.6vh);height:min(100vh,76.57vw)}
+#gate{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;padding:16px;text-align:center;background:var(--panel)}
+#gate p{margin:0;max-width:44ch}#gate[hidden],#busy[hidden]{display:none}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+label.pick{display:grid;place-items:center;background:var(--hot);color:var(--hotink);font-weight:600;min-height:48px;padding:0 22px;border-radius:6px;cursor:pointer}
+#file:focus-visible+label{outline:3px solid var(--ink);outline-offset:2px}
+#problem{color:var(--hot);font-weight:600}#problem:empty{display:none}
+#busy{position:absolute;left:0;right:0;bottom:0;background:var(--deep);padding:6px 12px;text-align:center;opacity:.94}
+#time{display:flex;gap:12px;align-items:center;padding:10px 0 6px;font-variant-numeric:tabular-nums}
+#seek{flex:1;height:44px;margin:0;accent-color:var(--hot);cursor:pointer}
+.row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:8px}
+#play{min-width:92px}
+#pad{display:flex;flex-wrap:wrap;gap:5px;justify-content:center;padding-top:14px}
+#pad span{min-width:34px;text-align:center;padding:2px 8px;border:1px solid var(--line);border-radius:5px;color:var(--soft);font-size:14px}
+#pad .on{background:var(--hot);color:var(--hotink);border-color:var(--hot)}
+#list{padding:32px 16px 48px}#list>div{max-width:920px;margin:auto}
+#moments{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:8px}
+#moments button{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;width:100%}
+#moments small{font-weight:400;font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums}
+#moments .boss{background:#7c1f1f;border-color:#a93a2f}#moments .boss small{color:var(--ink)}
+#moments .now{box-shadow:0 0 0 2px var(--hot)}
+#roomrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:28px 0 0}#rooms{flex:1 1 260px;max-width:100%}
+#note{color:var(--soft);max-width:68ch;margin:28px 0 0}
+</style>
+</head>
+<body>
+<section id="stage"><div>
+  <div id="top"><h1>Winning run player</h1><span id="where">Super Metroid, played by the solver</span></div>
+  <div id="screen">
+    <canvas id="tv" width="256" height="224" aria-label="Game screen"></canvas>
+    <div id="gate">
+      <p>Open your own European Super Metroid ROM, as .sfc, .smc or the .zip. It stays on this device.</p>
+      <input id="file" type="file"><label class="pick" for="file">Open the ROM</label>
+      <p id="problem" role="alert"></p>
+    </div>
+    <div id="busy" role="status" hidden></div>
+  </div>
+  <div id="time"><span id="clock">0:00:00</span><input id="seek" type="range" min="0" max="1" value="0" step="1" aria-label="Position in the run"><span id="total"></span></div>
+  <div class="row"><button id="prev">Previous room</button><button id="play">Play</button><button id="next">Next room</button></div>
+  <div class="row" id="speeds"></div>
+  <div class="row"><button id="mute" aria-pressed="true">Sound</button><button id="full">Full screen</button></div>
+  <div id="pad" aria-hidden="true"></div>
+</div></section>
+<section id="list"><div>
+  <h2>Jump to a moment</h2>
+  <div id="moments"></div>
+  <div id="roomrow"><label for="rooms">Or to a room</label><select id="rooms"></select></div>
+  <p id="note">The page emulates the console with snes9x and presses the recorded buttons, exactly as they were found. Each jump point holds the console's state on entering a room. Sound plays at normal speed only. Keys: space to pause, left and right arrows for rooms, up and down for speed.</p>
+</div></section>
+<script src="core.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const SPEEDS = [0.5, 1, 2, 4, 8, 16], PAD = [["←", 9], ["↑", 11], ["↓", 10], ["→", 8], ["B", 15], ["A", 7], ["Y", 14], ["X", 6], ["L", 5], ["R", 4], ["Select", 13], ["Start", 12]];
+const tv = $("tv").getContext("2d");
+let run, buttons, core, key, frame = 0, room = 0, playing = false, speed = 1, sound = true, audio, gain, due = 0, owed = 0, last = 0, job = 0;
+const group = { file: -1, packed: null, states: [] };
+
+const clock = f => { const s = Math.floor(f / run.fps); return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
+const roomAt = f => { let a = 0, b = run.rooms.length - 1; while (a < b) { const m = a + b + 1 >> 1; if (run.rooms[m].at <= f) a = m; else b = m - 1; } return a; };
+const busy = text => { $("busy").hidden = !text; $("busy").textContent = text || ""; };
+const problem = text => { $("problem").textContent = text; };
+const unpack = async (bytes, how) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(how))).arrayBuffer());
+const hex = b => Array.from(new Uint8Array(b), v => v.toString(16).padStart(2, "0")).join("");
+
+async function get(name) {
+  const r = await fetch(name);
+  if (!r.ok) throw new Error(`${name} did not load (${r.status})`);
+  return r;
+}
+
+async function data(name) {
+  const text = atob(await (await get(name + ".txt")).text()), out = new Uint8Array(text.length);
+  for (let i = 0; i < out.length; i++) out[i] = text.charCodeAt(i);
+  return out;
+}
+
+// -- the ROM ----------------------------------------------------------------------------------
+async function unzip(z) {
+  const v = new DataView(z.buffer, z.byteOffset, z.length);
+  let end = z.length - 22;
+  while (end >= 0 && v.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) return null;
+  for (let i = 0, at = v.getUint32(end + 16, true); i < v.getUint16(end + 10, true); i++) {
+    const how = v.getUint16(at + 10, true), size = v.getUint32(at + 20, true), full = v.getUint32(at + 24, true), local = v.getUint32(at + 42, true);
+    if (full === run.romSize || full === run.romSize + 512) {
+      const from = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true), data = z.subarray(from, from + size);
+      return how === 8 ? unpack(data, "deflate-raw") : data;
+    }
+    at += 46 + v.getUint16(at + 28, true) + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+  }
+  return null;
+}
+
+async function insert(data) {
+  if (data[0] === 0x50 && data[1] === 0x4b) data = await unzip(data) || data;
+  if (data.length === run.romSize + 512) data = data.slice(512);
+  if (hex(await crypto.subtle.digest("SHA-1", data)) !== run.sha1)
+    throw new Error("This is another game or version. The run was made on the European ROM (En, Fr, De), unmodified.");
+  return data;
+}
+
+const shelf = () => new Promise((ok, no) => {
+  const r = indexedDB.open("player", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("rom");
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => no(r.error);
+});
+const kept = async rom => {
+  const db = await shelf();
+  return new Promise((ok, no) => {
+    const s = db.transaction("rom", rom ? "readwrite" : "readonly").objectStore("rom"), r = rom ? s.put(rom, "rom") : s.get("rom");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+};
+
+async function boot(rom) {
+  busy("Starting the console");
+  key = await crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", rom), "AES-CTR", false, ["decrypt"]);
+  core = await Core.open(await unpack(await data("core"), "deflate"), rom);
+  $("gate").hidden = true;
+  for (const b of document.querySelectorAll("button,#rooms,#seek")) b.disabled = false;
+  let f = 0;
+  try { f = +localStorage.getItem("frame") || 0; } catch {}
+  await go(f < run.frames ? f : 0);
+}
+
+// -- jumping ----------------------------------------------------------------------------------
+async function state(k) {
+  const file = Math.floor(k / run.perFile), first = file * run.perFile;
+  if (group.file !== file) {
+    const packed = await data(`rooms${file}`);
+    Object.assign(group, { file, packed, states: [] });
+  }
+  const { packed, states } = group;
+  while (states.length <= k - first) {
+    const r = run.rooms[first + states.length], counter = new Uint8Array(16);
+    new DataView(counter.buffer).setUint32(0, r.at + 1);
+    const s = await unpack(await crypto.subtle.decrypt({ name: "AES-CTR", counter, length: 64 }, key, packed.subarray(r.from, r.from + r.size)), "deflate");
+    const before = states.at(-1);
+    if (before) for (let i = 0; i < s.length; i++) s[i] ^= before[i];
+    states.push(s);
+  }
+  return states[k - first];
+}
+
+/** Go to any frame: from the state of the room it is in, then as fast as the device can. */
+async function go(target) {
+  const mine = ++job;
+  target = Math.max(0, Math.min(run.frames - 1, Math.round(target)));
+  const k = roomAt(target);
+  try {
+    if (!(frame <= target && frame >= run.rooms[k].at && frame > 0)) {
+      if (run.rooms[k].at <= target) {
+        busy("Loading the room");
+        const s = await state(k);
+        if (mine !== job) return;
+        core.load(s);
+        frame = run.rooms[k].at;
+      } else if (frame > target || frame === 0) {
+        return restart(target);
+      }
+    }
+    while (frame < target) {
+      const until = performance.now() + 40;
+      while (frame < target && performance.now() < until) advance(Math.min(30, target - frame), false);
+      busy(`Winding on, ${clock(target - frame)} to go`);
+      show();
+      await new Promise(r => setTimeout(r));
+      if (mine !== job) return;
+    }
+    if (frame === run.rooms[k].at) advance(1, false);
+    busy("");
+    quiet();
+    show();
+  } catch (e) {
+    if (mine === job) busy(`${e.message}. Try again.`);
+  }
+}
+
+/** Before the first room there is only the title and the story: play them from power-on. */
+async function restart() {
+  busy("Loading the start");
+  const s = await state(0);
+  core.load(s);
+  frame = run.rooms[0].at;
+  advance(1, false);
+  busy("");
+  quiet();
+  show();
+}
+
+function advance(n, loud) {
+  n = Math.min(n, run.frames - frame);
+  if (n <= 0) return false;
+  core.play(buttons.subarray(frame, frame + n), loud);
+  frame += n;
+  return true;
+}
+
+// -- picture, sound, time -----------------------------------------------------------------------
+function show() {
+  const p = core.picture;
+  if (p.width && p.height) {
+    if (tv.canvas.width !== p.width || tv.canvas.height !== p.height) Object.assign(tv.canvas, { width: p.width, height: p.height });
+    tv.putImageData(new ImageData(p.data, p.width, p.height), 0, 0);
+  }
+  $("clock").textContent = clock(frame);
+  if (document.activeElement !== $("seek") || !$("seek").matches(":active")) $("seek").value = frame;
+  const held = buttons[Math.max(0, frame - 1)];
+  [...$("pad").children].forEach((e, i) => e.classList.toggle("on", !!(held >> PAD[i][1] & 1)));
+  const k = roomAt(frame);
+  if (k !== room || !$("where").dataset.k) {
+    room = k;
+    const r = run.rooms[k];
+    $("where").dataset.k = k;
+    $("where").textContent = `${r.area}, room ${k + 1} of ${run.rooms.length}`;
+    $("rooms").value = k;
+    try { localStorage.setItem("frame", r.at); } catch {}
+  }
+  const now = run.moments.findLastIndex(m => m.at <= frame);
+  [...$("moments").children].forEach((e, i) => e.classList.toggle("now", i === now));
+}
+
+function quiet() { due = 0; owed = 0; last = 0; }
+
+function speak() {
+  const s = core.sound, n = s.length >> 1;
+  if (!n) return;
+  const b = audio.createBuffer(2, n, audio.sampleRate), l = b.getChannelData(0), r = b.getChannelData(1);
+  for (let i = 0; i < n; i++) { l[i] = s[2 * i] / 32768; r[i] = s[2 * i + 1] / 32768; }
+  const node = audio.createBufferSource();
+  node.buffer = b;
+  node.connect(gain);
+  if (due < audio.currentTime) due = audio.currentTime + 0.06;
+  node.start(due);
+  due += n / audio.sampleRate;
+}
+
+function tick(t) {
+  requestAnimationFrame(tick);
+  if (!playing || !core || !$("busy").hidden) { last = t; return; }
+  let more = true;
+  if (sound && speed === 1 && audio?.state === "running") {
+    // the sound card keeps the time
+    for (let i = 0; i < 6 && more && due < audio.currentTime + 0.1; i++) if (more = advance(1, true)) speak();
+  } else {
+    owed = Math.min(owed + (last ? t - last : 0) / 1000 * run.fps * speed, 6 * Math.max(1, speed));
+    const until = performance.now() + 30;
+    while (owed >= 1 && more && performance.now() < until) {
+      const n = Math.min(Math.floor(owed), 8);
+      more = advance(n, false);
+      owed -= n;
+    }
+  }
+  last = t;
+  show();
+  if (!more) toggle(false);
+}
+
+function toggle(on = !playing) {
+  if (on && frame >= run.frames - 1) go(0);
+  playing = on;
+  $("play").textContent = on ? "Pause" : "Play";
+  if (on && !audio) {
+    try {
+      audio = new AudioContext({ sampleRate: 32040 });
+      gain = audio.createGain();
+      gain.connect(audio.destination);
+    } catch { audio = null; }
+  }
+  if (on) audio?.resume(); else audio?.suspend();
+  quiet();
+}
+
+function setSpeed(s) {
+  speed = s;
+  quiet();
+  [...$("speeds").children].forEach((b, i) => b.setAttribute("aria-pressed", SPEEDS[i] === s));
+}
+const skip = d => go(run.rooms[Math.max(0, Math.min(run.rooms.length - 1, d < 0 && frame - run.rooms[room].at > 100 ? room : room + d))].at + (d < 0 && room + d < 0 ? 0 : 1));
+
+// -- controls -----------------------------------------------------------------------------------
+function build() {
+  $("total").textContent = clock(run.frames);
+  $("seek").max = run.frames - 1;
+  $("speeds").append(...SPEEDS.map(s => Object.assign(document.createElement("button"), { id: `speed${s}`, textContent: `${s}×`, onclick: () => setSpeed(s) })));
+  $("pad").append(...PAD.map(([name]) => Object.assign(document.createElement("span"), { textContent: name })));
+  run.moments = [{ at: run.rooms[0].at, what: "The start" }, ...run.rooms.flatMap(r => r.got.filter(g => g.kind !== "tank"))];
+  const escape = run.rooms.findLast(r => r.room === "DD58");
+  if (escape) run.moments.push({ at: escape.at, what: "Mother Brain, last visit", kind: "boss" });
+  const ship = run.rooms.at(-1);
+  run.moments.push({ at: ship.at, what: "Back to the ship" });
+  run.moments = run.moments.filter((m, i, all) => m.what !== "Mother Brain").sort((a, b) => a.at - b.at);
+  $("moments").append(...run.moments.map(m => {
+    const b = document.createElement("button"), t = document.createElement("small");
+    // open a little before it happens, from the room it happens in
+    const from = m.kind ? Math.max(run.rooms[roomAt(m.at)].at + 1, m.at - (m.kind === "boss" ? 60 : 10) * 50) : m.at + 1;
+    b.textContent = m.what;
+    b.className = m.kind || "";
+    t.textContent = clock(m.at);
+    b.append(t);
+    b.onclick = () => { go(from); $("stage").scrollIntoView({ behavior: "smooth" }); };
+    return b;
+  }));
+  let area, box;
+  run.rooms.forEach((r, k) => {
+    if (r.area !== area) { box = document.createElement("optgroup"); box.label = area = r.area; $("rooms").append(box); }
+    const got = r.got.map(g => g.what);
+    box.append(new Option(`${k + 1}. ${clock(r.at)}, room ${r.room}${got.length ? ": " + got.join(", ") : ""}`, k));
+  });
+  setSpeed(1);
+  $("play").onclick = () => toggle();
+  $("prev").onclick = () => skip(-1);
+  $("next").onclick = () => skip(1);
+  $("rooms").onchange = e => go(run.rooms[+e.target.value].at + 1);
+  $("seek").onchange = e => go(+e.target.value);
+  $("seek").oninput = e => { $("clock").textContent = clock(+e.target.value); };
+  $("mute").onclick = () => { sound = !sound; $("mute").setAttribute("aria-pressed", sound); if (gain) gain.gain.value = sound ? 1 : 0; quiet(); };
+  $("full").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("screen").requestFullscreen()).catch(() => {});
+  $("tv").onclick = () => toggle();
+  addEventListener("keydown", e => {
+    if (!core || /SELECT|INPUT/.test(e.target.tagName) || e.target.tagName === "BUTTON" && e.key === " ") return;
+    const i = SPEEDS.indexOf(speed);
+    const act = { " ": () => toggle(), ArrowLeft: () => skip(-1), ArrowRight: () => skip(1), ArrowUp: () => setSpeed(SPEEDS[Math.min(i + 1, SPEEDS.length - 1)]), ArrowDown: () => setSpeed(SPEEDS[Math.max(i - 1, 0)]) }[e.key];
+    if (act) { e.preventDefault(); act(); }
+  });
+  for (const b of document.querySelectorAll("button,#rooms,#seek")) b.disabled = true;
+}
+
+async function main() {
+  run = await (await get("run.json")).json();
+  build();
+  buttons = new Uint16Array((await unpack(await data("buttons"), "deflate")).buffer);
+  $("file").onchange = async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    problem("");
+    try {
+      const rom = await insert(new Uint8Array(await f.arrayBuffer()));
+      kept(rom).catch(() => {});
+      await boot(rom);
+    } catch (err) { busy(""); problem(err.message); }
+    e.target.value = "";
+  };
+  const rom = await kept().catch(() => null);
+  if (rom) await boot(rom);
+  requestAnimationFrame(tick);
+}
+main().catch(e => problem(`The player could not start: ${e.message}`));
+}
+</script>
+</body>
+</html>

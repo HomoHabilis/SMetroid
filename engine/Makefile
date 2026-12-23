@@ -23,3 +23,7 @@ build/obj/shim.o build/obj/search.o: build/obj/%.o: %.cpp
 build/obj/%.o: $(SRC)/%.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(FLAGS) -c $< -o $@
+
+.PHONY: names
+names:
+	@echo $(NAMES)

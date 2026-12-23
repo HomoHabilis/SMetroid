@@ -77,6 +77,8 @@ void add(void *p, size_t n) { g_regions.push_back({p, n}); }
 
 extern "C" {
 
+int sm_init_data(const uint8_t *data, size_t n);
+
 // Returns 0 on success.
 int sm_init(const char *rom_path) {
   FILE *f = fopen(rom_path, "rb");
@@ -89,7 +91,11 @@ int sm_init(const char *rom_path) {
   size_t got = fread(rom.data(), 1, n, f);
   fclose(f);
   if ((long)got != n) return 2;
+  return sm_init_data(rom.data(), n);
+}
 
+// The ROM has to stay where it is.
+int sm_init_data(const uint8_t *data, size_t n) {
   retro_set_environment(cb_env);
   retro_set_video_refresh(cb_video);
   retro_set_audio_sample(cb_audio);
@@ -97,7 +103,7 @@ int sm_init(const char *rom_path) {
   retro_set_input_poll(cb_poll);
   retro_set_input_state(cb_input);
   retro_init();
-  retro_game_info gi = {rom_path, rom.data(), (size_t)n, nullptr};
+  retro_game_info gi = {"game.sfc", data, n, nullptr};
   if (!retro_load_game(&gi)) return 3;
 
   // WRAM first: search code reads it straight out of a snapshot.

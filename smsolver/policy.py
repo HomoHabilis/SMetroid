@@ -28,6 +28,14 @@ class Player(Game):
         n = l.policy_sizes(sizes)
         assert tuple(sizes[:10]) == (QUANT, VH, VW, VC, VN, NA, CROP, H1, H2, HF), "engine and policy.py disagree"
         self.n_weights = sizes[n - 1]
+        self.share = 0.0  # how often the network picks the move in ordinary searches
+
+    def run_search(self, goal, *a, **kw):
+        """The network helps on the way to doors and places. Fights, locks, given ways and grappling stay with the hand-written moves."""
+        special = any(kw.get(k) for k in ("fight", "kill", "stage", "push")) or len(kw.get("way", ())) or kw.get("lock_arg", -1) >= 0 or kw.get("weapons", 0) & 16
+        if self.share and goal in ("door", "region") and not special:
+            kw.setdefault("policy", self.share)
+        return super().run_search(goal, *a, **kw)
 
     def set_net(self, weights):
         w = np.ascontiguousarray(weights, np.float32)

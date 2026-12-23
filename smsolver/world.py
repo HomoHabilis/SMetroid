@@ -47,6 +47,8 @@ def decompress(d, o):
 class World:
     KILL = 61  # lock_cost of a door that opens once the room's enemies are dead
     HEAT = 12  # how much longer a tile of way feels in a hot room
+    STATUES = 5  # kind of grey door that opens once the statues have done their show
+    WET = 12 # ... and under water without the Gravity Suit
     BOSS = 400  # ... once the boss in this room is dead
 
     def __init__(self, game):
@@ -174,6 +176,10 @@ class World:
         masks = [m for m in masks if not self.g.boss_bits(room.area) & m]
         return room.area << 8 | masks[0] if masks else None
 
+    def statues(self, ptr):
+        """Whether this is the room of the statues, which open the way once the bosses are dead."""
+        return any(self.grey(p) and p.arg >> 10 & 31 == self.STATUES for p in self.rom.plms(self.state(self.rooms[ptr])))
+
     @staticmethod
     def grey(p):
         return 0xC842 <= p.id < 0xC85A or p.id == 0xBAF4
@@ -219,6 +225,8 @@ class World:
             kind = p.arg >> 10 & 31
             if kind == 3:
                 return self.KILL
+            if kind == self.STATUES:
+                return 1  # a while after Samus came in
             if kind < 3 and g.boss_bits(room.area) >> kind & 1:
                 return 0
             return self.BOSS if self.boss(room) else None
@@ -255,6 +263,18 @@ class World:
         glow = self.rom.u8(0x83, fx + 13) if fx else 0
         return room.area == 2 and (glow & 8 > 0 or glow & 0x82 == 0x82)
 
+    def water(self, room):
+        """Row of tiles where the water of a room begins, if it slows Samus down, else None."""
+        fx = self.state(room).fx
+        if self.g.u16(0x9A2) & 0x20 or not fx:
+            return None
+        for _ in range(8):  # one entry for some doors, then one for all others
+            if not self.rom.u16(0x83, fx):
+                break
+            fx += 16
+        y = self.rom.u16(0x83, fx + 2)
+        return y >> 4 if self.rom.u8(0x83, fx + 9) == 6 and y < room.h * 256 else None
+
     def feel_heat(self):
         """Stand still for a second in a copy of the present to see whether this room is hot."""
         g = self.g
@@ -283,8 +303,9 @@ class World:
         ty, bt = np.ascontiguousarray(ty), np.ascontiguousarray(bt)
         w, h = room.w * 16, room.h * 16
         tg = np.asarray(targets, np.int32)
+        steps = 0x10000 * (g.beams & 2 > 0 and len(self.enemy_hp(self.state(room))) > 2)  # enemies to freeze and stand on
         out = np.empty(w * h, np.uint16)
-        g.lib.flood_static(w, h, ty.ctypes.data, bt.ctypes.data, g.items, supers, pbs,
+        g.lib.flood_static(w, h, ty.ctypes.data, bt.ctypes.data, g.items | steps, supers, pbs,
                            tg.ctypes.data, tg.size, int(strict), out.ctypes.data)
         return out
 
@@ -296,6 +317,19 @@ class World:
                 if s.cond == 0xE612:
                     rooms.setdefault(s.arg, set()).add(r.ptr)
         return {p: e for e, ps in rooms.items() if len(ps) < 3 and not self.g.event(e) for p in ps}
+
+    def here(self, room):
+        g = self.g
+        return [min(max(g.y >> 4, 0), room.h * 16 - 1) * room.w * 16 + min(max(g.x >> 4, 0), room.w * 16 - 1)]
+
+    def near_entries(self, room, reach=120):
+        """Ways into the room Samus is in that end close to her: coming in there again would not help."""
+        dist, out = self.flood(room, self.here(room), True), [("at",)]
+        for other in self.rooms.values():
+            for d in other.doors:
+                if d.dest == room.ptr and min((dist[t] for t in self.entry_tiles(d)), default=60000) <= reach:
+                    out.append(("door", d.ptr))
+        return out
 
     def note_openings(self):
         """Remember which walls of a boss room came down with the boss."""
@@ -313,7 +347,7 @@ class World:
         """
         g = self.g
         room0 = self.rooms[g.room]
-        start = [min(max(g.y >> 4, 0), room0.h * 16 - 1) * room0.w * 16 + min(max(g.x >> 4, 0), room0.w * 16 - 1)]
+        start = self.here(room0)
         best, secrets = {("at",): (0, None)}, self.secrets()
         pq = [(0, ("at",))]
         by_room = {}
@@ -333,7 +367,7 @@ class World:
             # Ways that need supers or power bombs Samus has run out of cost a search for more.
             bare = self.flood(room, src, live, strict, g.u16(0x9CA), g.u16(0x9CE)) if dry else dist
 
-            hot = self.hot(room)
+            hot, wet, w = self.hot(room), self.water(room), room.w * 16
 
             def push(n, tiles, extra):  # uses dist as it is at the time of the call
                 if not len(tiles):
@@ -342,6 +376,8 @@ class World:
                 if v >= 59000:
                     return
                 v += v * self.HEAT * hot
+                if wet is not None and max(min(src) // w, tiles.min() // w) > wet + 3:
+                    v = v * self.WET + 300 + 30 * max(0, int(min(src) // w - tiles.max() // w))  # low jumps
                 if dry and bare[tiles].min() >= 59000:
                     if unlocked:
                         return
@@ -357,7 +393,7 @@ class World:
                 lock = self.lock_cost(room, k)
                 if lock is not None and not (unlocked and lock in (8, 500)):
                     out = self.exit_tiles(room, k)
-                    if live and lock and len(out) and dist[out].min() >= 59000:  # closed for now
+                    if live and len(out) and dist[out].min() >= 59000:  # closed for now, or just closing
                         keep, dist = dist, self.flood(room, src, False, strict)
                         push(("door", d.ptr), out, 12 + lock)
                         dist = keep

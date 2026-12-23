@@ -16,6 +16,8 @@ No ROM, savestate or other data from the game is in this repository. You need yo
 | `smsolver/rooms.py`, `world.py` | Read the ROM's rooms and work out which doors, items and bosses can be reached with the present equipment. |
 | `smsolver/game.py` | One running game: state, inputs so far, searches, runways for boosted jumps, weak spots of bosses. |
 | `smsolver/campaign.py` | Decides where to go next: items, ammunition, bosses, detours after something failed. |
+| `smsolver/verify.py` | Replays the buttons of a run from power-on on an unmodified core and compares the console's memory. |
+| `player/` | A web page that plays a run in real time, with speed control and jumps between rooms. The viewer opens their own ROM. |
 
 ## Use
 
@@ -37,3 +39,15 @@ A goal is a door, an item, a dead boss, a place or a refill. Each state gets a s
 taking into account what Samus can break and how high she can jump, plus losses of health and ammunition.
 Places where a lot of tries failed become more expensive, so the search looks for another way around.
 Bosses are fought in stages, and a stage that cannot be won is undone together with the one before it.
+
+## Watching a run
+
+```sh
+pip install ziglang && player/build.sh        # snes9x for the browser: player/build/core.wasm
+python3 -c "import numpy as np; np.load('run.npz')['inputs'].astype('<u2').tofile('run.bin')"
+mkdir recorded && node player/record.js rom.sfc run.bin recorded    # about 15 minutes for a whole game
+node player/pack.js rom.sfc run.bin recorded www                    # www/ is the page: serve it from any web server
+```
+
+The jump points in `www/` are states of the console and contain parts of the game. They are encrypted with the ROM
+as the key, but keep them out of the repository all the same.
