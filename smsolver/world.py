@@ -181,11 +181,16 @@ class World:
             if kind < 3 and g.boss_bits(room.area) >> kind & 1:
                 return 0
             return self.BOSS if self.boss(room) else None
-        if p.id < 0xC872:
-            return 15 if g.u16(0x9D0) else None
-        if p.id < 0xC88A:
-            return 8 if g.u16(0x9CC) else None
-        return 8 if g.u16(0x9C6) >= 5 or g.u16(0x9CA) else None
+        mis, sup, pb = self.key_cost(p)
+        if not (g.u16(0x9C8) >= mis > 0 or g.u16(0x9CC) >= sup > 0 or g.u16(0x9D0) >= pb > 0):
+            return None
+        enough = g.u16(0x9C6) >= mis > 0 or g.u16(0x9CA) >= sup > 0 or g.u16(0x9CE) >= pb > 0
+        return 8 if enough else 500  # 500: ammunition has to be found first
+
+    @staticmethod
+    def key_cost(p):
+        """(missiles, supers, power bombs) that open a coloured door, any one of them; 0 = does not work."""
+        return (0, 0, 1) if p.id < 0xC872 else (0, 1, 0) if p.id < 0xC88A else (5, 1, 0)
 
     # -- planning ----------------------------------------------------------------------------
     def flood(self, room, targets, live=False, strict=True):

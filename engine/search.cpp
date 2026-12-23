@@ -289,11 +289,13 @@ void update_hint(uint64_t th) {
 }
 
 // ---- goal / failure tests ------------------------------------------------------------------
-// How far health / missiles are below the wanted amounts (rect[0], rect[1]), 0..2.
+// How far health, missiles, supers and power bombs are below the wanted amounts (rect[0..3]).
 float refill_left() {
-  float e = P.rect[0] ? std::max(0, P.rect[0] - u16(0x9c2)) / (float)P.rect[0] : 0;
-  float m = P.rect[1] ? std::max(0, P.rect[1] - u16(0x9c6)) / (float)P.rect[1] : 0;
-  return e + m;
+  const int at[4] = {0x9c2, 0x9c6, 0x9ca, 0x9ce};
+  float left = 0;
+  for (int i = 0; i < 4; i++)
+    if (P.rect[i]) left += std::max(0, P.rect[i] - u16(at[i])) / (float)P.rect[i];
+  return left;
 }
 
 enum Status { RUNNING, WON, LOST };

@@ -12,7 +12,7 @@ NAMES := apu/apu apu/bapu/dsp/sdsp apu/bapu/smp/smp apu/bapu/smp/smp_state bsx c
 OBJ := $(NAMES:%=build/obj/%.o) build/obj/shim.o build/obj/search.o
 
 build/libsmcore.so: $(OBJ)
-	$(CXX) $(FLAGS) -shared -o $@ $^ -lm -lpthread
+	$(CXX) $(FLAGS) $(LDX) -shared -o $@ $^ -lm -lpthread
 
 build/obj/shim.o build/obj/search.o: build/obj/%.o: %.cpp
 	@mkdir -p $(@D)

@@ -59,17 +59,17 @@ class Campaign:
                 near.append((c, n))
         return min(near) if near else min(opts) if opts else None
 
-    def weapons(self):
-        """HUD items with ammunition, as a bit mask for the search (0: nothing to select)."""
+    def weapons(self, supers=False, pbs=False):
+        """HUD items the search may select, as a bit mask (0: nothing). Rare ammunition only on request."""
         g = self.g
-        m = 1 | 2 * bool(g.u16(0x9C6)) | 4 * bool(g.u16(0x9CA)) | 8 * bool(g.u16(0x9CE))
+        m = 1 | 2 * bool(g.u16(0x9C6)) | 4 * bool(supers and g.u16(0x9CA)) | 8 * bool(pbs and g.u16(0x9CE))
         return m if m != 1 else 0
 
     def refill_wish(self, best):
         """A refill stop worth making now, as (score, node), or None."""
         g = self.g
         low_hp = g.hp < 0.45 * g.u16(0x9C4)
-        low_mis = g.u16(0x9C8) and g.u16(0x9C6) < min(5, g.u16(0x9C8))
+        low_mis = g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8))
         opts = []
         for n, (c, _) in best.items():
             if n[0] == "station":
@@ -80,9 +80,9 @@ class Campaign:
 
     def low(self):
         g = self.g
-        return g.hp < 0.45 * g.u16(0x9C4) or g.u16(0x9C6) < min(5, g.u16(0x9C8))
+        return g.hp < 0.45 * g.u16(0x9C4) or g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8))
 
-    def farm(self, full=False, seconds=15):
+    def farm(self, full=False, seconds=10, need=None):
         """Collect drops from the enemies in this room if health or missiles are low.
 
         full: stock up for a boss. Returns True if the wanted amounts were reached.
@@ -92,12 +92,16 @@ class Campaign:
         a, b = (0.75, 15) if full else (0.45, 5)
         want = (int(mx * (0.85 if full else 0.7)) if hp < a * mx else 0,
                 min(mm, max(10, b)) if mis < min(b, mm) else 0, 0, 0)
+        if need:
+            want = (0,) + tuple(n if n > g.u16(a) else 0 for n, a in zip(need, (0x9C6, 0x9CA, 0x9CE)))
         if not any(want):
             return True
+        if not full and not need and (self.farms.get(g.room, 0) < 0 or not self.low()):
+            return False
         if not any(g.u16(0xF78 + 64 * k) and 0 < g.u16(0xF8C + 64 * k) < 2000 for k in range(32)):
             return False
         r = g.run_search("refill", rect=want, seconds=seconds, solutions=2, w_hurt=0.1, w_kill=0.02, acts=dict(fight=4, shoot=3))
-        self.say(f"  FARM in {g.room:04X} want {want[:2]}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)}")
+        self.say(f"  FARM in {g.room:04X} want {want}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)} sup={g.u16(0x9CA)}")
         if r.found:
             g.settle()  # an item box may be open
         self.farms[g.room] = self.farms.get(g.room, 0) + (1 if r.found else -1)
@@ -165,7 +169,7 @@ class Campaign:
         self.save(f"before{room.ptr:04X}")
         for i in range(3):
             r = g.run_search("boss", bit, fight=1, seconds=30 + 30 * i, solutions=3, w_boss=80 / max(g.u16(0xF8C + 64 * slot), 1),
-                             weapons=self.weapons(), enemy_slot=slot, w_frame=-0.03, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
+                             weapons=self.weapons(True), enemy_slot=slot, w_frame=-0.03, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
             self.say(f"  BOSS in {room.ptr:04X} hp {g.u16(0xF8C + 64 * slot)}", describe(r), g.info())
             if r.found:
                 break
@@ -188,7 +192,12 @@ class Campaign:
         if lock == w.KILL:
             kw = dict(kw, kill=1, acts=dict(fight=4))
         elif plm and not w.grey(plm):
-            kw = dict(lock_arg=plm.arg, weapons=self.weapons(), acts=dict(weapon=1.5, shoot=4))
+            if lock == 500 and not self.farm(need=w.key_cost(plm), seconds=20):
+                w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
+                return False
+            mis = w.key_cost(plm)[0]
+            kw = dict(kw, lock_arg=plm.arg, weapons=self.weapons(not mis or g.u16(0x9C6) < 5, plm.id < 0xC872),
+                      acts=dict(weapon=1.5, shoot=4))
         hp = g.hp
         fails = w.penalty.get((room.ptr, None, node), 0) // 1000
         r = g.goto_door(node[1], seconds=seconds, tries=2 + fails, **kw)
