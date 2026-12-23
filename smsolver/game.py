@@ -38,7 +38,7 @@ class Game(Emu):
         self.inputs = []  # every frame since power-on
         self.lib.search_run.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p, C.c_int, C.c_void_p]
         self.lib.ledge_path.argtypes = [C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int, C.c_void_p, C.c_int]
-        self.lib.set_way.argtypes = [C.c_void_p, C.c_int]
+        self.lib.set_shut.argtypes = self.lib.set_way.argtypes = [C.c_void_p, C.c_int]
         self.lib.search_init.argtypes = [C.c_int64, C.c_int]
         self.max_nodes = max_nodes
         if self.lib.search_init(arena_mb, max_nodes):
@@ -130,6 +130,24 @@ class Game(Emu):
                 solid = [(u, v - k) for u, v in path for k in range(3) if blocks[v - k, u]]
                 out.append((len(path), way, path, solid))
         return sorted(out, key=lambda r: -r[0])
+
+    def shutters(self, x, y, reach=48):
+        """Tiles that a solid object next to (x, y) closes, from floor to ceiling: gates that come down when
+        Samus gets near are no part of the map."""
+        t, out = self.tiles(), set()
+        t = t[0]
+        for k in range(32):
+            at = 0xF78 + 64 * k
+            ex, ey, wide = self.s16(at + 2), self.s16(at + 6), self.u16(at + 10)
+            if not self.u16(at) or not self.u16(at + 14) & 0x8000 or abs(ex - x) > reach + wide or abs(ey - y) > 100:
+                continue
+            for u in range(ex - wide >> 4, (ex + wide - 1 >> 4) + 1):
+                for way in (-1, 1):
+                    v = min(max(y >> 4, 0), t.shape[0] - 1)
+                    while 0 <= u < t.shape[1] and 0 <= v < t.shape[0] and t[v, u] in (0, 1):
+                        out.add(v * t.shape[1] + u)
+                        v += way
+        return sorted(out)
 
     def ledges(self, targets, rise=4):
         """Places to land on the easiest way to the targets, where the next leap is worth stopping for, as
@@ -321,7 +339,7 @@ class Game(Emu):
     def run_search(self, goal, arg=0, rect=(0, 0, 0, 0), targets=(), seconds=60, solutions=6, extra=2.0, acts=None,
                    workers=None, w_dist=1.0, w_visit=1.0, w_damage=6.0, w_ammo=4.0, w_frame=0.01, w_noise=2.0,
                    w_boss=0.05, w_region=0.03, w_kill=0.02, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, stage=0, weak=(0, 0, 0), w_hurt=0.5, hurt_seconds=8.0, commit=True, partial=False, via=0, n_via=0, push=0,
-                   resume=False, way=()):
+                   resume=False, way=(), shut=()):
         p = Params()
         p.goal, p.goal_arg = GOAL[goal], arg
         p.rect[:] = rect
@@ -345,6 +363,8 @@ class Game(Emu):
         r = Result()
         lead = np.asarray(way, np.int32)
         self.lib.set_way(lead.ctypes.data, lead.size)
+        closed = np.asarray(shut, np.int32)
+        self.lib.set_shut(closed.ctypes.data, closed.size)
         self.lib.search_run(C.byref(p), tg.ctypes.data, tg.size, out.ctypes.data, out.size, C.byref(r))
         if r.n_inputs and commit and (r.found or partial or goal == "refill"):
             for b in out[:r.n_inputs].tolist():

@@ -297,6 +297,19 @@ class World:
                     rooms.setdefault(s.arg, set()).add(r.ptr)
         return {p: e for e, ps in rooms.items() if len(ps) < 3 and not self.g.event(e) for p in ps}
 
+    def here(self, room):
+        g = self.g
+        return [min(max(g.y >> 4, 0), room.h * 16 - 1) * room.w * 16 + min(max(g.x >> 4, 0), room.w * 16 - 1)]
+
+    def near_entries(self, room, reach=120):
+        """Ways into the room Samus is in that end close to her: coming in there again would not help."""
+        dist, out = self.flood(room, self.here(room), True), [("at",)]
+        for other in self.rooms.values():
+            for d in other.doors:
+                if d.dest == room.ptr and min((dist[t] for t in self.entry_tiles(d)), default=60000) <= reach:
+                    out.append(("door", d.ptr))
+        return out
+
     def note_openings(self):
         """Remember which walls of a boss room came down with the boss."""
         room = self.rooms[self.g.room]
@@ -313,7 +326,7 @@ class World:
         """
         g = self.g
         room0 = self.rooms[g.room]
-        start = [min(max(g.y >> 4, 0), room0.h * 16 - 1) * room0.w * 16 + min(max(g.x >> 4, 0), room0.w * 16 - 1)]
+        start = self.here(room0)
         best, secrets = {("at",): (0, None)}, self.secrets()
         pq = [(0, ("at",))]
         by_room = {}

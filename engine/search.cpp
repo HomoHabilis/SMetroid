@@ -145,6 +145,8 @@ inline int u16(int a) { return W[a & 0x1ffff] | W[(a & 0x1ffff) + 1] << 8; }
 inline int s16(int a) { return (int16_t)u16(a); }
 
 // ---- distance map -------------------------------------------------------------------------
+std::vector<int32_t> g_shut;  // tiles that something other than the map closes, such as a shutter
+
 struct DistMap { int w, h; std::vector<uint16_t> d; std::vector<uint8_t> tight, crumble, gate; };
 std::unordered_map<uint64_t, DistMap> dist_cache;
 
@@ -274,6 +276,9 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
     }
     m.crumble[i] = k >= 0 && k < n && ty[2 * k + 1] >> 4 == 0xb && bt[k] < 8;
   }
+  if (learned)
+    for (int i : g_shut)
+      if (i >= 0 && i < n) c[i] = c2[i] = 200;
   for (int x = 0; x < m.w; x++)
     for (int y = 0; y < m.h; y++) {
       int i = y * m.w + x;
@@ -305,14 +310,14 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
       if (hard[i]) hard[i] = std::min(200, i + m.w < n ? hard[i + m.w] + 1 : 1);
   }
   m.d.assign(n, 60000);
-  std::vector<std::vector<int>> q(512);
+  std::vector<std::vector<int>> q(1024);
   int left = 0;
   for (int j = 0; j < n_tgt; j++) {
     int t = tgt[j];
     if (t >= 0 && t < n) { m.d[t] = 0; q[0].push_back(t); left++; }
   }
   for (int d = 0; left > 0 && d < 59000; d++) {
-    auto &b = q[d & 511];
+    auto &b = q[d & 1023];
     for (size_t j = 0; j < b.size(); j++) {
       int i = b[j];
       left--;
@@ -327,9 +332,9 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
         // Gates let Samus through in one direction only.
         int going = j2 > 1 ? 0 : (j2 == 0) == forward ? 1 : 2, gt = k >= 0 ? m.gate[forward ? k : i] : 0;
         if (going && (gt == 1 || gt == 2) && gt != going) continue;
-        int to = nd + (k >= 0 && j2 == 3 && !forward && deep[i] ? 20 : 0) + (k >= 0 && j2 == 2 && forward ? (!hard[k] ? 0 : hard[k] <= 3 ? 15 : hard[k] <= 8 ? 40 : 100) + 150 * deep[k] : 0);
-        to = std::min(to, d + 511);  // as far as the queue goes
-        if (k >= 0 && !(strict && c2[k] >= 60) && to < m.d[k]) { m.d[k] = to; q[to & 511].push_back(k); left++; }
+        int to = nd + (k >= 0 && j2 == 3 && !forward && deep[i] ? 20 : 0) + (k >= 0 && j2 == 2 && forward ? (!hard[k] ? 0 : hard[k] <= 3 ? 15 : hard[k] <= 8 ? 40 : 500) + 150 * deep[k] : 0);
+        to = std::min(to, d + 1023);  // as far as the queue goes
+        if (k >= 0 && !(strict && c2[k] >= 60) && to < m.d[k]) { m.d[k] = to; q[to & 1023].push_back(k); left++; }
       }
     }
     b.clear();
@@ -1604,6 +1609,9 @@ int ledge_path(int src, const int32_t *tgt, int n_tgt, int items, int supers, in
 
 // The way that the next searches may follow, as from ledge_path; n = 0 for none.
 void set_way(const int32_t *way, int n) { g_way.assign(way, way + n); }
+
+// Tiles that the next searches take for walls; n = 0 for none.
+void set_shut(const int32_t *tiles, int n) { g_shut.assign(tiles, tiles + n); dist_cache.clear(); }
 
 // Search from the emulator's current state. On success out[] receives one button word per frame.
 int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *out, int out_cap, Result *res) {

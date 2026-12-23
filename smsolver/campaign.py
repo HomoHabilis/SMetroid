@@ -11,7 +11,7 @@ from .game import Game, describe
 from .world import World
 
 # How much detour (in tiles) an item is worth. Anything not listed is only taken when close by.
-VALUE = dict(morph=20000, missile=600, bombs=12000, super=1000, pb=1000, charge=4000, ice=4000, hijump=3000, speed=5000,
+VALUE = dict(morph=20000, missile=600, bombs=12000, super=1000, pb=1000, charge=4000, ice=6000, hijump=3000, speed=7000,
              wave=1000, spazer=600, varia=9000, gravity=9000, spacejump=5000, plasma=2500, grapple=2500, screw=4000,
              energy=900, reserve=100, springball=0, xray=-500)
 FIRST = dict(missile=6000, super=8000, pb=9000)
@@ -615,10 +615,19 @@ class Campaign:
         if not room.doors[idx].elevator and len(g.ledges(w.exit_tiles(room, idx)) or ()) > 1:
             ways.append(lambda: g.goto_door(node[1], by=g.by_ledges, seconds=seconds / 2, **kw))
         start, n = g.save(), len(g.inputs)
+        r = None
         for way in ways:
-            r = way()
+            q = way()
+            if q.found or not r:
+                r = q
             if r.found:
                 break
+            shut = way is ways[0] and g.shutters(q.best_x, q.best_y)
+            if shut:  # something came down in front of her: look for a way round it
+                q = g.goto_door(node[1], seconds=seconds, shut=shut, **kw)
+                if q.found:
+                    r = q
+                    break
         for _ in range(2):  # too costly: see whether another try gets hurt less
             if not r.found or hp - g.hp < 0.15 * g.u16(0x9C4):
                 break
@@ -636,7 +645,8 @@ class Campaign:
             return True
         k = (room.ptr, prev, node)
         if not r.found:
-            w.penalty[k] = 2 * w.penalty.get(k, 0) + 1000  # after a few long tries anything else is better
+            for k in {k} | {(k[0], e, node) for e in w.near_entries(room)}:
+                w.penalty[k] = 2 * w.penalty.get(k, 0) + 2000  # after a few long tries anything else is better
             k = room.ptr, None, node  # it may well be easier from another side of the room
             w.penalty[k] = 2 * w.penalty.get(k, 0) + 300
         elif g.hp < hp and not w.hot(room):  # remember which ways hurt
