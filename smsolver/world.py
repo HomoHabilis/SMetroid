@@ -117,6 +117,9 @@ class World:
     def door_tiles(self, room, idx):
         ty, bt = self.level(room, self.state(room))
         i = np.nonzero((ty[1::2] >> 4 == 9) & ((bt & 0x7F) == idx))[0]
+        if not len(i) and room.ptr == self.g.room:  # a way out that was blown open since
+            t, bts = self.g.tiles()
+            i = np.nonzero((t.ravel() == 9) & ((bts.ravel() & 0x7F) == idx))[0]
         return i
 
     def exit_tiles(self, room, idx):

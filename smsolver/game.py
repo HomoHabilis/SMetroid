@@ -77,6 +77,11 @@ class Game(Emu):
     def event(self, i):
         return bool(self.u8(0xD820 + (i >> 3)) >> (i & 7) & 1)
 
+    @property
+    def countdown(self):
+        """Whether the clock of a self-destruction is running."""
+        return bool(self.u8(0x943) & 0x7F)
+
     def info(self):
         return dict(gs=hex(self.gs), room=hex(self.room), x=self.x, y=self.y, hp=f"{self.hp}/{self.u16(0x9C4)}",
                     mis=f"{self.u16(0x9C6)}/{self.u16(0x9C8)}", sup=f"{self.u16(0x9CA)}/{self.u16(0x9CC)}",

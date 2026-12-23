@@ -51,6 +51,10 @@ class Campaign:
     def choose(self, best):
         """Goal with the best value for its distance; good items close by come first."""
         opts, near = [], []
+        if self.g.countdown:  # nothing else matters than to get away
+            ships = [(c, n) for n, (c, _) in best.items() if n[0] == "station" and self.w.stations[n[1:]] == "ship"]
+            if ships:
+                return min(ships)
         for n, rooms in self.w.frontiers(best).items():
             room = self.w.rom.door(n[1]).dest
             v = 300 * rooms - self.hopeless.get(("frontier", room), 0)
@@ -82,6 +86,8 @@ class Campaign:
     LIMITS = (0x9C4, 0x9C8, 0x9CC, 0x9D0)
 
     def low(self):
+        if self.g.countdown:
+            return False
         g = self.g
         return g.hp < min(300, 0.45 * g.u16(0x9C4)) or g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8))
 
