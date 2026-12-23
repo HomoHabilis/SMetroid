@@ -24,6 +24,8 @@ new_game:
         sta $09C8
         lda #0
         sta $7FFE02
+        sta $7FFE20
+        sta $7FFE24
         rtl
 
 ; Tilesets from 29 on are ours

@@ -45,6 +45,9 @@ steps           = $22
 
 ; Called after a normal movement. Carry set if the ball now clings to something.
 spider_try:
+        lda $09A2               ; it takes the place of the Spring Ball, whose bounce is not wanted
+        and #$FFFD
+        sta $09A2
         lda move_type
         and #$00FF
         cmp #$0004
@@ -110,8 +113,12 @@ spider_try:
         sec
         rts
 
-aim_held:
-        lda btn_aim_up
+aim_held:                       ; not zero if she has the Spider Ball and an aim button is held
+        lda $09A4
+        and #$0002
+        bne :+
+        rts
+:       lda btn_aim_up
         ora btn_aim_down
         and held
         rts

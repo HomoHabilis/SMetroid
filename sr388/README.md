@@ -9,10 +9,13 @@ doorway. A new game starts in the ice cave.
 
 ## New in the engine
 
+- **Sliding on ice** (`asm/slide.s`): in rooms marked `slippery`, Samus glides on when she stops running or lands at
+  speed, feet braced like a skier. Holding back brakes, holding on runs on at the same speed, uphill slows her sooner.
 - **Ledge hanging** (`asm/hang.s`): Samus catches a ledge when she falls past its edge while holding towards it.
   Up, down and away, or the aim buttons aim, and she can fire. Jump climbs, away + Jump leaps off, down lets go.
 - **Spider Ball** (`asm/spider.s`): while an aim button is held, the morph ball clings to floors, walls, ceilings and
-  slopes and rolls round corners. It is always available for now, there is no item for it.
+  slopes and rolls round corners. Its item, in the lava cave, takes the place of the Spring Ball. The pause screen
+  still calls it that.
 - **Fire plants** (`asm/plant.s`): sit on walls and spit fireballs.
 - **Icicles** (`asm/icicle.s`): an enemy that shakes when Samus is below, falls, shatters and grows back.
 - **Own tilesets** (`asm/start.s`): tileset numbers from 29 on are read from a table of our own.

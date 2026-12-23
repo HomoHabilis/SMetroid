@@ -21,6 +21,7 @@ STATION, FIRST_TILESET = 2, 29
 EQUIPMENT = 0x1004                                      # morph ball, bombs
 FG_PAL, BG_PAL = 4, 5
 TILES = 0x280                                           # room for the area's own 8x8 tiles
+FG_TILES = 300                                          # as many as that for the foreground
 
 # name: (bank, address, room for bytes)
 SEGMENTS = {
@@ -28,7 +29,7 @@ SEGMENTS = {
     "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA3": (0xA3, 0xF311, 0xCC0),
 }
 # where data tables go
-FREE = {0x83: 0xAD66, 0x8F: 0xE99A, 0xA0: 0xF7D3, 0xA1: 0xEBD1, 0xB4: 0xF4B8, 0xB8: 0x8000, **{b: 0x8000 for b in range(0xE0, 0xF0)}}
+FREE = {0x83: 0xAD66, 0x8F: 0xE99A, 0x92: 0xEDF4, 0xA0: 0xF7D3, 0xA1: 0xEBD1, 0xB4: 0xF4B8, 0xB8: 0x8000, **{b: 0x8000 for b in range(0xE0, 0xF0)}}
 
 
 def pc(bank, addr):
@@ -85,11 +86,16 @@ class Tiles:
         return self.known[k]
 
 
-def reduce_tiles(img, pal, budget):
-    """Replace 8x8 tiles by similar ones until at most `budget` different ones are left."""
+def distinct(img):
+    """How many 8x8 tiles a picture needs when they may be flipped."""
+    return len({min(f(img[y:y + 8, x:x + 8]).tobytes() for _, f in FLIPS)
+                for y in range(0, img.shape[0], 8) for x in range(0, img.shape[1], 8)})
+
+
+def reduce_tiles(img, light, budget):
+    """Replace 8x8 tiles by similar ones (light: brightness of each colour) until at most `budget` different ones are left."""
     h, wd = img.shape
     t = img.reshape(h // 8, 8, wd // 8, 8).swapaxes(1, 2).reshape(-1, 8, 8)
-    light = pal.astype(np.float32).mean(1)
     uniq, index = np.unique(t.reshape(len(t), 64), axis=0, return_inverse=True)
     index = index.ravel()
     weight = np.bincount(index).astype(np.float32)
@@ -119,10 +125,9 @@ def assemble(rom, symbols):
         f"{n}: start=${a:04X}, size=${s:X}, file=\"%O.{n}\";\n" for n, (b, a, s) in SEGMENTS.items()) + "}\nSEGMENTS {\n" + \
         "".join(f"{n}: load={n}, type=ro, optional=yes;\n" for n in SEGMENTS) + "}\n"
     with tempfile.TemporaryDirectory() as tmp:
-        open(f"{tmp}/arm.bin", "wb").write(art.sheet_4bpp(art.arm()))
         open(f"{tmp}/l.cfg", "w").write(cfg)
         objs = []
-        for src in ("hang", "spider", "start", "icicle", "plant"):
+        for src in ("hang", "spider", "slide", "start", "icicle", "plant"):
             objs.append(f"{tmp}/{src}.o")
             subprocess.run(["ca65", "-g", "--cpu", "65816", "-I", tmp, "--bin-include-dir", tmp, "-o", objs[-1],
                             *(x for k, v in symbols.items() for x in ("-D", f"{k}={v}")),
@@ -137,7 +142,16 @@ def assemble(rom, symbols):
 
 def draw_room(r):
     draw_fg, fg_pal, draw_bg, bg_pal = art.LOOKS[r.look]
-    fg, bg = draw_fg(r.mask()), draw_bg()
+    fg, bg = draw_fg(r), draw_bg()
+    light = fg_pal.astype(np.float32).mean(1)
+    light[0] = -150                                     # outlines matter most
+    budget = FG_TILES
+    while True:
+        few = reduce_tiles(fg, light, budget)
+        if distinct(few) <= FG_TILES:
+            fg = few
+            break
+        budget += FG_TILES - distinct(few)
     tiles = Tiles()
     tiles.get(np.zeros((8, 8), np.uint8))
 
@@ -160,15 +174,13 @@ def draw_room(r):
             level += w(n | int(r.t[y, x]) << 12)
     level = w(len(level)) + level + r.b.tobytes()
     n_fg = len(tiles.list)
-    assert n_fg < TILES - 100 and len(blocks) <= 0x300, (n_fg, len(blocks))
+    assert len(blocks) <= 0x300, (n_fg, len(blocks))
 
     # background: 64 x 32 tiles, simplified to fit the space that is left
     budget = TILES - n_fg
     while True:
-        small = reduce_tiles(bg, bg_pal, budget)
-        trial = {s for y in range(0, 256, 8) for x in range(0, 512, 8)
-                 for s in [min(f(small[y:y + 8, x:x + 8]).tobytes() for _, f in FLIPS)]}
-        if len(trial) <= TILES - n_fg:
+        small = reduce_tiles(bg, bg_pal.astype(np.float32).mean(1), budget)
+        if distinct(small) <= TILES - n_fg:
             break
         budget -= 8
     maps = [bytearray(), bytearray()]
@@ -182,7 +194,7 @@ def draw_room(r):
 
 # kind: picture, colours, health, damage, half width, half height, sound when hurt, properties, header entries for the code
 ENEMIES = {
-    "icicle": (art.icicle, art.SPRITE, 10, 15, 5, 14, 0x21, 0x2800, "icicle_init", "icicle_main", 0x802D),
+    "icicle": (art.icicle, art.ICE, 10, 15, 5, 14, 0x21, 0x2800, "icicle_init", "icicle_main", 0x802D),
     "plant": (art.plant, art.PLANT, 40, 15, 7, 7, 0x21, 0x2000, "plant_init", "plant_main", 0x802D),
     "fire": (art.fire, art.FIRE, 20, 20, 6, 5, 0x21, 0x2D00, "fire_init", "fire_main", 0x804C),
 }
@@ -207,6 +219,30 @@ def add_enemies(rom, labels):
     return ids
 
 
+def add_moves(rom):
+    """Pictures and arrangement of the arm on a ledge and of the ice slide, see asm/hang.s and slide.s."""
+    legs = b""
+    for deep in (False, True):
+        a = art.skier(deep)
+        legs += rom.far(art.sheet_4bpp(np.hstack([a[:16], a[16:]]))) + w(0x100, 0x100)
+
+    def sprite(x, y, tile, big=0):
+        return w(big | x & 0x1FF) + bytes([y & 0xFF]) + w(tile)
+    arm = [(-15, -20), (-7, -20), (-15, -12), (-7, -12)]
+    arm_maps = w(4) + b"".join(sprite(x, y, 0x2820 + i) for i, (x, y) in enumerate(arm)) \
+        + w(4) + b"".join(sprite(-x - 8, y, 0x6820 + i) for i, (x, y) in enumerate(arm))
+    leg_maps = w(4) + b"".join(sprite(x, y, 0x2808 + 2 * i, 0x8000) for i, (x, y) in enumerate(art.LEG_PLACES)) \
+        + w(4) + b"".join(sprite(-x - 16, y, 0x6808 + 2 * i, 0x8000) for i, (x, y) in enumerate(art.LEG_PLACES))
+    chip_maps = b""
+    for side in (1, -1):
+        for t in range(16):
+            chip_maps += w(6)
+            for x, y, picture in art.chips(t):
+                chip_maps += sprite(x - 4 if side == 1 else -x - 4, y, 0x2020 + picture + (0x4000 if side < 0 else 0))
+    return {k: rom.add(0x92, v) for k, v in dict(ARM_TILES=art.sheet_4bpp(art.arm()), ARM_MAPS=arm_maps, LEGS=legs, LEG_MAPS=leg_maps, CHIP_MAPS=chip_maps,
+                                                 CHIP_TILES=art.sheet_4bpp(art.snow())).items()}
+
+
 def build(src):
     if hashlib.sha1(src).hexdigest() != SHA1:
         raise SystemExit("This is not the unheadered Japan/USA ROM of Super Metroid.")
@@ -223,7 +259,11 @@ def build(src):
         at = {k: rom.far(lz.compress(v)) for k, v in dict(level=level, gfx=gfx, table=table, map=bgmap, pal=pal).items()}
         data[r.name] = at
         tilesets.append(rom.add(0x8F, at["table"] + at["gfx"] + at["pal"]))
-    labels = assemble(rom, dict(OUR_TILESETS=rom.add(0x8F, w(*tilesets)), START_STATION=STATION, EQUIPMENT=EQUIPMENT))
+    # the Spring Ball becomes the Spider Ball, see asm/spider.s
+    text = "SPIDERBALL HOLD AIM"
+    rom.put(0x85, 0x8CFF + 2 * 6, w(*(0x28E0 + ord(c) - 65 if c != " " else 0x284E for c in text)))
+    labels = assemble(rom, dict(OUR_TILESETS=rom.add(0x8F, w(*tilesets)), START_STATION=STATION, EQUIPMENT=EQUIPMENT,
+                                ICE_ROOMS=sum(1 << n for n, r in enumerate(rooms.values()) if r.slippery), **add_moves(rom)))
     kinds = add_enemies(rom, labels)
 
     # rooms and doors point at each other: fix the places first

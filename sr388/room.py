@@ -8,7 +8,7 @@ UP, DOWN = 0x12, 0x52              # 45 degree floor rising to the right / falli
 G1, G2, G3, G4 = 0x16, 0x17, 0x57, 0x56  # gentle floor: rising over two blocks, then falling
 FULL = 0x13                        # full block next to a slope: a plain solid one there stops Samus
 FLIP = 0x80                        # the same on the ceiling
-ENERGY, MISSILE = 0xEED7, 0xEEDB
+ENERGY, MISSILE, SPIDER = 0xEED7, 0xEEDB, 0xEF03
 
 
 @D.dataclass
@@ -24,6 +24,7 @@ class Room:
     doors: list                    # room it leads to, side ("left" or "right"), screen y, screen x and y it leads to
     lava: int | None = None        # height of the surface in pixels
     scroll: tuple = (0x81, 0x41)   # speed of the background
+    slippery: bool = False         # Samus slides, see asm/slide.s
 
     def __post_init__(self):
         self.W, self.H = self.w * 16, self.h * 16
@@ -41,6 +42,10 @@ class Room:
     def slope(self, x, y, *kinds):
         for i, k in enumerate(kinds):
             self.t[y, x + i], self.b[y, x + i] = SLOPE, k
+
+    def mound(self, x, y):
+        """A little hill, one block high, with an item on top. x: its middle, y: the row it takes."""
+        self.slope(x - 1, y, UP, FULL, DOWN)
 
     def open_doors(self):
         """Doorways are the four blocks in the middle of a screen's edge."""
@@ -75,9 +80,9 @@ def heights(bts):
 
 def ice_cave():
     r = Room("ice", "ice", 3, 2, (0x1B, 6), (0, 0),
-             items=[(42, 9, ENERGY), (36, 27, MISSILE)],
+             items=[(43, 9, ENERGY), (36, 27, MISSILE)],
              enemies=[("icicle", x, y + 1) for x, y in ((11.5, 3), (17, 3), (22.5, 3), (37, 3), (24.5, 14), (35, 14), (39, 14))],
-             doors=[("lava", "right", 1, 0, 1)])
+             doors=[("lava", "right", 1, 0, 1)], slippery=True)
     r.air(2, 3, 46, 29)
     # the way up: ledges eight blocks apart, one more than a jump reaches
     r.solid(13, 21, 21, 23)
@@ -94,6 +99,8 @@ def ice_cave():
     r.slope(23, 28, G1, G2, G3, G4)
     r.slope(29, 28, UP)
     r.slope(33, 28, DOWN)
+    r.mound(43, 10)
+    r.mound(36, 28)
     # up to the doorway
     r.slope(39, 28, UP)
     r.slope(40, 27, UP)
@@ -109,46 +116,43 @@ def ice_cave():
 
 
 def lava_cave():
+    """A loop: over the islands to the Spider Ball, up the shaft behind it, back along the rock that
+    hangs over the lava, up its column and along the ceiling to the energy tank above the entrance."""
     # each plant is followed by its fireball; parameters: looks left, frames before the first shot
     fire = ("fire", 4, 2)
     r = Room("lava", "lava", 3, 2, (0x15, 5), (4, 0),
-             items=[(4, 8, MISSILE), (44, 9, ENERGY)],
-             enemies=[("plant", 16.5, 13.5, 1, 0), fire, ("plant", 30.5, 13.5, 0, 60), fire, ("plant", 21.5, 23.5, 1, 100), fire],
+             items=[(4, 7, ENERGY), (40, 24, SPIDER), (42, 8, MISSILE)],
+             enemies=[("plant", 37.5, 15.5, 1, 0), fire, ("plant", 21.5, 25.5, 1, 60), fire, ("plant", 25.5, 25.5, 0, 100), fire],
              doors=[("ice", "left", 1, 2, 1)], lava=456, scroll=(0x81, 0x11))
     r.air(2, 3, 46, 31)
     r.solid(2, 26, 10, 31)           # inside the doorway
     r.air(0, 22, 2, 26)
-    r.solid(2, 9, 8, 12)             # a shelf that only a climber reaches
     # islands in the lava
-    r.solid(13, 27, 17, 31)
-    r.slope(12, 27, UP)
-    r.slope(13, 27, FULL)
-    r.slope(16, 27, FULL)
-    r.slope(17, 27, DOWN)
-    r.solid(12, 28, 18, 31)
-    r.solid(22, 22, 25, 31)
-    r.solid(30, 27, 34, 31)
-    r.slope(29, 27, UP)
-    r.slope(30, 27, FULL)
-    r.slope(33, 27, FULL)
-    r.slope(34, 27, DOWN)
-    r.solid(29, 28, 35, 31)
-    # a rock hangs in the middle
-    r.solid(18, 12, 29, 15)
-    r.solid(17, 13, 18, 14)
-    r.solid(29, 13, 30, 14)
-    r.slope(17, 12, UP)
-    r.slope(18, 12, FULL)
-    r.slope(28, 12, FULL)
-    r.slope(29, 12, DOWN)
-    r.slope(17, 14, FLIP | UP)
-    r.slope(29, 14, FLIP | DOWN)
-    # the right bank: sixteen blocks of sheer wall
+    for x0, x1 in ((13, 17), (30, 34)):
+        r.solid(x0, 27, x1, 31)
+        r.slope(x0 - 1, 27, UP, FULL)
+        r.slope(x1 - 1, 27, FULL, DOWN)
+        r.solid(x0 - 1, 28, x1 + 1, 31)
+    r.solid(22, 24, 25, 31)
+    # the right bank: the Spider Ball lies in a chamber, and only a ball fits through the way out
     r.solid(38, 26, 46, 31)
-    r.solid(42, 10, 46, 31)
+    r.mound(40, 25)
+    r.solid(38, 10, 44, 21)
+    r.solid(43, 21, 44, 25)
+    # up the shaft and out on the left
+    r.mound(42, 9)
+    r.solid(42, 3, 46, 6)            # a ball that rolls on is led over the missiles
+    # a rock hangs over the lava, and a column closes the way along its top
+    r.solid(18, 12, 32, 15)
+    r.slope(17, 12, UP, FULL)
+    r.solid(17, 13, 32, 14)
+    r.slope(17, 14, FLIP | UP)
+    r.slope(31, 14, FLIP | DOWN)
+    r.solid(23, 3, 26, 12)
+    # the energy tank stands on a shelf above the entrance, too far to jump
+    r.solid(2, 9, 7, 12)
+    r.mound(4, 8)
     r.slope(2, 3, FLIP | DOWN)
-    r.slope(20, 3, FLIP | G1, FLIP | G2, FLIP | FULL, FLIP | FULL, FLIP | G3, FLIP | G4)
-    r.slope(45, 3, FLIP | UP)
     r.open_doors()
     return r
 

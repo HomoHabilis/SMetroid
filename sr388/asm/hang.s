@@ -27,8 +27,8 @@ hang_block      = $7FFE04       ; offset of the ledge's block in the level data
 HAND            = 14            ; the hand is this far above Samus's centre
 GRAB_DEPTH      = 8             ; how far below the edge the hand may be when it catches
 
-.import spider_try
-.export set_pose, stop
+.import spider_try, slide_try
+.export set_pose, stop, send, put
 
 .a16
 .i16
@@ -43,7 +43,8 @@ after_move:
         jsr spider_try
         bcc :+
         rts
-:       lda hang_wait
+:       jsr slide_try
+        lda hang_wait
         beq :+
         dec a
         and #$000F
@@ -334,12 +335,26 @@ hang_draw:
         sta draw_handler
         plp
         rts
-:       ldx $0330               ; tiles go where the grapple beam's are, unused while hanging
-        lda #ARM_SIZE
+:       ldy #.loword(ARM_TILES)
+        jsr send
+        ldy #.loword(ARM_MAPS)
+        lda hang_side
+        cmp #$0200
+        beq :+
+        ldy #.loword(ARM_MAPS + 22)
+:       lda #$0800              ; Samus palette
+        jsr put
+        plp
+        rts
+
+; Copies 128 bytes, Y in bank $92, to where the grapple beam's pictures are: unused while hanging
+; or on the ground
+send:   ldx $0330
+        lda #128
         sta $D0,x
-        lda #.loword(arm_tiles)
+        tya
         sta $D2,x
-        lda #$9090
+        lda #$9292
         sta $D4,x
         lda #$6200
         sta $D5,x
@@ -347,6 +362,10 @@ hang_draw:
         clc
         adc #7
         sta $0330
+        rts
+
+; Draws the sprites at Y in bank $92 around Samus's middle. A = colours
+put:    sta $16
         lda x_pos
         sec
         sbc $0911
@@ -355,40 +374,13 @@ hang_draw:
         sec
         sbc $0915
         sta $12
-        lda #$0800              ; Samus palette
-        sta $16
-        ldy #.loword(arm_left)
-        lda hang_side
-        cmp #$0200
-        beq :+
-        ldy #.loword(arm_right)
-:       jsl $81879F
-        plp
+        phb
+        pea $9292
+        plb
+        plb
+        jsl $81879F
+        plb
         rts
 
 poses:  .word $0067, $002B, $006D, $006F        ; facing right: ahead, up, diagonal up, diagonal down
         .word $0068, $002C, $006E, $0070        ; facing left
-
-.macro  piece xo, yo, tile, attr
-        .word (xo) & $1FF
-        .byte (yo) & $FF
-        .word (tile) | (attr)
-.endmacro
-AX = -15                        ; top left corner of the 16x16 arm, ledge on the left
-AY = -20
-arm_left:
-        .word 4
-        piece AX,   AY,   $20, $2800
-        piece AX+8, AY,   $21, $2800
-        piece AX,   AY+8, $22, $2800
-        piece AX+8, AY+8, $23, $2800
-arm_right:
-        .word 4
-        piece -AX-8,  AY,   $20, $6800
-        piece -AX-16, AY,   $21, $6800
-        piece -AX-8,  AY+8, $22, $6800
-        piece -AX-16, AY+8, $23, $6800
-
-arm_tiles:
-        .incbin "arm.bin"
-ARM_SIZE = * - arm_tiles
