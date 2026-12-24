@@ -1,6 +1,7 @@
 """Plays the game: pick a goal, plan a route, search each room, learn from failures."""
 import argparse
 import ast
+import copy
 import os
 import time
 
@@ -177,6 +178,9 @@ class Campaign:
         if self.stocking:
             return False
         self.stocking, fails = True, {}
+        state, n_in, seen, opened, scenes = g.save(), len(g.inputs), set(self.seen), copy.deepcopy(w.opened), self.scenes
+        worth = lambda: sum(min(1, g.u16(a) / v) for a, v in zip(self.AMOUNTS, want) if v)
+        before = worth()
         try:
             for _ in range(30):
                 if self.g.won:
@@ -221,6 +225,11 @@ class Campaign:
             return not any(self.lacking(want))
         finally:
             self.stocking = False
+            if not g.won and worth() < before - 0.05 and self.scenes == scenes:  # it cost more than it brought: undo it
+                self.say(f"  STOCK undone: {[g.u16(a) for a in self.AMOUNTS]}")
+                g.load(state)
+                del g.inputs[n_in:]
+                self.seen, w.opened = seen, opened
 
     def guarded(self, step, node, prev, seconds):
         """Run one step. Undo it if Samus died; try again if it cost most of her health."""
