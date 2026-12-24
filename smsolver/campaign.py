@@ -1032,7 +1032,7 @@ class Campaign:
                     continue
             goal = self.w.items[c[1][1]] if c[1][0] == "item" else c[1]
             self.say(f"goal {goal} score {c[0]} steps {len(path)}")
-            need = max(self.w.burnt[n] for n in path)
+            need = max(self.w.burnt.get(n, 0) for n in path)
             if g.hp < min(need + 50, 0.95 * g.u16(0x9C4)) and not self.w.hot(self.w.rooms[g.room]):  # through burning rooms: with enough health or not at all
                 n = len(g.inputs)
                 if not self.stock((min(int(need) + 80, int(0.95 * g.u16(0x9C4))), 0, 0, 0)) and g.hp < need:
@@ -1069,8 +1069,8 @@ class Campaign:
             burnt = dict(self.w.burnt)
             for i, node in enumerate(path):
                 if i and not self.w.hot(self.w.rooms[g.room]):
-                    chain = itertools.takewhile(lambda n: burnt[n] > 0, path[i + 1:])  # the burning rooms behind this door
-                    if g.hp < min(max((burnt[n] for n in chain), default=0) + 50, 0.95 * g.u16(0x9C4)):
+                    chain = itertools.takewhile(lambda n: burnt.get(n, 0) > 0, path[i + 1:])  # the burning rooms behind this door
+                    if g.hp < min(max((burnt.get(n, 0) for n in chain), default=0) + 50, 0.95 * g.u16(0x9C4)):
                         break  # see to that first
                 if node[0] == "door" and self.w.boss(ahead := self.w.rooms[self.w.rom.door(node[1]).dest]):
                     known = (ahead.ptr, *self.arms()) in self.lost  # nothing else helps, so fight it out this time
