@@ -329,7 +329,7 @@ class Campaign:
         hp0 = g.hp
         trail, fails, weak, lowest, slow = [(g.save(), len(g.inputs))], 0, (0, 0, 0), left(), False
         while left() and not g.boss_bits(bit >> 8) & bit & 0xFF:
-            losing = retreat and hp0 and g.hp / hp0 < left() / total - 0.3
+            losing = retreat and hp0 and not push and g.hp / hp0 < left() / total - 0.3
             if time.time() - t > limit or losing:
                 g.load(trail[0][0])
                 del g.inputs[trail[0][1]:]
