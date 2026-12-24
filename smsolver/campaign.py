@@ -93,7 +93,8 @@ class Campaign:
             hp = max(self.w.enemy_hp(self.w.state(self.w.rooms[n[1]])), default=0)
             return 8000 - min(hp, 20000) // 4 - self.hopeless.get(n, 0)
 
-        bosses = any(n[0] == "boss" and boss_value(n) > c for n, (c, _) in best.items())  # still worth going for
+        # worth waiting for, even if other things come first now: neither lost against nor out of reach
+        bosses = any(n[0] == "boss" and not self.hopeless.get(n) and c < 8000 for n, (c, _) in best.items())
         for n, rooms in self.w.frontiers(best).items():
             room = self.w.rom.door(n[1]).dest
             if bosses and self.w.statues(room):
