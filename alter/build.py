@@ -22,6 +22,8 @@ from .lz import compress
 
 AIR, SOLID = 0, 8
 ESCAPE = 0xB8AC  # the object that makes the lava rise once the Speed Booster is taken
+SHUTTER = 0xD51F  # an enemy that drops as soon as Samus comes near
+GATES = range(0xC826, 0xC840)
 KINDS = ("step",) * 4 + ("rock",) * 3 + ("pit",) * 3 + ("ledge", "gone")  # ledges find a place almost anywhere
 KITS = (0x0004, 0x1004, 0x1105, 0x3105, 0x7325)  # morph; bombs; high jump and Varia; speed; all but screw attack
 PAIRS = (("varia", "hijump"), ("ice", "wave"), ("spazer", "plasma"))
@@ -81,10 +83,16 @@ def is_item(world, plm):
 
 
 def chased(world, room, states):
-    """Whether lava or acid rises in the room. The way out is then a race, and Checker knows nothing about time."""
+    """Whether lava or acid rises or shutters come down in the room. The way through is then a race, and Checker
+    knows nothing about time."""
     for s in states:
         if any(p.id == ESCAPE for p in world.rom.plms(s)):
             return True
+        a = s.enemies
+        while a >= 0x8000 and world.rom.u16(0xA1, a) != 0xFFFF:
+            if world.rom.u16(0xA1, a) == SHUTTER:
+                return True
+            a += 16
         fx = s.fx
         while fx and world.rom.u16(0x83, fx) != 0xFFFF:
             at, to, speed = (world.rom.u16(0x83, fx + k) for k in (2, 4, 6))
@@ -108,6 +116,8 @@ def protected(world, room, states, t):
     for s in states:
         for p in world.rom.plms(s):
             around(p.y, p.x, 3)
+            if p.id in GATES:  # it hangs four blocks down; nothing may lead around it
+                around(p.y + 5, p.x, 3)
         a = s.enemies
         while a >= 0x8000 and world.rom.u16(0xA1, a) != 0xFFFF:
             around(world.rom.u16(0xA1, a + 4) >> 4, world.rom.u16(0xA1, a + 2) >> 4, 3)
