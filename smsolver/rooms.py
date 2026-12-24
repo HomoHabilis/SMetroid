@@ -67,6 +67,7 @@ class Plm:
 class Rom:
     def __init__(self, data):
         self.d = bytes(data)
+        self.plm_bank = self.u8(0x84, 0x8487)  # hacks move these lists to where there is room
 
     def off(self, bank, addr):
         return ((bank & 0x7F) << 15) | (addr & 0x7FFF)
@@ -124,11 +125,23 @@ class Rom:
         w = lambda i: self.u16(0x8F, p + i)
         return State(cond, arg, p, w(0) | self.u8(0x8F, p + 2) << 16, self.u8(0x8F, p + 3), w(6), w(8), w(10), w(14), w(20))
 
-    def plms(self, state):
-        out, a = [], state.plms
-        while a >= 0x8000 and self.u16(0x8F, a):
-            out.append(Plm(self.u16(0x8F, a), self.u8(0x8F, a + 2), self.u8(0x8F, a + 3), self.u16(0x8F, a + 4)))
+    @functools.lru_cache(None)
+    def _plms(self, a):
+        out, b = [], self.plm_bank
+        while a >= 0x8000 and self.u16(b, a):
+            out.append(Plm(self.u16(b, a), self.u8(b, a + 2), self.u8(b, a + 3), self.u16(b, a + 4)))
             a += 6
+        return tuple(out)
+
+    def plms(self, state):
+        return self._plms(state.plms)
+
+    def enemies(self, state):
+        """[(species, x, y)] in pixels."""
+        out, a = [], state.enemies
+        while (e := self.u16(0xA1, a)) != 0xFFFF and len(out) < 32:
+            out.append((e, self.u16(0xA1, a + 2), self.u16(0xA1, a + 4)))
+            a += 16
         return out
 
     def all_rooms(self, start=(0x91F8, 0xDF45)):

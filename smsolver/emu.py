@@ -31,7 +31,7 @@ class Emu:
             raise RuntimeError(f"core init failed ({rc})")
         l.sm_set_audio(int(audio))
         self.ram = np.ctypeslib.as_array((C.c_uint8 * 0x20000).from_address(l.sm_wram()))
-        self.rom = np.ctypeslib.as_array((C.c_uint8 * 0x300000).from_address(l.sm_rom()))
+        self.rom = np.ctypeslib.as_array((C.c_uint8 * max(0x300000, os.path.getsize(rom or rom_path()) & ~0x3FF)).from_address(l.sm_rom()))
         self.pal = bool(l.sm_is_pal())
         self.snap_size = l.sm_snap_size()
 

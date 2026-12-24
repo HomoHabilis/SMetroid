@@ -9,12 +9,13 @@ import numpy as np
 
 from .emu import A, DOWN, LEFT, R, RIGHT, START
 from .game import Game, describe
-from .world import World
+from .world import DOOR_BITS, World
 
 # How much detour (in tiles) an item is worth. Anything not listed is only taken when close by.
 VALUE = dict(morph=20000, missile=600, bombs=12000, super=1000, pb=1000, charge=4000, ice=6000, hijump=3000, speed=7000,
              wave=1000, spazer=600, varia=9000, gravity=9000, spacejump=5000, plasma=2500, grapple=2500, screw=4000,
-             energy=900, reserve=100, springball=0, xray=-500)
+             energy=900, reserve=100, springball=0, xray=-500,
+             trigger=-1000, extra=1500, link=1500)
 FIRST = dict(missile=6000, super=8000, pb=9000)
 
 
@@ -24,6 +25,7 @@ class Campaign:
         self.t0 = time.time()
         self.n = 0
         self.hopeless = {}
+        self.airs = self.w.air_kinds()  # still to be tried
         self.stocking = False
         self.seen = set()
         self.far_stock = None
@@ -84,13 +86,14 @@ class Campaign:
         k = self.backs[now] = self.backs.get(now, 0) + 1
         i = steps[max(0, len(steps) - 2 ** (k - 1))] - 1
         file, then = self.path[i]
-        taken = [j for j in self.w.items if g.has_item(j)]
+        taken = [j for j in self.w.items if self.w.taken(j)]
         g.restore(file + ".npz")
         with open(file + ".learned") as f:
             self.w.opened = ast.literal_eval(f.read())[2]
         for j in taken:
-            if not g.has_item(j):  # leave these for later
-                self.hopeless[j] = self.hopeless.get(j, 0) + 2000
+            if not self.w.taken(j):  # leave these for later
+                i = self.w.items[j]["id"]
+                self.hopeless[i] = self.hopeless.get(i, 0) + 2000
         self.say(f"no progress: back to {os.path.basename(file)}", g.info())
         del self.path[i + 1:]
         self.mark = then, time.time()
@@ -135,7 +138,8 @@ class Campaign:
                     return min(back)
         def boss_value(n):  # the strongest ones last, when she has found more
             hp = max(self.w.enemy_hp(self.w.state(self.w.rooms[n[1]])), default=0)
-            return 8000 - min(hp, 20000) // 4 - self.hopeless.get(n, 0)
+            early = 6000 * (hp > 3000 and self.g.u16(0x9C4) < 300)
+            return 8000 - early - min(hp, 20000) // 4 - self.hopeless.get(n, 0)
 
         # worth waiting for, even if other things come first now: neither lost against nor out of reach
         bosses = any(n[0] == "boss" and not self.hopeless.get(n) and c < 8000 for n, (c, _) in best.items())
@@ -251,7 +255,7 @@ class Campaign:
                 for n, (c, _) in best.items():
                     if n[0] == "station":
                         kind = w.stations[n[1:]]
-                        helps = kind == "ship" or kind == "energy" and lack[0] or kind == "missile" and lack[1]
+                        helps = kind == "ship" or kind in ("energy", "fog") and lack[0] or kind == "missile" and lack[1]
                         if helps:
                             opts.append((c + self.hopeless.get(n, 0) + (0 if kind == "ship" else 100 * sum(map(bool, lack)) - 100), n))
                     elif n[0] == "door":
@@ -332,6 +336,12 @@ class Campaign:
                 if g.won:
                     self.say("THE END", g.info())
                     return True
+        elif kind == "fog":
+            r = g.attempts("region", 0, rect=(x * 16 - 8, y * 16 - 24, x * 16 + 24, y * 16 + 16), targets=[y * w + x], seconds=seconds, weapons=1)
+            hp = 0
+            while r.found and hp < g.hp < g.u16(0x9C4):
+                hp = g.hp
+                g.play(0, 60)
         else:
             want = (g.u16(0x9C4), 0) if kind == "energy" else (0, g.u16(0x9C8))
             solid = g.tiles()[0].ravel() == 8  # two machines side by side are open on one side each
@@ -597,6 +607,63 @@ class Campaign:
         mask = kw.get("weapons", 0) | self.weapons(sup, pb)
         return dict(kw, weapons=mask, w_ammo=min(kw.get("w_ammo", 4.0), 10.0), acts=dict(kw.get("acts", {}), weapon=1.5, shoot=4))
 
+    def shoot_open(self, p, at, seconds):
+        """Shoot at a coloured door until it opens. None if there is not enough ammunition to be had."""
+        g, w, cost = self.g, self.w, self.w.key_cost(p)
+        if not w.key(p, True):
+            return None if not self.stock((0,) + cost, done=lambda: w.key(p, True)) else False
+        r = g.attempts("event", DOOR_BITS + (p.arg & 0xFF), targets=at, seconds=seconds, lock_arg=p.arg, w_ammo=60.0,
+                       weapons=self.weapons(not cost[0] or g.u16(0x9C6) < 5, p.id < 0xC872), acts=dict(weapon=1.5, shoot=4))
+        self.say(f"  DOOR at {p.x},{p.y} in {g.room:04X}", describe(r), f"hp={g.hp}")
+        if r.found:
+            g.play(0, 60)  # it takes a moment to open
+            g.settle()
+        return bool(r.found)
+
+    def step_link(self, it, near, seconds):
+        ok = self.unlock(near, seconds) and self.shoot_open(it["plm"], near, seconds)
+        if ok:
+            self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000}
+            self.save("link")
+        else:
+            self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + (1000 if ok is False else 3000)
+        return bool(ok)
+
+    def unlock(self, tiles, seconds):
+        """Open the doors inside this room that bar the easy way to the tiles. False: plan again."""
+        g, w, room = self.g, self.w, self.w.rooms[self.g.room]
+        for _ in range(6):
+            doors = w.inner(room)
+            g.locked = room.ptr, [v for _, t in doors for v in t]
+            if not doors:
+                return True
+            near = w.flood(room, w.here(room), True, shut=True)
+            hurry = self.stocking or bool(self.barren.get(("inner", room.ptr)))  # no going away for ammunition
+            round_, through = (int(d[tiles].min(initial=60000)) for d in (near, w.flood(room, w.here(room), True, now=hurry)))
+            if round_ < 59000 and round_ < through + 25:
+                return True
+            far, wide = w.flood(room, tiles, True), room.w * 16
+            beside = lambda d, t: min(int(d[v + k]) for v in t for k in (-1, 1, -wide, wide) if 0 <= v + k < d.size)
+            ways = [(beside(near, t) + beside(far, t), k) for k, (p, t) in enumerate(doors) if w.key(p, round_ < 59000 and hurry) and beside(near, t) < 59000]
+            if not ways or min(ways)[0] >= 59000:
+                return True  # something else is in the way
+            p, at = doors[min(ways)[1]]
+            g.locked = room.ptr, [v for q, t in doors if q is not p for v in t]
+            if w.grey(p):
+                if not self.clear():
+                    return False
+                ok = g.attempts("event", DOOR_BITS + (p.arg & 0xFF), targets=at, seconds=seconds, weapons=self.weapons(), acts=dict(shoot=4)).found
+            else:
+                ammo, ok = w.key(p, True), self.shoot_open(p, at, seconds)
+                if not ammo:
+                    if ok is None:
+                        self.barren["inner", room.ptr] = True  # the long way round, then, if there is one
+                    return False
+            if not ok:
+                g.locked = room.ptr, [v for _, t in doors for v in t]
+                return round_ < 59000
+        return True
+
     def watch(self, limit=90):
         """Wait up to limit seconds of the game for a way to open by itself in this room."""
         g = self.g
@@ -745,6 +812,9 @@ class Campaign:
             return False
         if self.shut_off(w.exit_tiles(room, idx)) and self.sit_in_hand(seconds):
             return False
+        if not self.unlock(w.exit_tiles(room, idx), seconds):
+            w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
+            return False
         hp = g.hp
         alike = {(room.ptr, e, node) for e in [prev, *w.near_entries(room)]}  # no use to come in there instead
         fails = max(w.penalty.get((room.ptr, at, node), 0) for at in (None, prev)) // 1000
@@ -841,6 +911,8 @@ class Campaign:
         it, room = w.items[node[1]], w.rooms[g.room]
         i = it["y"] * room.w * 16 + it["x"]
         near = np.array([i, i - 1, i + 1])
+        if it["kind"] == "link":
+            return self.step_link(it, near, seconds)
         kw = self.ammo_way(near, dict(weapons=self.weapons()))
         if kw is None:
             if self.stock((0, 0) + w.ammo_needed(near)):
@@ -849,8 +921,11 @@ class Campaign:
             return False
         if self.shut_off(near) and self.sit_in_hand(seconds):
             return False
+        if not self.unlock(near, seconds):
+            self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + 1000
+            return False
         gear, arms, had = self.gear(), self.arms(), [g.u16(at) or it["kind"] != k for k, at in (("missile", 0x9C8), ("super", 0x9CC), ("pb", 0x9D0))]
-        r = g.attempts("item", it["id"], targets=[i], seconds=seconds,
+        r = g.attempts("event" if it["kind"] == "trigger" else "item", it["id"] + 640 * (it["kind"] == "trigger"), targets=[i], seconds=seconds,
                        tries=2 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
         self.say(f"  ITEM {it['kind']} #{it['id']} in {room.ptr:04X}", describe(r))
         if r.found:
@@ -886,6 +961,10 @@ class Campaign:
                 self.save(f"room{g.room:04X}")
             self.w.feel_heat()
             self.tally()
+            if self.airs and g.try_air(self.airs):
+                self.say(f"special air: {g.air}")
+                self.airs = []
+                self.w.note_air()
             best = self.w.explore()
             c = self.choose(best)
             if self.low() and c and self.refills.get((g.room, c[1]), 0) >= 2 and g.hp > 90:

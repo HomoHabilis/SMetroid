@@ -39,12 +39,15 @@ class Game(Emu):
         self.lib.search_run.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p, C.c_int, C.c_void_p]
         self.lib.ledge_path.argtypes = [C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int, C.c_void_p, C.c_int]
         self.lib.set_shut.argtypes = self.lib.set_way.argtypes = [C.c_void_p, C.c_int]
+        self.lib.set_air.argtypes = [C.c_void_p]
+        self.air = {}  # what special air does, once tried
         self.lib.search_init.argtypes = [C.c_int64, C.c_int]
         self.max_nodes = max_nodes
         if self.lib.search_init(arena_mb, max_nodes):
             raise RuntimeError("no memory for search arena")
         self.verbose = bool(os.environ.get("SM_VERBOSE"))
         self.seed = 1
+        self.locked = 0, []  # room and tiles of the doors in the middle of it that stay closed
         self.shut = {}  # (room, door): tiles that something closed on the way there
 
     # -- recording ---------------------------------------------------------------------------
@@ -61,6 +64,45 @@ class Game(Emu):
         z = np.load(path)
         self.unfreeze(z["state"].tobytes())
         self.inputs = z["inputs"].tolist()
+
+    AIR = "odd", "up", "down", "left", "right", "heals", "hurts", "kills", "harmless"
+
+    def try_air(self, kinds):
+        """Find out what kinds of special air (blocks of type 2, by their second byte) do to Samus, by putting
+        them around her in a copy of the present. False if there is no room for that here."""
+        start, n = self.save(), len(self.inputs)
+        self.step(0x80, 12)
+        w, h, x, y = self.u16(0x7A5), self.u16(0x7A7), self.x >> 4, self.y >> 4
+        at = [v * w + u for v in range(y - 3, y + 4) for u in range(x - 6, x + 7) if 0 <= u < w and 0 <= v < h]
+        at = [i for i in at if self.ram[0x10003 + 2 * i] >> 4 == 0]
+        air = self.save()
+        ok = len(at) >= 55 and self.gs == 8 and not self.ram[0x10003 + 2 * (y * w + x)] >> 4
+
+        def feel(kind):
+            self.load(air)
+            if kind is not None:
+                for i in at:
+                    self.ram[0x10003 + 2 * i] = self.ram[0x10003 + 2 * i] & 15 | 0x20
+                    self.ram[0x16402 + i] = kind
+            hp, x0, y0 = self.hp, self.x, self.y
+            self.step(0, 12)
+            y1 = self.y
+            self.step(0, 28)
+            return self.hp - hp if self.hp < 0x8000 else -hp, self.x - x0, self.y - y0, y1 - y0
+
+        if ok:
+            _, fx, fy, fall = feel(None)
+            table = np.zeros(256, np.uint8)
+            for k in kinds:
+                hp, dx, dy, soon = feel(k)
+                dx, dy = dx - fx, dy - fy
+                table[k] = self.AIR.index("kills" if hp < -90 else "hurts" if hp < -30 else "up" if dy < -30 else "down" if soon - fall > 12 else
+                                          "right" if dx > 50 else "left" if dx < -20 else "hurts" if hp < 0 else "heals" if hp > 0 else "harmless")
+            self.air = {k: self.AIR[table[k]] for k in kinds}
+            self.lib.set_air(table.ctypes.data)
+        self.load(start)
+        assert len(self.inputs) == n
+        return ok
 
     # -- state -------------------------------------------------------------------------------
     gs = property(lambda s: s.u16(0x998))
@@ -492,7 +534,7 @@ class Game(Emu):
         r = Result()
         lead = np.asarray(way, np.int32)
         self.lib.set_way(lead.ctypes.data, lead.size)
-        closed = np.asarray(shut, np.int32)
+        closed = np.asarray([*shut, *(self.locked[1] if self.locked[0] == self.room else ())], np.int32)
         self.lib.set_shut(closed.ctypes.data, closed.size)
         self.lib.search_run(C.byref(p), tg.ctypes.data, tg.size, out.ctypes.data, out.size, C.byref(r))
         self.emulated += r.frames_run

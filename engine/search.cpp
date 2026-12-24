@@ -171,6 +171,16 @@ inline int region_of(int px, int py) { return ((py >> 5 & 511) * 131 + (px >> 5)
 
 struct Caps { int items, supers, pbs; };
 
+// What the kinds of special air (block type 2) do to Samus, found out by trying: see set_air.
+enum Air { AIR_ODD, AIR_UP, AIR_DOWN, AIR_LEFT, AIR_RIGHT, AIR_HEALS, AIR_HURTS, AIR_KILLS, AIR_HARMLESS };
+uint8_t g_air[256];
+inline int air(const uint8_t *ty, const uint8_t *bt, int i) { return ty[2 * i + 1] >> 4 == 2 ? g_air[bt[i]] : 0; }
+// Whether special air keeps Samus from going from tile a to b; way: 0 left, 1 right, 2 up, 3 down.
+inline bool blown_back(const uint8_t *ty, const uint8_t *bt, int a, int b, int way) {
+  static const int against[4] = {AIR_RIGHT, AIR_LEFT, AIR_DOWN, AIR_UP};
+  return air(ty, bt, a) == against[way] || air(ty, bt, b) == against[way];
+}
+
 // ty: 2 bytes per tile (block type in the top 4 bits of the second byte), bt: 1 byte per tile.
 int tile_cost(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const Caps &cap) {
   int type = 0, bts = 0;
@@ -185,7 +195,10 @@ int tile_cost(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const C
   bool morph = cap.items & 4, bombs = cap.items & 0x1000, speed = cap.items & 0x2000;
   switch (type) {
     case 0: case 1: case 3: case 4: case 6: case 7: case 9: return 1;
-    case 2: return 6;
+    case 2: {
+      static const uint8_t cost[] = {6, 2, 2, 2, 2, 1, 12, 50, 1};
+      return cost[g_air[bts]];
+    }
     case 5: case 0xd: return 1;
     case 0xb:
       if (bts == 0x45) return 2;  // an item: gone at a touch
@@ -202,15 +215,16 @@ int tile_cost(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const C
 
 // A shutter gate opens when its trigger, on one side of its top, is shot. Returns 0 if this tile
 // is no gate, 1 or 2 if Samus can pass going left or right, 3 if she cannot open it.
-int gate_side(const uint8_t *ty, const uint8_t *bt, int i, int w, const Caps &cap) {
+int gate_side(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const Caps &cap) {
   if (ty[2 * i + 1] >> 4 != 0xc || bt[i] != 0x10) return 0;
-  for (int t = i - w, k = 0; t > w && k < 5; t -= w, k++)
-    for (int dx = -1; dx <= 1; dx += 2) {
-      int b = bt[t + dx];
-      if (ty[2 * (t + dx) + 1] >> 4 != 0xc || b < 0x46 || b > 0x4d) continue;
-      bool opens = b < 0x48 || (b < 0x4c && cap.supers) || (b >= 0x4c && cap.pbs);
-      return !opens ? 3 : dx > 0 ? 1 : 2;
-    }
+  for (int down = 0; down < 2; down++)  // the other kind comes up from the floor
+    for (int t = down ? i + w : i - w, k = 0; t > w && t + 1 < n && k < 5; t += down ? w : -w, k++)
+      for (int dx = -1; dx <= 1; dx += 2) {
+        int b = bt[t + dx];
+        if (ty[2 * (t + dx) + 1] >> 4 != 0xc || b < 0x46 || b > 0x4d) continue;
+        bool opens = b < 0x48 || (b < 0x4c && cap.supers) || (b >= 0x4c && cap.pbs);
+        return !opens ? 3 : dx > 0 ? 1 : 2;
+      }
   return 3;
 }
 
@@ -243,7 +257,8 @@ void out_of_reach(const DistMap &m, const std::vector<uint8_t> &c, const uint8_t
               if (x + dx >= 0 && x + dx < w) put(i + k * w + dx, UP_COST * k);
         continue;
       }
-      if (y == m.h - 1 || solid(i + w) || (ty[2 * i + 1] >> 4 == 1 && !(bt[i] & 0x80))) put(i, UP_COST * (y > wet ? 4 : floor_jump));
+      if (air(ty, bt, i) == AIR_UP) put(i, 36);
+      else if (y == m.h - 1 || solid(i + w) || (ty[2 * i + 1] >> 4 == 1 && !(bt[i] & 0x80))) put(i, UP_COST * (y > wet ? 4 : floor_jump));
       else if (wall_jump && y <= wet && ((x > 0 && solid(i - 1)) || (x < w - 1 && solid(i + 1)))) put(i, UP_COST * wall_jump);
     }
   for (int v = 3 * 12; v >= 0; v--)
@@ -264,7 +279,7 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
   for (int i = 0; i < n; i++) c[i] = tile_cost(ty, bt, i, m.w, n, cap);
   m.gate.assign(n, 0);
   for (int i = 0; i < n; i++)
-    if ((m.gate[i] = gate_side(ty, bt, i, m.w, cap))) c[i] = m.gate[i] == 3 ? 200 : 10;
+    if ((m.gate[i] = gate_side(ty, bt, i, m.w, n, cap))) c[i] = m.gate[i] == 3 ? 200 : 10;
   c2 = c;
   m.tight.assign(n, 0);
   m.crumble.assign(n, 0);
@@ -332,6 +347,7 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
         int k = nb[j2];
         // Crumbling blocks only give way under Samus's feet: enter them from above.
         if (k >= 0 && (forward ? m.crumble[k] && j2 != 3 : m.crumble[i] && j2 != 2)) continue;
+        if (k >= 0 && (forward ? blown_back(ty, bt, i, k, j2) : blown_back(ty, bt, k, i, j2 ^ 1))) continue;
         // Gates let Samus through in one direction only.
         int going = j2 > 1 ? 0 : (j2 == 0) == forward ? 1 : 2, gt = k >= 0 ? m.gate[forward ? k : i] : 0;
         if (going && (gt == 1 || gt == 2) && gt != going) continue;
@@ -1603,7 +1619,7 @@ int ledge_path(int src, const int32_t *tgt, int n_tgt, int items, int supers, in
   std::vector<uint8_t> c(n), gate(n), goal(n);
   for (int i = 0; i < n; i++) c[i] = tile_cost(ty, bt, i, w, n, caps);
   for (int i = 0; i < n; i++)
-    if ((gate[i] = gate_side(ty, bt, i, w, caps))) c[i] = gate[i] == 3 ? 200 : 10;
+    if ((gate[i] = gate_side(ty, bt, i, w, n, caps))) c[i] = gate[i] == 3 ? 200 : 10;
   for (int j = 0; j < n_tgt; j++) if (tgt[j] >= 0 && tgt[j] < n) goal[tgt[j]] = 1;
   auto open = [&](int i) { return c[i] < 60; };
   auto type = [&](int i) { return ty[2 * i + 1] >> 4; };
@@ -1620,7 +1636,7 @@ int ledge_path(int src, const int32_t *tgt, int n_tgt, int items, int supers, in
   auto arrive = [&](int i, int up, int k, int d, int prev) {
     if (!open(i)) return;
     d += c[i] + (low(i) ? (items & 4 ? 4 : 200) : 0);
-    if (floor(i)) put(id(i, low(i) ? 3 : 3 * (i / w > wet ? std::min(floor_jump, 4) : floor_jump), 0), d, prev);  // under a low roof she can only roll
+    if (floor(i) || air(ty, bt, i) == AIR_UP) put(id(i, low(i) ? 3 : 3 * (i / w > wet ? std::min(floor_jump, 4) : floor_jump), 0), d, prev);  // under a low roof she can only roll
     else if (!low(i)) put(id(i, up, k), d, prev);
     else if (items & 4) put(id(i, 0, k), d + 20, prev);
   };
@@ -1634,13 +1650,15 @@ int ledge_path(int src, const int32_t *tgt, int n_tgt, int items, int supers, in
       if (dist[s] != d) continue;
       if (goal[i]) { end = s; break; }
       bool ground = floor(i);
-      if (y > 0 && up >= 3) arrive(i - w, up - 3, k, d, s);
-      if (y < h - 1 && !ground) arrive(i + w, 0, k, d, s);
+      auto against = [&](int t, int way) { return t >= 0 && t < n && blown_back(ty, bt, i, t, way); };
+      if (y > 0 && up >= 3 && !against(i - w, 2)) arrive(i - w, up - 3, k, d, s);
+      if (y < h - 1 && !ground && !against(i + w, 3)) arrive(i + w, 0, k, d, s);
       if (y < h - 1 && ground && open(i + w)) arrive(i + w, 0, k, d + 4, s);  // blocks that break
       for (int dx = -1; dx <= 1; dx += 2) {
         if (x + dx < 0 || x + dx >= w) continue;
         int t = i + dx, going = dx < 0 ? 1 : 2;
         if (gate[t] && gate[t] != going) continue;
+        if (against(t, dx > 0)) continue;
         if (!open(t)) {
           if (!ground && !low(i) && y <= wet && wall_jump && k < K - 1 && 3 * wall_jump > up)
             put(id(i, 3 * wall_jump, k + 1), d + (k == 0 ? 25 : k == 1 ? 50 : 150), s);
@@ -1664,6 +1682,9 @@ int ledge_path(int src, const int32_t *tgt, int n_tgt, int items, int supers, in
 
 // The way that the next searches may follow, as from ledge_path; n = 0 for none.
 void set_way(const int32_t *way, int n) { g_way.assign(way, way + n); }
+
+// What each kind of special air does (see Air), by its second byte.
+void set_air(const uint8_t *kinds) { std::copy(kinds, kinds + 256, g_air); dist_cache.clear(); }
 
 // Tiles that the next searches take for walls; n = 0 for none.
 void set_shut(const int32_t *tiles, int n) { g_shut.assign(tiles, tiles + n); dist_cache.clear(); }

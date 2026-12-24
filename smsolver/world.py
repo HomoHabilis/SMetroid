@@ -8,6 +8,10 @@ ITEMS = ["energy", "missile", "super", "pb", "bombs", "charge", "ice", "hijump",
          "springball", "varia", "gravity", "xray", "plasma", "grapple", "spacejump", "screw", "morph", "reserve"]
 EYE_DOORS = (0xDB4E, 0xDB5C, 0xDB48, 0xDB56)  # European, US ROM
 ITEM_BASE_PAL = 0xEEDD  # US ROM: 0xEED7
+SHIPS = 0xD09F, 0xD07F  # European, US ROM
+TRIGGER = 0xF180  # Ascent: a tile that sets an event
+EXTRA_ITEM = 0xEE64  # what sets up an item, also those a hack adds
+DOOR_BITS = 0x480  # the bits of opened doors, counted from the first event
 
 
 def decompress(d, o):
@@ -47,6 +51,7 @@ def decompress(d, o):
 class World:
     KILL = 61  # lock_cost of a door that opens once the room's enemies are dead
     HEAT = 12  # how much longer a tile of way feels in a hot room
+    LINKED = 4  # ... that opens only together with another door
     STATUES = 5  # kind of grey door that opens once the statues have done their show
     WET = 12 # ... and under water without the Gravity Suit
     BOSS = 400  # ... once the boss in this room is dead
@@ -58,11 +63,12 @@ class World:
         self.opened = {}  # room: tiles that are gone for good
         self.penalty = {}  # (room, entry, exit) -> extra cost learned from failed searches
         self.heat = {}  # room -> whether it was seen to burn Samus
-        self._lv = {}
+        self._lv, self._inner = {}, {}
         f = game.lib.flood_static
         f.argtypes = [C.c_int, C.c_int, C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_void_p]
         self.item_base = ITEM_BASE_PAL if game.pal else 0xEED7
         self.items = self._items()
+        self.items.update(self._links())
         self.stations = self._stations()
 
     # -- static data -------------------------------------------------------------------------
@@ -87,10 +93,11 @@ class World:
             ty, bt = np.frombuffer(d[2:2 + 2 * n], np.uint8).copy(), np.frombuffer(d[at:at + n], np.uint8).copy()
             for p in self.rom.plms(state):
                 i = p.y * room.w * 16 + p.x
-                if p.id == 0xC82A:  # closed shutter gate, four tiles down
-                    for j in range(i + room.w * 16, i + 5 * room.w * 16, room.w * 16):
+                if p.id in (0xC82A, 0xC832):  # closed shutter gate, four tiles down or up
+                    down = room.w * 16 * (1 if p.id == 0xC82A else -1)
+                    for j in (i + k * down for k in range(1, 5)):
                         ty[2 * j + 1], bt[j] = 0xC0, 0x10
-                elif p.id == 0xC836:  # what opens it, on its left or right
+                elif p.id in (0xC836, 0xC83A):  # what opens it, on its left or right
                     j = i + (1 if p.arg & 2 else -1)
                     ty[2 * j + 1], bt[j] = 0xC0, 0x46 + p.arg // 2
             self._lv[k] = (ty, bt)
@@ -102,15 +109,70 @@ class World:
             for s in r.states:
                 for p in self.rom.plms(s):
                     k = p.id - self.item_base
+                    if p.id == TRIGGER:  # sets an event as Samus gets there; counted from the first item bit, events come before
+                        i = (p.arg & 0xFF) - 640
+                        out.setdefault(self.item_key(i, r.ptr, p.x, p.y), dict(id=i, kind="trigger", form=0, room=r.ptr, x=p.x, y=p.y))
+                        continue
+                    if self.rom.u16(0x84, p.id) == EXTRA_ITEM:
+                        out[p.arg & 0xFF] = dict(id=p.arg & 0xFF, kind="extra", form=0, room=r.ptr, x=p.x, y=p.y)
                     if 0 <= k < 63 * 4 and k % 4 == 0:
                         out[p.arg & 0xFF] = dict(id=p.arg & 0xFF, kind=ITEMS[k // 4 % 21], form=k // 84, room=r.ptr, x=p.x, y=p.y)
         return out
 
-    def _stations(self):
-        """Places that refill health or missiles: {(room, x, y): kind}."""
-        out = {(0x91F8, 72, 67): "ship"}
+    def _links(self):
+        """Coloured doors that open grey ones elsewhere, which share their bit and no other way to open."""
+        rooms, out = {}, {}
         for r in self.rooms.values():
             for s in r.states:
+                for p in self.rom.plms(s):
+                    if 0xC842 <= p.id < 0xC8A2:
+                        rooms.setdefault(p.arg & 0xFF, []).append((r.ptr, p))
+        for bit, doors in rooms.items():
+            if any(self.grey(p) and p.arg >> 10 & 31 == self.LINKED for _, p in doors):
+                for ptr, p in doors:
+                    if not self.grey(p):
+                        out[self.item_key(bit + 512, ptr, p.x, p.y, True)] = dict(id=bit + 512, kind="link", form=0, room=ptr, x=p.x, y=p.y, plm=p)
+        return out
+
+    @staticmethod
+    def item_key(i, room, x, y, shared=False):
+        """Number of an item; several places can set the same bit if it is not that of an item."""
+        return -(room << 16 | x << 8 | y) if i < 0 or shared else i
+
+    def air_kinds(self):
+        """Kinds of special air in the game's rooms."""
+        out = set()
+        for r in self.rooms.values():
+            for s in r.states:
+                ty, bt = self.level(r, s)
+                out |= set(bt[ty[1::2] >> 4 == 2].tolist())
+        return sorted(out)
+
+    def note_air(self):
+        """Once it is known what special air does: where it heals, Samus can fill up."""
+        good = [k for k, v in self.g.air.items() if v == "heals"]
+        for r in self.rooms.values():
+            for s in r.states:
+                (ty, bt), w = self.level(r, s), r.w * 16
+                t = ty[1::2] >> 4
+                heals = np.nonzero((t[:-w] == 2) & np.isin(bt[:-w], good) & (t[w:] == 8))[0]
+                last = -99
+                for i in heals.tolist():  # one place for each stretch of floor
+                    if i != last + 1:
+                        self.stations[r.ptr, i % w, i // w] = "fog"
+                    last = i
+
+    def taken(self, key):
+        return self.g.has_item(self.items[key]["id"])
+
+    def _stations(self):
+        """Places that refill health or missiles: {(room, x, y): kind}."""
+        out = {}
+        for r in self.rooms.values():
+            for s in r.states:
+                for e, x, y in self.rom.enemies(s):
+                    if e in SHIPS:
+                        out[r.ptr, x >> 4, (y >> 4) - 4] = "ship"
                 for p in self.rom.plms(s):
                     if p.id in (0xB6DF, 0xB6EB):
                         out[(r.ptr, p.x, p.y)] = "energy" if p.id == 0xB6DF else "missile"
@@ -162,13 +224,34 @@ class World:
                 return None if self.g.u8(0xD8B0 + (a >> 3)) >> (a & 7) & 1 else p
         return None
 
+    def inner(self, room):
+        """Closed doors in the middle of a room that lead to no other room: [(PLM, its tiles)]."""
+        state = self.state(room)
+        if (room.ptr, state.ptr) not in self._inner:
+            w, h, out = room.w * 16, room.h * 16, []
+            exits = [(int(t) % w, int(t) // w) for k in range(len(room.doors)) for t in self.door_tiles(room, k)]
+            for p in self.rom.plms(state):
+                if 0xC842 <= p.id < 0xC8A2 and p.x < w and p.y < h and not any(abs(x - p.x) <= 5 and abs(y - p.y) <= 5 for x, y in exits):
+                    across = (p.id - 0xC842) // 6 % 4 > 1
+                    out.append((p, [(p.y + k * (not across)) * w + p.x + k * across for k in range(4) if p.y + k < h]))
+            self._inner[room.ptr, state.ptr] = out
+        return [(p, t) for p, t in self._inner[room.ptr, state.ptr] if not self.g.event(DOOR_BITS + (p.arg & 0xFF))]
+
+    def key(self, p, now=False):
+        """Whether Samus can open this door, with the ammunition she can carry, or has now."""
+        g = self.g
+        if self.grey(p):
+            kind = p.arg >> 10 & 31
+            return kind == 3 or kind < 3 and bool(g.boss_bits(self.rooms[g.room].area) >> kind & 1)
+        return any(g.u16(a) >= n > 0 for a, n in zip((0x9C6, 0x9CA, 0x9CE) if now else (0x9C8, 0x9CC, 0x9D0), self.key_cost(p)))
+
     def boss(self, room):
         """(area << 8 | mask) of the living boss of this room, or None."""
         st, plms = self.state(room), self.rom.plms(self.state(room))
         hp = max(self.enemy_hp(st), default=0)
         if hp < 800:
             return None
-        if any(p.id == 0xBAF4 for p in plms) and any(it["room"] == room.ptr and not self.g.has_item(k) for k, it in self.items.items()):
+        if any(p.id == 0xBAF4 for p in plms) and any(it["room"] == room.ptr and it["kind"] not in ("trigger", "link") and not self.taken(k) for k, it in self.items.items()):
             return None  # a statue that wakes up when its item is taken
         masks = [1 << k for k in (p.arg >> 10 & 31 for p in plms if self.grey(p)) if k < 3]
         if hp < 30000:  # room changes once a boss is dead
@@ -275,6 +358,22 @@ class World:
         y = self.rom.u16(0x83, fx + 2)
         return y >> 4 if self.rom.u8(0x83, fx + 9) == 6 and y < room.h * 256 else None
 
+    def lava(self, room, door=None):
+        """Row of tiles where lava or acid begins, or ends up, for Samus coming in by a door; else None."""
+        g, fx = self.g, self.state(room).fx
+        if g.u16(0x9A2) & 0x20 or not fx:
+            return None
+        if door is None:  # as it is now
+            y = min([v for v in (g.s16(0x1962), g.s16(0x197A)) if v > 0], default=room.h * 256)
+            return y >> 4 if g.u16(0x196E) in (2, 4) and y < room.h * 256 else None
+        for _ in range(8):
+            if self.rom.u16(0x83, fx) in (0, door):
+                break
+            fx += 16
+        y, to = self.rom.u16(0x83, fx + 2), self.rom.u16(0x83, fx + 4)
+        y = min(y, to) if to < 0x8000 else y
+        return y >> 4 if self.rom.u8(0x83, fx + 9) in (2, 4) and y < room.h * 256 else None
+
     def feel_heat(self):
         """Stand still for a second in a copy of the present to see whether this room is hot."""
         g = self.g
@@ -287,8 +386,10 @@ class World:
         g.load(s)
 
     # -- planning ----------------------------------------------------------------------------
-    def flood(self, room, targets, live=False, strict=True, supers=None, pbs=None):
-        """Tile distances from targets, assuming ammunition is full unless told otherwise."""
+    def flood(self, room, targets, live=False, strict=True, supers=None, pbs=None, now=False, shut=False):
+        """Tile distances from targets, assuming ammunition is full unless told otherwise.
+
+        now: doors inside the room count as open only if Samus has what opens them; shut: they are all closed."""
         g = self.g
         supers = g.u16(0x9CC) if supers is None else supers
         pbs = g.u16(0x9D0) if pbs is None else pbs
@@ -301,6 +402,11 @@ class World:
                 ty = ty.copy()
                 ty[1::2][self.opened[room.ptr]] = 0
         ty, bt = np.ascontiguousarray(ty), np.ascontiguousarray(bt)
+        if doors := self.inner(room):
+            ty, bt = ty.copy(), bt.copy()
+            for p, tiles in doors:
+                ty.ravel()[2 * np.array(tiles) + 1] = 0xC0 if self.key(p, now) and not shut else 0x80
+                bt.ravel()[tiles] = 0
         w, h = room.w * 16, room.h * 16
         tg = np.asarray(targets, np.int32)
         steps = 0x10000 * (g.beams & 2 > 0 and len(self.enemy_hp(self.state(room))) > 2)  # enemies to freeze and stand on
@@ -316,7 +422,8 @@ class World:
             for s in r.states:
                 if s.cond == 0xE612:
                     rooms.setdefault(s.arg, set()).add(r.ptr)
-        return {p: e for e, ps in rooms.items() if len(ps) < 3 and not self.g.event(e) for p in ps}
+        known = {it["id"] + 640 for it in self.items.values() if it["kind"] == "trigger"}
+        return {p: e for e, ps in rooms.items() if len(ps) < 3 and e not in known and not self.g.event(e) for p in ps}
 
     def here(self, room):
         g = self.g
@@ -353,7 +460,7 @@ class World:
         by_room = {}
         for it in self.items.values():
             by_room.setdefault(it["room"], []).append(it)
-        dry = g.u16(0x9CC) and not g.u16(0x9CA) or g.u16(0x9D0) and not g.u16(0x9CE)
+        dry = g.u16(0x9CC) and not g.u16(0x9CA) or g.u16(0x9D0) and not g.u16(0x9CE) or g.u16(0x9C8) >= 5 > g.u16(0x9C6)
         while pq:
             c, node = heapq.heappop(pq)
             if c > best[node][0] or node[0] in ("item", "station", "boss", "secret") or c > max_cost:
@@ -363,11 +470,12 @@ class World:
             else:
                 d = self.rom.door(node[1])
                 room, src, live = self.rooms[d.dest], self.entry_tiles(d), False
-            dist = self.flood(room, src, live, strict)
+            dist = self.flood(room, src, live, strict, now=unlocked)
             # Ways that need supers or power bombs Samus has run out of cost a search for more.
-            bare = self.flood(room, src, live, strict, g.u16(0x9CA), g.u16(0x9CE)) if dry else dist
+            bare = self.flood(room, src, live, strict, g.u16(0x9CA), g.u16(0x9CE), True) if dry else dist
 
             hot, wet, w = self.hot(room), self.water(room), room.w * 16
+            burns = self.lava(room, None if live else node[1])
 
             def push(n, tiles, extra):  # uses dist as it is at the time of the call
                 if not len(tiles):
@@ -378,6 +486,8 @@ class World:
                 v += v * self.HEAT * hot
                 if wet is not None and max(min(src) // w, tiles.min() // w) > wet + 3:
                     v = v * self.WET + 300 + 30 * max(0, int(min(src) // w - tiles.max() // w))  # low jumps
+                if burns is not None and max(min(src), tiles.min()) // w > burns + 1:
+                    v += 1500
                 if dry and bare[tiles].min() >= 59000:
                     if unlocked:
                         return
@@ -394,7 +504,7 @@ class World:
                 if lock is not None and not (unlocked and lock in (8, 500)):
                     out = self.exit_tiles(room, k)
                     if live and len(out) and dist[out].min() >= 59000:  # closed for now, or just closing
-                        keep, dist = dist, self.flood(room, src, False, strict)
+                        keep, dist = dist, self.flood(room, src, False, strict, now=unlocked)
                         push(("door", d.ptr), out, 12 + lock)
                         dist = keep
                     else:
@@ -410,9 +520,10 @@ class World:
                     near = [(y + dy) * room.w * 16 + x + dx for dy in (0, 1) for dx in (-1, 0, 1)]
                     push(("station", rp, x, y), np.array(near), 5)
             for it in by_room.get(room.ptr, ()):
-                if not g.has_item(it["id"]):
+                if not g.has_item(it["id"]) and not ("plm" in it and not self.key(it["plm"])):
+                    n = self.item_key(it["id"], room.ptr, it["x"], it["y"], "plm" in it)
                     w = room.w * 16  # the item's own block can be solid until it is shot or touched
-                    push(("item", it["id"]), np.array([(it["y"] + b) * w + it["x"] + a for a, b in
+                    push(("item", n), np.array([(it["y"] + b) * w + it["x"] + a for a, b in
                                                        ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1))]), 5)
         return best
 
