@@ -1655,6 +1655,7 @@ void worker(int idx, double t0) {
   while (!S->stop.load(std::memory_order_relaxed)) {
     double t = now() - t0;
     if (t > P.max_seconds) break;
+    if (P.fight && t > 7 && S->n_nodes < 9) break;  // nothing Samus does from here on goes anywhere
     if ((int)(t / 1.5) != g_epoch) {
       g_epoch = t / 1.5;
       memcpy(g_effort, S->region_visits, sizeof g_effort);
