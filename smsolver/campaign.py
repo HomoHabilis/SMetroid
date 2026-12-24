@@ -9,6 +9,7 @@ import numpy as np
 
 from .emu import A, DOWN, LEFT, R, RIGHT, START
 from .game import Game, describe
+from .rooms import Statue
 from .world import DOOR_BITS, World
 
 # How much detour (in tiles) an item is worth. Anything not listed is only taken when close by.
@@ -108,6 +109,8 @@ class Campaign:
             v = 0  # cannot be worn together with the stronger Plasma Beam
         if k == "energy":
             v += max(0, 599 - g.u16(0x9C4)) * 4  # health matters most early on
+        if k == "target" and not self.w.key(it["plm"]):
+            return -10000  # it heals too fast, or holds too much
         cap = dict(missile=0x9C8, super=0x9CC, pb=0x9D0).get(k)
         if cap and not g.u16(cap):
             v += FIRST[k]
@@ -145,7 +148,7 @@ class Campaign:
         bosses = any(n[0] == "boss" and not self.hopeless.get(n) and c < 8000 for n, (c, _) in best.items())
         for n, rooms in self.w.frontiers(best).items():
             room = self.w.rom.door(n[1]).dest
-            if bosses and self.w.statues(room):
+            if bosses and self.w.statue_room(room):
                 continue  # they wait for all of them
             v = min(3000, 300 * rooms) - self.hopeless.get(("frontier", room, *self.gear()), 0)
             if v > 0 and room != self.g.room:
@@ -610,8 +613,14 @@ class Campaign:
     def shoot_open(self, p, at, seconds):
         """Shoot at a coloured door until it opens. None if there is not enough ammunition to be had."""
         g, w, cost = self.g, self.w, self.w.key_cost(p)
+        if isinstance(p, Statue) and w.broken(w.rooms[g.room], p):
+            return True
         if not w.key(p, True):
             return None if not self.stock((0,) + cost, done=lambda: w.key(p, True)) else False
+        if isinstance(p, Statue):
+            ok = self.fight(0, p.slot, limit=60, guard=True)
+            g.play(0, 30)
+            return ok
         r = g.attempts("event", DOOR_BITS + (p.arg & 0xFF), targets=at, seconds=seconds, lock_arg=p.arg, w_ammo=60.0,
                        weapons=self.weapons(not cost[0] or g.u16(0x9C6) < 5, p.id < 0xC872), acts=dict(weapon=1.5, shoot=4))
         self.say(f"  DOOR at {p.x},{p.y} in {g.room:04X}", describe(r), f"hp={g.hp}")
@@ -624,26 +633,10 @@ class Campaign:
         ok = self.unlock(near, seconds) and self.shoot_open(it["plm"], near, seconds)
         if ok:
             self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000}
-            self.save("link")
+            self.save(it["kind"])
         else:
             self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + (1000 if ok is False else 3000)
         return bool(ok)
-
-    def step_target(self, it):
-        """Break a statue with missiles."""
-        g = self.g
-        need = g.u16(0xF8C + 64 * it["slot"]) // 100 + 1
-        if g.u16(0x9C6) < need + 1:
-            if self.stock((0, min(g.u16(0x9C8), need + 4))):
-                return False
-        ok = g.u16(0x9C6) >= need and self.fight(0, it["slot"], limit=60, guard=True)
-        g.play(0, 30)
-        if ok and self.w.taken(self.w.item_key(it["id"], it["room"], it["x"], it["y"])):
-            self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000}
-            self.save("target")
-            return True
-        self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + 3000
-        return False
 
     def unlock(self, tiles, seconds):
         """Open the doors inside this room that bar the easy way to the tiles. False: plan again."""
@@ -931,10 +924,8 @@ class Campaign:
         it, room = w.items[node[1]], w.rooms[g.room]
         i = it["y"] * room.w * 16 + it["x"]
         near = np.array([i, i - 1, i + 1])
-        if it["kind"] == "link":
+        if it["kind"] in ("link", "target"):
             return self.step_link(it, near, seconds)
-        if it["kind"] == "target":
-            return self.step_target(it)
         kw = self.ammo_way(near, dict(weapons=self.weapons()))
         if kw is None:
             if self.stock((0, 0) + w.ammo_needed(near)):
@@ -1032,7 +1023,7 @@ class Campaign:
                 self.stock((int(0.85 * g.u16(0x9C4)), min(40, g.u16(0x9C8) // 2) if fights else 0, 0, 3 if fights else 0))
                 came = ("at",)
                 continue
-            if self.last < 3 and any(n[0] == "door" and self.w.statues(self.w.rom.door(n[1]).dest) for n in path):
+            if self.last < 3 and any(n[0] == "door" and self.w.statue_room(self.w.rom.door(n[1]).dest) for n in path):
                 self.last += 1  # the last part of the game begins behind them, with little to pick up
                 n = len(g.inputs)
                 self.stock((int(0.85 * g.u16(0x9C4)), int(0.8 * g.u16(0x9C8)), int(0.8 * g.u16(0x9CC)), 0))

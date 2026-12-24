@@ -4,13 +4,15 @@ import heapq
 
 import numpy as np
 
+from .rooms import Statue
+
 ITEMS = ["energy", "missile", "super", "pb", "bombs", "charge", "ice", "hijump", "speed", "wave", "spazer",
          "springball", "varia", "gravity", "xray", "plasma", "grapple", "spacejump", "screw", "morph", "reserve"]
 EYE_DOORS = (0xDB4E, 0xDB5C, 0xDB48, 0xDB56)  # European, US ROM
 ITEM_BASE_PAL = 0xEEDD  # US ROM: 0xEED7
 SHIPS = 0xD09F, 0xD07F  # European, US ROM
 TRIGGER = 0xF180  # Ascent: a tile that sets an event
-TARGET = 0xFCE0  # Ascent: a statue that missiles wear down; sets an event once it breaks
+STATUES = 0xFCE0, 0xF8F0  # Ascent: statues and force fields
 EXTRA_ITEM = 0xEE64  # what sets up an item, also those a hack adds
 DOOR_BITS = 0x480  # the bits of opened doors, counted from the first event
 
@@ -115,6 +117,8 @@ class World:
         for r in self.rooms.values():
             for s in r.states:
                 for p in self.rom.plms(s):
+                    if p.x >= r.w * 16 or p.y >= r.h * 16:  # a stray one
+                        continue
                     k = p.id - self.item_base
                     if p.id == TRIGGER:  # sets an event as Samus gets there; counted from the first item bit, events come before
                         i = (p.arg & 0xFF) - 640
@@ -124,10 +128,20 @@ class World:
                         out[p.arg & 0xFF] = dict(id=p.arg & 0xFF, kind="extra", form=0, room=r.ptr, x=p.x, y=p.y)
                     if 0 <= k < 63 * 4 and k % 4 == 0:
                         out[p.arg & 0xFF] = dict(id=p.arg & 0xFF, kind=ITEMS[k // 4 % 21], form=k // 84, room=r.ptr, x=p.x, y=p.y)
-                for slot, (e, x, y) in enumerate(self.rom.enemies(s)):
-                    event = self.rom.u16(0xA1, s.enemies + 16 * slot + 14) - 1
-                    if e == TARGET and event >= 0:
-                        out[self.item_key(event - 640, r.ptr, x >> 4, y >> 4)] = dict(id=event - 640, kind="target", form=0, room=r.ptr, x=x >> 4, y=y >> 4, slot=slot)
+                for p, _ in self.statues(s, r.w * 16):
+                    if p.event >= 0 and p.x < r.w * 16 and p.y < r.h * 16:
+                        out[self.item_key(p.event - 640, r.ptr, p.x, p.y)] = dict(id=p.event - 640, kind="target", form=0, room=r.ptr, x=p.x, y=p.y, plm=p)
+        return out
+
+    def statues(self, state, wide):
+        """[(Statue, the tiles it bars)] in a room of that width in tiles."""
+        out = []
+        for slot, (e, x, y) in enumerate(self.rom.enemies(state)):
+            if e in STATUES:
+                hp, flags, _, heals, event = (self.rom.u16(0xA1, state.enemies + 16 * slot + k) for k in (6, 8, 10, 12, 14))
+                rx, ry = (31, 8) if flags & 1 else (8, 31)
+                tiles = [r * wide + c for r in range(y - ry >> 4, (y + ry - 1 >> 4) + 1) for c in range(x - rx >> 4, (x + rx - 1 >> 4) + 1)]
+                out.append((Statue(e, x >> 4, y >> 4, 0, hp, heals & 0xFF, event - 1, slot), tiles))
         return out
 
     def _links(self):
@@ -245,8 +259,14 @@ class World:
                 if 0xC842 <= p.id < 0xC8A2 and p.x < w and p.y < h and not any(abs(x - p.x) <= 5 and abs(y - p.y) <= 5 for x, y in exits):
                     across = (p.id - 0xC842) // 6 % 4 > 1
                     out.append((p, [(p.y + k * (not across)) * w + p.x + k * across for k in range(4) if p.y + k < h]))
-            self._inner[room.ptr, state.ptr] = out
-        return [(p, t) for p, t in self._inner[room.ptr, state.ptr] if not self.g.event(DOOR_BITS + (p.arg & 0xFF))]
+            self._inner[room.ptr, state.ptr] = out + self.statues(state, w)
+        return [(p, t) for p, t in self._inner[room.ptr, state.ptr] if not self.broken(room, p)]
+
+    def broken(self, room, p):
+        g = self.g
+        if p.id not in STATUES:
+            return g.event(DOOR_BITS + (p.arg & 0xFF))
+        return p.event >= 0 and g.event(p.event) or room.ptr == g.room and g.gs == 8 and g.u16(0xF78 + 64 * p.slot) != p.id
 
     def key(self, p, now=False):
         """Whether Samus can open this door, with the ammunition she can carry, or has now."""
@@ -270,7 +290,7 @@ class World:
         masks = [m for m in masks if not self.g.boss_bits(room.area) & m]
         return room.area << 8 | masks[0] if masks else None
 
-    def statues(self, ptr):
+    def statue_room(self, ptr):
         """Whether this is the room of the statues, which open the way once the bosses are dead."""
         return any(self.grey(p) and p.arg >> 10 & 31 == self.STATUES for p in self.rom.plms(self.state(self.rooms[ptr])))
 
@@ -335,6 +355,8 @@ class World:
         """(missiles, supers, power bombs) that open a coloured door, any one of them; 0 = does not work."""
         if p.id in EYE_DOORS:
             return 3, 1, 0
+        if p.id in STATUES:  # a missile every 10 frames, a super missile every 20
+            return *(p.hp // left + 1 if (left := hurt - p.heals * frames) > hurt // 4 else 0 for hurt, frames in ((100, 10), (300, 20))), 0
         return (0, 0, 1) if p.id < 0xC872 else (0, 1, 0) if p.id < 0xC88A else (5, 1, 0)
 
     def ammo_needed(self, tiles):

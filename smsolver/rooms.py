@@ -64,6 +64,15 @@ class Plm:
     arg: int
 
 
+@D.dataclass
+class Statue(Plm):
+    """A thing worn down by missiles and super missiles alone; it can bar the way, and set an event once it breaks."""
+    hp: int
+    heals: int  # each frame
+    event: int  # -1: none
+    slot: int  # among the enemies of the room
+
+
 class Rom:
     def __init__(self, data):
         self.d = bytes(data)
