@@ -51,3 +51,10 @@ node player/pack.js rom.sfc run.bin recorded www                    # www/ is th
 
 The jump points in `www/` are states of the console and contain parts of the game. They are encrypted with the ROM
 as the key, but keep them out of the repository all the same.
+
+## Altered rooms
+
+`python3 -m alter.build ORIGINAL.sfc ALTERED.sfc --seed 1` makes a version of the game with changed terrain in about
+120 rooms and about 50 items in other places. The seed decides what changes, so nothing the solver was tuned on helps it there.
+Then run the solver with `SM_ROM=ALTERED.sfc`. `python3 -m alter.compare RUN_DIR LOG ALTERED.sfc` measures the same crossings with
+the same Samus in either game. The altered ROM contains the original: keep it out of git.

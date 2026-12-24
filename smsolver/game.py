@@ -47,6 +47,7 @@ class Game(Emu):
             raise RuntimeError("no memory for search arena")
         self.verbose = bool(os.environ.get("SM_VERBOSE"))
         self.seed = 1
+        self.shut = {}  # (room, door): tiles that something closed on the way there
 
     # -- recording ---------------------------------------------------------------------------
     def play(self, buttons=0, n=1):
@@ -105,7 +106,8 @@ class Game(Emu):
 
     def runways(self, shortest=16):
         """Long stretches of floor in this room, longest first: (tiles, way to run, [(x, y) of each tile, start
-        first], blocks to break first). Blocks that a boosted run breaks by itself do not count."""
+        first], blocks to break first). Blocks that a boosted run breaks by itself do not count.
+        Small pits on the way are hopped over: self.pits has the (way, x) where they begin."""
         t, bts = (v.copy() for v in self.tiles())
         h, w = t.shape
         for _ in range(3):  # the other parts of a larger block refer to its first tile
@@ -120,21 +122,36 @@ class Game(Emu):
         slope = t == 1
         stand = np.zeros((h, w), bool)  # room for Samus with her feet in this tile
         stand[2:-1] = (free | slope)[2:-1] & free[1:-2] & (free | slope)[:-3] & (~free[3:] | slope[2:-1])
-        out = []
+        out, self.pits = [], set()
+        clear = free | slope
         for way in (1, -1):
             length = np.zeros((h, w), int)
-            follow = np.zeros((h, w), int)
+            follow, hops = np.zeros((h, w), int), {}
             for x in range(w - 2, -1, -1) if way > 0 else range(1, w):
                 for y in np.nonzero(stand[:, x])[0]:
                     near = [(length[v, x + way] + 1, v) for v in (y, y - 1, y + 1) if 0 <= v < h and stand[v, x + way]]
+                    if not near:
+                        for k in range(3, 7):
+                            u = x + k * way
+                            land = [v for v in (y, y - 1, y + 1) if 0 <= u < w and 0 <= v < h and stand[v, u]]
+                            if land and length[land[0], u] > 1 and all(clear[y - 4:y + 1, x + j * way].all() for j in range(k + 1)):
+                                hops[y, x] = k, land[0]
+                                near = [(length[land[0], u] + k, y)]
+                                break
                     length[y, x], follow[y, x] = max(near, key=lambda n: n[0]) if near else (1, y)
             for y, x in zip(*np.nonzero(length >= shortest)):
                 if any(0 <= v < h and 0 <= x - way < w and stand[v, x - way] and follow[v, x - way] == y for v in (y - 1, y, y + 1)):
                     continue  # part of a longer one
                 path, v, u = [], y, x
-                for _ in range(length[y, x]):
+                while len(path) < length[y, x]:
                     path.append((int(u), int(v)))
-                    v, u = follow[v, u], u + way
+                    if (v, u) in hops:
+                        k, to = hops[v, u]
+                        self.pits.add((way, int(u)))
+                        path += [(int(u + j * way), int(v)) for j in range(1, k)]
+                        v, u = to, u + k * way
+                    else:
+                        v, u = follow[v, u], u + way
                 solid = [(u, v - k) for u, v in path for k in range(3) if blocks[v - k, u]]
                 out.append((len(path), way, path, solid))
         return sorted(out, key=lambda r: -r[0])
@@ -190,7 +207,7 @@ class Game(Emu):
             if not r.found:
                 self.load(start)
                 del self.inputs[n:]
-            r = self.long_jump(way, path, goal, *a, seconds=seconds, **kw)
+            r = self.long_jump(way, path, goal, *a, seconds=seconds, until=time.time() + 2 * seconds, **kw)
             if self.verbose:
                 print("      leap from", path[0], path[-1], describe(r), flush=True)
             if not r.found:
@@ -283,15 +300,21 @@ class Game(Emu):
                           and not fast[path[k + 1][1] - 2:path[k + 1][1] + 1, path[k + 1][0]].any()]
             options += [(way, path[k:], [b for b in solid if (b[0] - path[k][0]) * way >= 0])
                         for k in cuts if length - k >= 16]
-        slow = lambda path: any(fast[y - 2:y + 1, x].any() for x, y in path[:20])  # it would stop her before the boost
+        slow = lambda path: any(fast[y - 2:y + 1, x].any() for x, y in path[:17])  # it would stop her before the boost
         options = [o for o in options if not slow(o[1])] or options
         began = time.time()
-        for way, path, solid in sorted(options, key=lambda o: -len(o[1]))[:tries]:
+        # The boost itself takes less than 20 tiles, so for blocks that need it the nearest runway will do.
+        near = lambda o: abs(o[1][0][0] - (self.x >> 4)) + abs(o[1][0][1] - (self.y >> 4))
+        for way, path, solid in sorted(options, key=lambda o: (len(o[1]) < 20, near(o)) if self.boost_needed(o[0], o[1]) else (True, -len(o[1])))[:tries]:
             if time.time() - began > 2 * seconds:
                 break
             if any(self.in_lane(path)):
                 self.clear_lane(path, weapons)
+            r = Result()
             for x, y in solid + path[:1]:
+                if time.time() - began > 2 * seconds:
+                    r.found = 0
+                    break
                 if (x, y) in solid and self.tiles()[0][y, x] in (0, 1):
                     continue  # gone together with another one
                 last = (x, y) == path[0]
@@ -303,7 +326,7 @@ class Game(Emu):
                 if not r.found:
                     break
             if r.found:
-                r = self.long_jump(way, path, goal, *a, seconds=seconds, until=began + 3 * seconds, weapons=weapons & 3, **kw)
+                r = self.long_jump(way, path, goal, *a, seconds=seconds, until=began + 2 * seconds, weapons=weapons & ~8, **kw)
                 if r.found:
                     return r
             self.load(start)
@@ -334,20 +357,35 @@ class Game(Emu):
             if not r.found:
                 break
 
+    def boost_needed(self, way, path):
+        """Whether blocks on a runway or just behind its end need the speed boost, rather than a high speed."""
+        t, bts = self.tiles()
+        fast = (t == 0xB) & ((bts & 0xF) >= 0xE)
+        ahead = [(path[-1][0] + k * way, path[-1][1]) for k in range(1, 13)]
+        return bool(self.items & 0x2000) and any(fast[max(0, y - 3):y + 2, x].any() for x, y in [*path, *ahead] if 0 <= x < t.shape[1])
+
     def long_jump(self, way, path, goal, *a, seconds=20, until=None, **kw):
         """Run down a runway and jump off at different places; search on from each jump."""
         start, n = self.save(), len(self.inputs)
         run, room, tries = 0x8000 | (0x100 if way > 0 else 0x200), self.room, []
         spots = [x for x, _ in path[len(path) // 3:]]
         far = [path[-1][0] + 2 * way]
+        short = self.boost_needed(way, path)
         for take_off, hold in [(x, 250) for x in far + spots[::-max(2, len(spots) // 12)][::-1]] + [(x, h) for x in far + spots[-1:-9:-4] for h in (12, 0)]:
             if until and tries and time.time() > until:
                 break
+            hop = 0
             for k in range(600):
                 if self.gs != 8 or self.room != room or (self.x - 16 * take_off) * way >= 0:
                     break
                 was = self.x
-                self.play(run)
+                if not short and (way, self.x >> 4) in self.pits and not self.u16(0xB36):
+                    hop = 10
+                press = run | 0x80 * (hop > 0)
+                if short and self.u8(0xB3F) & 7 < 4 and not (self.u16(0xA96) == 9 and self.u16(0xA94) <= 2):
+                    press &= ~0x8000  # the boost only grows at these moments, and until then she had better be slow
+                self.play(press)
+                hop -= 1
                 if self.x == was and k > 30:
                     break  # stopped by something
             for t in range(250):  # until she lands or bumps into something
@@ -505,11 +543,12 @@ class Game(Emu):
         A try that ends well on the way is kept and the next ones go on from there; if they all fail,
         Samus is back where she started. first: skip that many of the shorter ones."""
         start, n, total, i = self.save(), len(self.inputs), 0.0, first
-        shut = ()
+        key = self.room, a[1] if a[0] == "door" else None
+        known = shut = self.shut.get(key, ())  # what came down in front of her on the way there before
         kept = None  # (what the kept part looked like, state before it, its input count)
         while True:
             before, n_before = self.save(), len(self.inputs)
-            closed = shut if i % 2 else ()
+            closed = shut if i % 2 != bool(known) else ()
             boost = dict(dict(longrun=2.0), **kw.get("acts", {})) if i % 2 and self.items & 0x2000 else kw.get("acts")
             more = {}
             if closed and kw.get("weapons"):  # the way round may want any weapon she has
@@ -523,6 +562,8 @@ class Game(Emu):
                 break
             if not shut:  # something came down in front of her: every other try looks for a way round it
                 shut = self.shutters(r.best_x, r.best_y)
+                if shut and key[1]:
+                    self.shut[key] = shut
             if kept and r.start_h > kept[0] + 15:  # that part only looked good, its speed is gone
                 self.load(kept[1])
                 del self.inputs[kept[2]:]
