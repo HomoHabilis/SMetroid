@@ -887,7 +887,7 @@ class Campaign:
         ways = [walk]
         if g.items & 0x2000 and not room.doors[idx].elevator:
             t, bts = g.tiles()  # blocks in the way that only a boosted run breaks?
-            brief = lambda: g.goto_door(node[1], seconds=seconds / 2, tries=1, **kw)  # they may not be in the way at all
+            brief = lambda: g.goto_door(node[1], seconds=seconds / 2, tries=2, **kw)  # they may not be in the way at all
             below = self.from_below(room, idx)
             spark = lambda: self.spark_through(*below, node, seconds, kw)
             ways = [brief, run, *[spark] * bool(below), walk] if g.race() or ((t == 0xB) & ((bts & 0xF) >= 0xE)).any() else [walk, run]
@@ -901,9 +901,8 @@ class Campaign:
                 ways[:1] = [lambda: g.goto_door(node[1], seconds=seconds / 2, tries=1, **kw),
                             lambda: g.goto_door(node[1], by=g.by_ledges, seconds=seconds / 2, most=1, **kw), walk]
         start, n = g.save(), len(g.inputs)
-        r = None
+        r, began = None, time.time()
         for way in ways:
-            began = time.time()
             q = way()
             if q.found or not r:
                 r = q
