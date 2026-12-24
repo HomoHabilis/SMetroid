@@ -89,7 +89,11 @@ class Campaign:
                 back = [(c, n) for n, (c, _) in best.items() if n[0] == "door" and self.w.rom.door(n[1]).dest == self.home]
                 if back:
                     return min(back)
-        bosses = any(n[0] == "boss" for n in best)
+        def boss_value(n):  # the strongest ones last, when she has found more
+            hp = max(self.w.enemy_hp(self.w.state(self.w.rooms[n[1]])), default=0)
+            return 8000 - min(hp, 20000) // 4 - self.hopeless.get(n, 0)
+
+        bosses = any(n[0] == "boss" and boss_value(n) > c for n, (c, _) in best.items())  # still worth going for
         for n, rooms in self.w.frontiers(best).items():
             room = self.w.rom.door(n[1]).dest
             if bosses and self.w.statues(room):
@@ -101,9 +105,7 @@ class Campaign:
             if n[0] == "item":
                 v = self.item_value(self.w.items[n[1]])
             elif n[0] == "boss":
-                room = self.w.rooms[n[1]]  # the strongest ones last, when she has found more
-                hp = max(self.w.enemy_hp(self.w.state(room)), default=0)
-                v = 8000 - min(hp, 20000) // 4 - self.hopeless.get(n, 0)
+                v = boss_value(n)
             elif n[0] == "secret" and self.g.u16(0x9CE) > 1:
                 v = 5000 - self.hopeless.get(n, 0)
             else:
@@ -770,16 +772,21 @@ class Campaign:
             return False
         if self.shut_off(near) and self.sit_in_hand(seconds):
             return False
-        arms, had = self.arms(), [g.u16(at) or it["kind"] != k for k, at in (("missile", 0x9C8), ("super", 0x9CC), ("pb", 0x9D0))]
+        gear, arms, had = self.gear(), self.arms(), [g.u16(at) or it["kind"] != k for k, at in (("missile", 0x9C8), ("super", 0x9CC), ("pb", 0x9D0))]
         r = g.attempts("item", it["id"], targets=[i], seconds=seconds,
                        tries=2 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
         self.say(f"  ITEM {it['kind']} #{it['id']} in {room.ptr:04X}", describe(r))
         if r.found:
             g.settle()
             self.say("   ", g.info())
-            if self.arms() != arms or not all(had):  # new abilities, new chances
+            if self.gear() != gear or not all(had):  # new abilities, new chances
                 self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000}
                 self.hopeless = {}
+            elif self.arms() != arms:  # no new ways, but lost fights may go better now
+                lost = {n for n in self.hopeless if isinstance(n, tuple) and n[0] == "boss"}
+                self.hopeless = {k: v for k, v in self.hopeless.items() if k not in lost}
+                self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000 or k[2][0] != "door" or
+                                  ("boss", w.rom.door(k[2][1]).dest) not in lost}
             self.save(f"{it['kind']}{it['id']}")
         else:
             self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + max(4000, self.item_value(it))
