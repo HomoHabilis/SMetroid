@@ -215,7 +215,7 @@ class Campaign:
     def drops_missing(self, want, room):
         """How many visits' worth of drops of this room are missing, 9 at most per kind."""
         g, d = self.g, self.w.drops(room)
-        gain = (5 * d[0] + 20 * d[1], 2 * d[2], d[4], d[5])
+        gain = (0 if self.w.hot(room) else 5 * d[0] + 20 * d[1], 2 * d[2], d[4], d[5])
         return sum(min(9, (w - g.u16(a)) / max(q, 0.01)) for w, a, q in zip(self.lacking(want), self.AMOUNTS, gain) if w)
 
     def farm(self, want):
@@ -312,7 +312,7 @@ class Campaign:
             if g.won or ok and self.scenes > scenes:  # a scene costs what it costs
                 return True
             dead = g.hp == 0 or not g.alive() and g.gs != 0xC
-            if not dead and (not ok or g.hp > 0.25 * g.u16(0x9C4) or g.hp > 0.6 * hp0):
+            if not dead and (not ok or self.w.burnt.get(node) or g.hp > 0.25 * g.u16(0x9C4) or g.hp > 0.6 * hp0):
                 return ok
             if ok and not dead and node[0] == "boss" and g.hp > 60:
                 return ok  # health is found again faster than a boss is beaten again

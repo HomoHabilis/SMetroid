@@ -36,7 +36,7 @@ enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STA
 enum Act { AC_RUN, AC_JUMP, AC_SHOOT, AC_AIM, AC_WALLJUMP, AC_MORPH, AC_UNMORPH, AC_BOMB, AC_WEAPON, AC_IDLE,
            AC_ELEVATOR, AC_GRAPPLE, AC_LONGRUN, AC_REJUMP, AC_SPARK, AC_FIGHT, AC_N };
 const int MAXSEG = 24;
-const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa, CLIMB = 0xfff9, LEAP = 0xfff8, CHARGE = 0xfff7, STARE = 0xfff6;  // plans that are worked out while playing
+const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa, CLIMB = 0xfff9, LEAP = 0xfff8, CHARGE = 0xfff7, STARE = 0xfff6, CRACK = 0xfff5, ROLL = 0xfff4;  // plans that are worked out while playing
 }  // namespace
 
 extern "C" struct Params {
@@ -443,7 +443,7 @@ int block_type(int i, int w, int n) {
 }
 
 // Which way the distance map points from here, used to favour fitting macros.
-struct Hint { int dx = 0, dy = 0; bool tight = false, shot = false; int sx = 0, sy = 0; } hint;  // sx, sy: tiles to a block to shoot
+struct Hint { int dx = 0, dy = 0; bool tight = false, shot = false; int sx = 0, sy = 0, hard = 0; } hint;  // sx, sy: tiles to a block to shoot
 void update_hint(uint64_t th) {
   hint = Hint();
   if (targets.empty()) return;
@@ -460,6 +460,7 @@ void update_hint(uint64_t th) {
     if (k < 4) hint.tight |= m.tight[i];
     if (!hint.shot && k && block_type(i, m.w, m.w * m.h) == 0xc)
       hint.shot = true, hint.sx = x - x0, hint.sy = y - y0;
+    if (k && !hint.hard && W[0x10002 + 2 * i + 1] >> 4 == 0xc && (W[0x16402 + i] == 0xa || W[0x16402 + i] == 0xb)) hint.hard = i;
     if (x > 0 && m.d[i - 1] < m.d[by * m.w + bx]) bx = x - 1, by = y;
     if (x < m.w - 1 && m.d[i + 1] < m.d[by * m.w + bx]) bx = x + 1, by = y;
     if (y > 0 && m.d[i - m.w] < m.d[by * m.w + bx]) bx = x, by = y - 1;
@@ -729,7 +730,7 @@ struct Plan {
   Seg s[MAXSEG];
   int n = 0;
   void add(int btn, int len) {
-    if (len > 0 && n && s[n - 1].btn == btn && btn < STARE) s[n - 1].n += len;
+    if (len > 0 && n && s[n - 1].btn == btn && btn < ROLL) s[n - 1].n += len;
     else if (len > 0 && n < MAXSEG) s[n++] = {(uint16_t)btn, (uint16_t)len};
   }
 };
@@ -1037,6 +1038,29 @@ bool eye_open() {
   return i >= 0 && W[0x10002 + u16(0x1c87 + 2 * i) + 1] >> 4 == 0xc;
 }
 
+// A row of crumbling blocks under a ceiling so low that only the ball fits: its direction (-1, 1) from Samus, 0 if there
+// is none near with an open way in; mouth: where the ceiling comes down, row: the floor there.
+int crumbling(int &mouth, int &row) {
+  const uint8_t *ty = W + 0x10002, *bt = W + 0x16402;
+  int w = u16(0x7a5), h = u16(0x7a7), x = s16(0xaf6) >> 4, y = s16(0xafa) >> 4;
+  auto type = [&](int c, int r) { return ty[2 * (r * w + c) + 1] >> 4; };
+  auto shut = [&](int t) { return t == 8 || t == 1 || t == 0xb || t == 0xc || t == 0xf; };
+  int side = rng.chance(0.5f) ? 1 : -1;
+  for (int k = 0; k < 2; k++, side = -side)
+    for (int r = std::max(2, y - 4); r < std::min(h, y + 7); r++) {
+      mouth = -1, row = r;
+      for (int c = x + side, run = 0, far = 0, high = 0; far < 60 && c > 0 && c < w; far++, c += side) {
+        bool low = !shut(type(c, r - 1)) && shut(type(c, r - 2)) && shut(type(c, r));
+        if (low) high = 0;
+        else if (shut(type(c, r - 1)) || ++high > 2) mouth = -1;  // gaps in the ceiling do not matter
+        if (low && mouth < 0) mouth = c;
+        run = low && type(c, r) == 0xb && bt[r * w + c] < 8 ? run + 1 : 0;
+        if (run >= 4) return side;
+      }
+    }
+  return 0;
+}
+
 void make_plan(Plan &p) {
   int cc = u16(0xcd0), ex, ey, mt = u8(0xa1f);
   bool can = (u16(0x9a6) & 0x1000) && u16(0x9d2) == 0 && mt != 4 && mt != 8 && mt != 0x11;
@@ -1047,6 +1071,8 @@ void make_plan(Plan &p) {
     p.add(SWING, 1);
     return;
   }
+  if (!P.fight && (u16(0x9a2) & 4) && !balled_up() && !u16(0xb36) && rng.chance(0.4f) && crumbling(ex, ey)) { p.add(ROLL, 1); return; }
+  if (hint.hard && !P.fight && u16(0x9ca) && !u16(0xb36) && rng.chance(0.15f)) { p.add(CRACK, 1); return; }
   if (P.fight && P.weak[2] && foe && !balled_up() && rng.chance(0.15f)) { p.add(SNIPE, 1); return; }
   if ((P.weapon_mask & 8) && !P.fight && u16(0x9ce) && (u16(0x9a2) & 4) && !u16(0x592) && rng.chance(P.lock_arg >= 0 ? 0.12f : 0.06f) && (P.goal == G_KILLS ? foe : blast_helps())) {
     p.add(BLAST, 1);
@@ -1302,6 +1328,64 @@ Status stare(Plan &done) {
     }
     play(jump ? 0 : aim, 50, [] { return !eye_open(); });
   }
+  return r;
+}
+
+// Roll over crumbling blocks before they give way: a ball formed while running keeps the speed.
+Status roll(Plan &done) {
+  Status r = RUNNING;
+  auto play = [&](int btn, int most, auto until) {
+    int k = 0;
+    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    done.add(btn, k);
+  };
+  auto never = [] { return false; };
+  int mouth, row, side = crumbling(mouth, row), go = (side < 0 ? LT : RT) | B, last = -1, same = 0;
+  if (!side) return r;
+  auto left = [&] { return (mouth * 16 + 8 - s16(0xaf6)) * side; };  // pixels to the low ceiling
+  auto stuck = [&] { same = s16(0xaf6) == last ? same + 1 : 0; last = s16(0xaf6); return same > 6; };
+  if (rng.chance(left() < 100 ? 0.8f : 0.3f)) play(go ^ (LT | RT), rng.range(10, 110), stuck), same = 0;
+  int margin = rng.range(2, 14), w = u16(0x7a5), start = rng.range(12, 90);
+  auto edge = [&] {  // the floor ends
+    int x = (s16(0xaf6) + side * margin) >> 4, y = s16(0xafa) + u16(0xb00) + 2;
+    return !u16(0xb36) && !(block_type((y >> 4) * w + x, w, w * u16(0x7a7)) || block_type(((y >> 4) + 1) * w + x, w, w * u16(0x7a7)));
+  };
+  auto ready = [&] { return left() < start && !u16(0xb36) && u16(0xb42) * 4 + (u16(0xb44) >> 14) + u16(0xb46) * 4 >= 10; };
+  for (int k = 0; k < 3 && r == RUNNING && !ready() && same <= 6; k++) {
+    play(go, 160, [&] { return ready() || edge() || stuck(); });
+    if (edge() && !ready()) play(go | A, rng.range(6, 30), never);
+  }
+  if (!ready()) return r;
+  play(DN | B, 1, never), play(B, 1, never), play(DN | B, 1, never);
+  same = 0;
+  play(go, 260, [&] { return left() < -32 && s16(0xafa) > row * 16 + 8 || stuck(); });
+  return r;
+}
+
+// Shoot the block that only super missiles break, and go back to the beam.
+Status crack(Plan &done) {
+  Status r = RUNNING;
+  auto play = [&](int btn, int most, auto until) {
+    int k = 0;
+    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    done.add(btn, k);
+  };
+  auto never = [] { return false; };
+  int block = hint.hard, w = std::max(1, u16(0x7a5));
+  auto broken = [&] { return W[0x10002 + 2 * block + 1] >> 4 != 0xc; };
+  for (int k = 0; k < 2 && balled_up() && r == RUNNING; k++) play(UP, 12, [] { return !balled_up(); }), play(0, 6, never);
+  while (u16(0x9d2) != 2 && done.n + 12 < MAXSEG && r == RUNNING) play(SEL, 2, never), play(0, 2, never);
+  int dx = (block % w) * 16 + 8 - s16(0xaf6), dy = (block / w) * 16 + 8 - s16(0xafa), d = dx < 0 ? LT : RT;
+  bool over = abs(dx) < 12;
+  if (!over && (dx < 0) != (u8(0xa1e) == 4)) play(d, 3, never);
+  int aim = over ? (dy < 0 ? UP : DN) : dy < -abs(dx) / 2 ? R : dy > abs(dx) / 2 + 16 ? L : 0;
+  if (!aim && dy > 2 && rng.chance(0.8f)) play(DN, 3, never), play(0, 8, never);  // on one knee
+  if (over && dy > 0) play(A, rng.range(6, 16), never);
+  else if (!aim && dy < -14) play(A, 40, [&] { return s16(0xafa) - 6 < (block / w) * 16 + rng.range(6, 12); });
+  play(aim, 3, never);
+  play(aim | X, 3, never);
+  play(aim, 40, broken);
+  while (u16(0x9d2) && done.n + 3 < MAXSEG && r == RUNNING) play(SEL, 2, never), play(0, 2, never);
   return r;
 }
 
@@ -1629,8 +1713,8 @@ void worker(int idx, double t0) {
           if ((r = status()) != RUNNING) break;
         }
       }
-      if (p.n && p.s[0].btn >= STARE && p.s[0].btn != SWITCH) {
-        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : p.s[0].btn == CLIMB ? climb(done) : p.s[0].btn == LEAP ? leap(done) : p.s[0].btn == CHARGE ? charge(done) : p.s[0].btn == STARE ? stare(done) : fly(done);
+      if (p.n && p.s[0].btn >= ROLL && p.s[0].btn != SWITCH) {
+        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : p.s[0].btn == CLIMB ? climb(done) : p.s[0].btn == LEAP ? leap(done) : p.s[0].btn == CHARGE ? charge(done) : p.s[0].btn == STARE ? stare(done) : p.s[0].btn == CRACK ? crack(done) : p.s[0].btn == ROLL ? roll(done) : fly(done);
         p.n = 0;
         for (int i = 0; i < done.n; i++) frames += done.s[i].n, ran += done.s[i].n;
       }
