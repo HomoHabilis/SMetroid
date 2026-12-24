@@ -287,7 +287,8 @@ class World:
     def boss(self, room):
         """(area << 8 | mask) of the living boss of this room, or None."""
         st, plms = self.state(room), self.rom.plms(self.state(room))
-        hp = max(self.enemy_hp(st), default=0)
+        kinds = {e for e, _, _ in self.rom.enemies(st) if self.rom.u16(0xA0, e + 0x10)}  # what the game itself counts as one
+        hp = max((self.rom.u16(0xA0, e + 4) for e in kinds), default=0)
         if hp < 800:
             return None
         if any(p.id == 0xBAF4 for p in plms) and any(it["room"] == room.ptr and it["kind"] not in ("trigger", "link", "target") and not self.taken(k) for k, it in self.items.items()):
