@@ -151,7 +151,8 @@ class Campaign:
 
         def safe(n):  # not to be left with too little health in the middle of burning rooms
             cool = n[0] == "door" and not self.w.hot(self.w.rooms[self.w.rom.door(n[1]).dest])
-            return cool or self.w.burnt[n] < 0.55 * (self.w.breath or self.g.u16(0x9C4))
+            most = self.w.breath or self.g.u16(0x9C4)
+            return self.w.burnt[n] < (0.55 if not cool else 1 if not self.w.hot(self.w.rooms[self.g.room]) else 99) * most
 
         def boss_value(n):  # the strongest ones last, when she has found more
             hp = max(self.w.enemy_hp(self.w.state(self.w.rooms[n[1]])), default=0)

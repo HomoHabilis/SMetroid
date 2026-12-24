@@ -1061,29 +1061,38 @@ int crumbling(int &mouth, int &row) {
   return 0;
 }
 
-// The longest shaft that the way ahead goes straight up, if it stands on the floor Samus is on: the middle, in pixels, and
-// how far she can be off it; -1 if there is none.
+// Where a shinespark straight up from the floor Samus is on brings her closest to the goal: the middle of that shaft, in
+// pixels, and how far she can be off it; -1 if none helps.
 int shaft(uint64_t th, int &play) {
   if (targets.empty()) return -1;
   const DistMap &m = dist_map(th);
-  int x = std::clamp(s16(0xaf6) >> 4, 0, m.w - 1), y = std::clamp(s16(0xafa) >> 4, 0, m.h - 1), y0 = y, rise = 0, best = 0, col = -1, row = 0;
-  for (int k = 0; k < 200; k++) {
-    int bx = x, by = y, b = m.d[y * m.w + x];
-    auto look = [&](int u, int v) { if (u >= 0 && v >= 0 && u < m.w && v < m.h && m.d[v * m.w + u] < b) b = m.d[v * m.w + u], bx = u, by = v; };
-    look(x, y - 1), look(x - 1, y), look(x + 1, y), look(x, y + 1);
-    if (bx == x && by == y) break;
-    rise = by < y ? rise + 1 : 0;
-    if (rise > best) best = rise, col = bx, row = by + rise / 2;
-    x = bx, y = by;
+  int x = std::clamp(s16(0xaf6) >> 4, 0, m.w - 1), y = std::clamp(s16(0xafa) >> 4, 0, m.h - 1), lo = std::max(1, x - 50), hi = std::min(m.w - 2, x + 50);
+  std::vector<int> ends(m.w, INT32_MAX);
+  int best = m.d[y * m.w + x] - 3, col = -1;
+  auto type = [&](int c, int r) { return block_type(r * m.w + c, m.w, m.w * m.h); };
+  auto air = [](int t) { return t == 0 || t == 2 || (t >= 4 && t <= 7); };
+  for (int c = lo; c <= hi; c++) {
+    int foot = y;
+    while (foot > std::max(1, y - 3) && !air(type(c, foot))) foot--;
+    while (foot < std::min(m.h - 2, y + 5) && !(air(type(c, foot)) && !air(type(c, foot + 1)))) foot++;
+    if (foot >= std::min(m.h - 2, y + 5)) continue;
+    int top = foot, least = INT32_MAX;
+    for (int r = foot; r >= 0; r--) {
+      int t = type(c, r), i = r * m.w + c, b = W[0x16402 + i];
+      if (!air(t) && t != 9 && !(t == 0xb && b >= 0xe && b <= 0xf) && !(t == 0xf && b < 8)) break;
+      top = r, least = std::min<int>(least, m.d[i]);
+    }
+    if (foot - top < 6) continue;
+    ends[c] = least;
+    if (least < best) best = least, col = c;
   }
-  if (best < 9) return -1;
-  auto open = [&](int c, int r) { int t = block_type(r * m.w + c, m.w, m.w * m.h); return t != 8 && t != 1; };
-  int a = col, b = col, foot = row;
-  while (a > 1 && col - a < 6 && open(a - 1, row)) a--;
-  while (b < m.w - 2 && b - col < 6 && open(b + 1, row)) b++;
-  while (foot < m.h - 1 && open((a + b) / 2, foot + 1)) foot++;
-  play = std::max(0, (b - a + 1) * 8 - 8);
-  return abs(foot - y0) < 4 ? (a + b + 1) * 8 : -1;
+  if (col < 0) return -1;
+  int a = col, b = col;
+  while (a > lo && ends[a - 1] <= best + 3) a--;
+  while (b < hi && ends[b + 1] <= best + 3) b++;
+  if (b == a) return -1;  // too narrow
+  play = (b - a + 1) * 8 - 8;
+  return (a + b + 1) * 8;
 }
 
 void make_plan(Plan &p) {
