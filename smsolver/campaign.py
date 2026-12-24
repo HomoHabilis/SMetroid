@@ -874,6 +874,8 @@ class Campaign:
         if not self.unlock(w.exit_tiles(room, idx), seconds):
             w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
             return False
+        if w.hot(room):
+            seconds *= 0.5  # there is no health for long ways anyhow
         hp = g.hp
         alike = {(room.ptr, e, node) for e in [prev, *w.near_entries(room)]}  # no use to come in there instead
         fails = max(w.penalty.get((room.ptr, at, node), 0) for at in (None, prev)) // 1000
@@ -1052,6 +1054,18 @@ class Campaign:
             if not c and self.sit_in_hand(seconds):
                 came = ("at",)
                 continue
+            if not c or len(best) < 6:  # shut in, but for blocks that enemies may break
+                self.w.loose = True
+                more = self.w.explore()
+                self.w.loose = False
+                if d := self.choose(more):
+                    exits = [(v, n) for n, (v, _) in best.items() if n[0] == "door" and best[n][1] == ("at",)]
+                    if g.u16(0xE50) and exits and d[1] not in best:  # she has killed some: out and in again, and they are back
+                        self.say(f"  others have to break the way free: out and in again")
+                        if self.guarded(self.step_door, min(exits)[1], ("at",), seconds):
+                            came = min(exits)[1]
+                            continue
+                    best, c = more, d
             if not c:
                 self.say("nothing reachable", g.info())
                 if not self.go_back(True):

@@ -73,6 +73,7 @@ class World:
         f.argtypes = [C.c_int, C.c_int, C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_void_p]
         self.item_base = ITEM_BASE_PAL if game.pal else 0xEED7
         self._there = {}
+        self.loose = False  # count on enemies to break the blocks that only they can
         self.items = self._items()
         self.items.update(self._links())
         self.stations = self._stations()
@@ -457,10 +458,11 @@ class World:
         return any(t[y, x] == 2 for y in range(max(0, g.y - 20 >> 4), min(t.shape[0], (g.y + 20 >> 4) + 1)))
 
     # -- planning ----------------------------------------------------------------------------
-    def flood(self, room, targets, live=False, strict=True, supers=None, pbs=None, now=False, shut=False):
+    def flood(self, room, targets, live=False, strict=True, supers=None, pbs=None, now=False, shut=False, without=0):
         """Tile distances from targets, assuming ammunition is full unless told otherwise.
 
-        now: doors inside the room count as open only if Samus has what opens them; shut: they are all closed."""
+        now: doors inside the room count as open only if Samus has what opens them; shut: they are all closed;
+        without: equipment not to count on."""
         g = self.g
         supers = g.u16(0x9CC) if supers is None else supers
         pbs = g.u16(0x9D0) if pbs is None else pbs
@@ -482,7 +484,7 @@ class World:
         tg = np.asarray(targets, np.int32)
         steps = 0x10000 * (g.beams & 2 > 0 and len(self.enemy_hp(self.state(room))) > 2)  # enemies to freeze and stand on
         out = np.empty(w * h, np.uint16)
-        g.lib.flood_static(w, h, ty.ctypes.data, bt.ctypes.data, g.items | steps, supers, pbs,
+        g.lib.flood_static(w, h, ty.ctypes.data, bt.ctypes.data, (g.items | steps | 0x20000 * self.loose) & ~without, supers, pbs,
                            tg.ctypes.data, tg.size, int(strict), out.ctypes.data)
         return out
 
@@ -548,6 +550,7 @@ class World:
             bare = self.flood(room, src, live, strict, g.u16(0x9CA), g.u16(0x9CE), True) if dry else dist
 
             hot, wet, w = self.hot(room), self.water(room), room.w * 16
+            plain = self.flood(room, src, live, strict, now=unlocked, without=0x2000) if hot and g.items & 0x2000 else None
             burns = self.lava(room, None if live else node[1])
 
             def push(n, tiles, extra):  # uses dist as it is at the time of the call
@@ -557,6 +560,8 @@ class World:
                 if v >= 59000:
                     return
                 loss = burnt[node] + v * 7 * self.burn_rate if hot else 0  # about 7 frames for each tile
+                if plain is not None and plain[tiles].min() > v:  # the run-up and the shinespark take health too
+                    loss += 100
                 if hot and loss > 0.97 * most:
                     return
                 v += v * self.HEAT * hot
