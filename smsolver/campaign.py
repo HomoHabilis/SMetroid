@@ -797,6 +797,37 @@ class Campaign:
             self.save("carried")
         return bool(r.found)
 
+    def from_below(self, room, idx):
+        """A way out in the floor whose other side is a door in the ceiling back to here: (its door, the one back)."""
+        w = self.w
+        for k, d in enumerate(room.doors):
+            tiles = w.exit_tiles(room, k)
+            if k == idx or d.dest == room.ptr or not len(tiles) or not len({int(t) // (room.w * 16) for t in tiles}) == 1 or d.elevator:
+                continue
+            other = w.rooms.get(d.dest)
+            for j, back in enumerate(other.doors if other else ()):
+                at = w.exit_tiles(other, j)
+                if back.dest == room.ptr and len(at) and len({int(t) // (other.w * 16) for t in at}) == 1 and abs(back.cap[0] - int(tiles[0]) % (room.w * 16)) < 4 \
+                        and back.cap[1] > int(tiles[0]) // (room.w * 16) - 8:
+                    return d.ptr, back.ptr
+        return None
+
+    def spark_through(self, down, up, node, seconds, kw):
+        """Go down a room and come back in a shinespark, which carries on through the door."""
+        g, w, start, n, seen, opened = self.g, self.w, self.g.save(), len(self.g.inputs), set(self.seen), copy.deepcopy(self.w.opened)
+        r = g.goto_door(down, seconds=seconds / 2, tries=1, **kw)
+        if r.found:
+            room = w.rooms[g.room]
+            i = next(i for i, d in enumerate(room.doors) if d.ptr == up)
+            r.found = g.settle() and g.spark_up(w.exit_tiles(room, i), seconds, self.weapons(False, True)) and g.settle()
+            if r.found:
+                r = g.goto_door(node[1], seconds=seconds, tries=2, **kw)
+        if not r.found:
+            g.load(start)
+            del g.inputs[n:]
+            self.seen, w.opened = seen, opened
+        return r
+
     def step_door(self, node, prev, seconds):
         g, w = self.g, self.w
         w.note_openings()
@@ -854,7 +885,9 @@ class Campaign:
         if g.items & 0x2000 and not room.doors[idx].elevator:
             t, bts = g.tiles()  # blocks in the way that only a boosted run breaks?
             brief = lambda: g.goto_door(node[1], seconds=seconds / 2, tries=1, **kw)  # they may not be in the way at all
-            ways = [brief, run, walk] if g.race() or ((t == 0xB) & ((bts & 0xF) >= 0xE)).any() else [walk, run]
+            below = self.from_below(room, idx)
+            spark = lambda: self.spark_through(*below, node, seconds, kw)
+            ways = [brief, run, *[spark] * bool(below), walk] if g.race() or ((t == 0xB) & ((bts & 0xF) >= 0xE)).any() else [walk, run]
         if g.items & 0x4200 == 0x4000 and len(g.swings(w.exit_tiles(room, idx))) > 2:  # a gap to cross with the grapple beam, not yet in flight
             brief = lambda: g.goto_door(node[1], seconds=seconds / 2, tries=1, **kw)
             ways = [brief, lambda: g.goto_door(node[1], by=g.by_swings, seconds=1.5 * seconds, **kw), *ways]

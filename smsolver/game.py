@@ -6,7 +6,7 @@ import time
 
 import numpy as np
 
-from .emu import A, DOWN, LEFT, RIGHT, START, UP, Emu
+from .emu import A, B, DOWN, LEFT, RIGHT, START, UP, X, Emu
 from .rooms import Rom
 
 ACTS = ["run", "jump", "shoot", "aim", "walljump", "morph", "unmorph", "bomb", "weapon", "idle", "elevator",
@@ -379,6 +379,69 @@ class Game(Emu):
             self.load(start)
             del self.inputs[n:]
         return r
+
+    def spark_up(self, exits, seconds=20, weapons=0):
+        """Shinespark through a door in the ceiling and as far as that goes beyond it. exits: the tiles of the door."""
+        w, room = self.u16(0x7A5), self.room
+        cols, top = sorted({int(t) % w for t in exits}), min(int(t) // w for t in exits)
+        start, n, middle = self.save(), len(self.inputs), 8 * (cols[0] + cols[-1] + 1)
+        ways = []
+        for length, way, path, solid in self.runways():
+            under = [k for k, (x, _) in enumerate(path) if x == middle >> 4]
+            if not solid and under and under[0] >= 16:
+                ways.append((way, path[max(0, under[0] - 40):], path[under[0]][1]))
+        for way, path, floor in sorted(ways, key=lambda o: abs(o[1][0][0] - (self.x >> 4)))[:3]:
+            for spot, act in ([(middle >> 4, floor), "open"], [path[0], "run"]):  # the door first, it stays open
+                x, y = spot
+                r = self.attempts("region", 1, rect=[16 * v for v in (x - 1, y - 2, x + 2, y + 1)], targets=[y * w + x], seconds=seconds / 2, tries=2, weapons=weapons)
+                if self.verbose:
+                    print("      spark:", act, spot, describe(r), flush=True)
+                if not r.found:
+                    break
+                if act == "open":
+                    for _ in range(3):
+                        self.play(0, 12)
+                        self.play(UP, 6)
+                        self.play(UP | X, 3)
+                        self.play(UP, 40)
+            if r.found:
+                ready, m = self.save(), len(self.inputs)
+                for brake in (20, 45, 0, 70):
+                    self.load(ready)
+                    del self.inputs[m:]
+                    if self._spark(way, middle, brake, room):
+                        return True
+            self.load(start)
+            del self.inputs[n:]
+        return False
+
+    def _spark(self, way, middle, brake, room):
+        run = RIGHT if way > 0 else LEFT
+        still = lambda: (self.x, self.y)
+        at, waits = still(), 0
+        for _ in range(500):  # the boost only grows at some moments, until then she had better be slow
+            if (middle - self.x) * way <= brake or waits > 20:
+                break
+            fast = self.u8(0xB3F) & 7 >= 4 or self.u16(0xA96) == 9 and self.u16(0xA94) <= 2
+            self.play(run | (B if fast else 0))
+            waits, at = waits + 1 if still() == at else 0, still()
+        if self.u8(0xB3F) & 7 < 4:
+            return False
+        self.play(DOWN, 6)
+        self.play(0, 4)
+        for _ in range(60):
+            if abs(self.x - middle) < 6:
+                break
+            self.play(RIGHT if self.x < middle else LEFT)
+        self.play(0, 6)
+        self.play(A, 4)
+        waits = 0
+        for _ in range(900):
+            self.play(A | UP)
+            waits, at = waits + 1 if still() == at and self.gs == 8 else 0, still()
+            if waits > 40:
+                break
+        return self.room != room
 
     def in_lane(self, path):
         """Numbers of the enemies that can be killed and would get in the way of a run along the path."""
