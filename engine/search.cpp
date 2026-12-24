@@ -335,6 +335,7 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
         // Gates let Samus through in one direction only.
         int going = j2 > 1 ? 0 : (j2 == 0) == forward ? 1 : 2, gt = k >= 0 ? m.gate[forward ? k : i] : 0;
         if (going && (gt == 1 || gt == 2) && gt != going) continue;
+        if (!going && k >= 0 && !m.gate[i] != !m.gate[k]) continue;  // nor from below, out of a pit under it
         int to = nd + (k >= 0 && j2 == 3 && !forward && deep[i] ? 20 : 0) + (k >= 0 && j2 == 2 && forward ? (!hard[k] ? 0 : hard[k] <= 3 ? 15 : hard[k] <= 8 ? 40 : cap.items & 0x10000 ? 100 : 500) + 150 * deep[k] : 0);
         to = std::min(to, d + 1023);  // as far as the queue goes
         if (k >= 0 && !(strict && c2[k] >= 60) && to < m.d[k]) { m.d[k] = to; q[to & 1023].push_back(k); left++; }
