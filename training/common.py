@@ -23,7 +23,7 @@ def G():
     return _g
 def V():
     global _V
-    if _V is None: _V=pickle.load(open(D+'visits.pkl','rb'))
+    if _V is None: _V=pickle.load(open(D+(os.environ.get('SM_VISITS') or 'visits.pkl'),'rb'))
     return _V
 def start(t,mut=None):
     g=G(); g.unfreeze(V()[t['visit']]['state']); g.inputs=[]; g.ram[0x9d2]=0

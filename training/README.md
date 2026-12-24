@@ -26,6 +26,7 @@ Needs `pip install numpy torch`. No GPU was used.
 | `screen2.py`, `split3.py`, `stage3.py` | Stage 3: crossings of a second winning run, practice weighted by what each crossing costs the search. `SM_TASKS=tasks3.pkl` |
 | `tools.py`, `stage4.py`, `courseval.py` | Stage 4: crossings that select a weapon, practice rooms with grapple gaps and weapon blocks. `SM_TASKS=tasks4.pkl` |
 | `searchval.py`, `fullgame.py` | Search with and without a network: single crossings (`w.npy@0.4` sets the share), and the full solver's own crossings |
+| `newrooms.py BUILD_LOG OUT` | Starting points in an altered game (`alter/build.py`); then `fullgame.py` with `SM_ROM=ALTERED.sfc SM_VISITS=OUT` |
 
 Every emulated frame of these scripts, failures included, is added to `frames.bin` in the working folder (`common.frames()` reads the total).
 Full-game runs write theirs to `frames.tsv` in the output folder.
@@ -92,6 +93,21 @@ Most crossings lie in rooms the network trained on. In the validation rooms tota
 
 The search alone has meanwhile reached the ending unaided too, in 6,872 s (commit 7c4df69), against 10,291 s for the older search with the stage 2 network.
 So the network is not needed to finish the game; its saving in total time is small.
+
+## Altered rooms (2026-12-24)
+
+Paired test in two altered games (`alter/build.py`, seeds 1 and 2; about 117 rooms with changed terrain each), 676 crossings in 99 changed
+rooms, the solver at 3ad37d5, stage 4 network at 40%, no new training. Ranges come from resampling rooms.
+
+| Search with the network against without | All | Rooms the network trained on, now changed (454) | Rooms it never trained on (222) |
+| --- | --- | --- | --- |
+| Passed, without / with | 638 / 639 | 426 / 424 | 212 / 215 |
+| Total time | 0.97 (0.88 to 1.08) | 1.01 (0.89 to 1.15) | 0.86 (0.72 to 1.01) |
+| Saved positions | 0.91 (0.81 to 1.01) | 0.95 (0.83 to 1.09) | 0.79 (0.65 to 0.94) |
+| Median time | 1.95 s / 1.68 s | 2.10 / 1.72 s | 1.73 / 1.53 s |
+
+The typical crossing is faster, but a few hard ones take most of the time and the network does not help there, so the total hardly changes.
+The search alone already passes 94% of the crossings of changed rooms at the first go. The help does not depend on having seen the room.
 
 ## Trial results (European ROM, 63 crossings in 29 unseen rooms)
 

@@ -11,7 +11,7 @@ class Counted(Counting):
 _g=None
 def game(wf):
     global _g
-    if _g is None: _g=Counted(arena_mb=900,max_nodes=60000); _g.set_net(np.load(wf))
+    if _g is None: _g=Counted(arena_mb=900,max_nodes=60000); wf and _g.set_net(np.load(wf))
     return _g
 def job(a):
     i,share,seed,wf=a; v=V()[i]; g=game(wf); t=time.time()
