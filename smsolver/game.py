@@ -75,8 +75,9 @@ class Game(Emu):
         w, h, x, y = self.u16(0x7A5), self.u16(0x7A7), self.x >> 4, self.y >> 4
         at = [v * w + u for v in range(y - 3, y + 4) for u in range(x - 6, x + 7) if 0 <= u < w and 0 <= v < h]
         at = [i for i in at if self.ram[0x10003 + 2 * i] >> 4 == 0]
+        self.ram[0x9C2:0x9C4] = (max(1, self.u16(0x9C4) - 60) & 255, max(1, self.u16(0x9C4) - 60) >> 8)  # room for more health
         air = self.save()
-        ok = len(at) >= 55 and self.gs == 8 and not self.ram[0x10003 + 2 * (y * w + x)] >> 4
+        ok = len(at) >= 78 and self.gs == 8 and not self.ram[0x10003 + 2 * (y * w + x)] >> 4
 
         def feel(kind):
             self.load(air)
@@ -96,8 +97,8 @@ class Game(Emu):
             for k in kinds:
                 hp, dx, dy, soon = feel(k)
                 dx, dy = dx - fx, dy - fy
-                table[k] = self.AIR.index("kills" if hp < -90 else "hurts" if hp < -30 else "up" if dy < -30 else "down" if soon - fall > 12 else
-                                          "right" if dx > 50 else "left" if dx < -20 else "hurts" if hp < 0 else "heals" if hp > 0 else "harmless")
+                table[k] = self.AIR.index("kills" if hp < -90 else "hurts" if hp < -30 else "right" if dx > 50 else "left" if dx < -20 else
+                                          "up" if dy < -30 else "down" if soon - fall > 12 else "hurts" if hp < 0 else "heals" if hp > 0 else "harmless")
             self.air = {k: self.AIR[table[k]] for k in kinds}
             self.lib.set_air(table.ctypes.data)
         self.load(start)

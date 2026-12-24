@@ -10,6 +10,7 @@ EYE_DOORS = (0xDB4E, 0xDB5C, 0xDB48, 0xDB56)  # European, US ROM
 ITEM_BASE_PAL = 0xEEDD  # US ROM: 0xEED7
 SHIPS = 0xD09F, 0xD07F  # European, US ROM
 TRIGGER = 0xF180  # Ascent: a tile that sets an event
+TARGET = 0xFCE0  # Ascent: a statue that missiles wear down; sets an event once it breaks
 EXTRA_ITEM = 0xEE64  # what sets up an item, also those a hack adds
 DOOR_BITS = 0x480  # the bits of opened doors, counted from the first event
 
@@ -91,9 +92,15 @@ class World:
             n = room.w * room.h * 256
             at = 2 + (d[0] | d[1] << 8)  # the block types can be followed by unused ones
             ty, bt = np.frombuffer(d[2:2 + 2 * n], np.uint8).copy(), np.frombuffer(d[at:at + n], np.uint8).copy()
-            for p in self.rom.plms(state):
+            plms = self.rom.plms(state)
+            switches = {(p.x + (1 if p.arg & 2 else -1), p.y) for p in plms if p.id in (0xC836, 0xC83A)}
+            for p in plms:
                 i = p.y * room.w * 16 + p.x
                 if p.id in (0xC82A, 0xC832):  # closed shutter gate, four tiles down or up
+                    if not any((p.x + dx, p.y) in switches for dx in (-1, 1)):  # opens only for someone inside its column
+                        if p.x % 16 in (1, 2, 13, 14):  # who comes through the door beside it is
+                            continue
+                        ty[2 * i + 1], bt[i] = 0x80, 0
                     down = room.w * 16 * (1 if p.id == 0xC82A else -1)
                     for j in (i + k * down for k in range(1, 5)):
                         ty[2 * j + 1], bt[j] = 0xC0, 0x10
@@ -117,6 +124,10 @@ class World:
                         out[p.arg & 0xFF] = dict(id=p.arg & 0xFF, kind="extra", form=0, room=r.ptr, x=p.x, y=p.y)
                     if 0 <= k < 63 * 4 and k % 4 == 0:
                         out[p.arg & 0xFF] = dict(id=p.arg & 0xFF, kind=ITEMS[k // 4 % 21], form=k // 84, room=r.ptr, x=p.x, y=p.y)
+                for slot, (e, x, y) in enumerate(self.rom.enemies(s)):
+                    event = self.rom.u16(0xA1, s.enemies + 16 * slot + 14) - 1
+                    if e == TARGET and event >= 0:
+                        out[self.item_key(event - 640, r.ptr, x >> 4, y >> 4)] = dict(id=event - 640, kind="target", form=0, room=r.ptr, x=x >> 4, y=y >> 4, slot=slot)
         return out
 
     def _links(self):
@@ -251,7 +262,7 @@ class World:
         hp = max(self.enemy_hp(st), default=0)
         if hp < 800:
             return None
-        if any(p.id == 0xBAF4 for p in plms) and any(it["room"] == room.ptr and it["kind"] not in ("trigger", "link") and not self.taken(k) for k, it in self.items.items()):
+        if any(p.id == 0xBAF4 for p in plms) and any(it["room"] == room.ptr and it["kind"] not in ("trigger", "link", "target") and not self.taken(k) for k, it in self.items.items()):
             return None  # a statue that wakes up when its item is taken
         masks = [1 << k for k in (p.arg >> 10 & 31 for p in plms if self.grey(p)) if k < 3]
         if hp < 30000:  # room changes once a boss is dead
@@ -422,7 +433,7 @@ class World:
             for s in r.states:
                 if s.cond == 0xE612:
                     rooms.setdefault(s.arg, set()).add(r.ptr)
-        known = {it["id"] + 640 for it in self.items.values() if it["kind"] == "trigger"}
+        known = {it["id"] + 640 for it in self.items.values() if it["kind"] in ("trigger", "target")}
         return {p: e for e, ps in rooms.items() if len(ps) < 3 and e not in known and not self.g.event(e) for p in ps}
 
     def here(self, room):

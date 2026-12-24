@@ -15,7 +15,7 @@ from .world import DOOR_BITS, World
 VALUE = dict(morph=20000, missile=600, bombs=12000, super=1000, pb=1000, charge=4000, ice=6000, hijump=3000, speed=7000,
              wave=1000, spazer=600, varia=9000, gravity=9000, spacejump=5000, plasma=2500, grapple=2500, screw=4000,
              energy=900, reserve=100, springball=0, xray=-500,
-             trigger=-1000, extra=1500, link=1500)
+             trigger=-1000, extra=1500, link=1500, target=3000)
 FIRST = dict(missile=6000, super=8000, pb=9000)
 
 
@@ -629,6 +629,22 @@ class Campaign:
             self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + (1000 if ok is False else 3000)
         return bool(ok)
 
+    def step_target(self, it):
+        """Break a statue with missiles."""
+        g = self.g
+        need = g.u16(0xF8C + 64 * it["slot"]) // 100 + 1
+        if g.u16(0x9C6) < need + 1:
+            if self.stock((0, min(g.u16(0x9C8), need + 4))):
+                return False
+        ok = g.u16(0x9C6) >= need and self.fight(0, it["slot"], limit=60, guard=True)
+        g.play(0, 30)
+        if ok and self.w.taken(self.w.item_key(it["id"], it["room"], it["x"], it["y"])):
+            self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000}
+            self.save("target")
+            return True
+        self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + 3000
+        return False
+
     def unlock(self, tiles, seconds):
         """Open the doors inside this room that bar the easy way to the tiles. False: plan again."""
         g, w, room = self.g, self.w, self.w.rooms[self.g.room]
@@ -913,6 +929,8 @@ class Campaign:
         near = np.array([i, i - 1, i + 1])
         if it["kind"] == "link":
             return self.step_link(it, near, seconds)
+        if it["kind"] == "target":
+            return self.step_target(it)
         kw = self.ammo_way(near, dict(weapons=self.weapons()))
         if kw is None:
             if self.stock((0, 0) + w.ammo_needed(near)):

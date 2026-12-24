@@ -1006,6 +1006,19 @@ bool blast_helps() {
   return false;
 }
 
+// A solid enemy close by that only a charged shot kills: it may well block the way.
+bool plugged(int &dx, int &dy) {
+  for (int i = 0; i < 32; i++) {
+    int e = 0xf78 + 64 * i;
+    if (!u16(e) || !(u16(e + 0xe) & 0x8000) || !u16(e + 0x14) || !vulnerable(i)) continue;
+    int table = rom16(0xa0, u16(e) + 0x3c);
+    if (rom8(0xb4, (table ? table : 0xec1c) + std::min(u16(0x9a6) & 15, 11)) & 0x7f) continue;
+    dx = s16(e + 2) - s16(0xaf6), dy = s16(e + 6) - s16(0xafa);
+    if (std::max(abs(dx), abs(dy)) < 100) return true;
+  }
+  return false;
+}
+
 void make_plan(Plan &p) {
   int cc = u16(0xcd0), ex, ey, mt = u8(0xa1f);
   bool can = (u16(0x9a6) & 0x1000) && u16(0x9d2) == 0 && mt != 4 && mt != 8 && mt != 0x11;
@@ -1022,6 +1035,16 @@ void make_plan(Plan &p) {
   }
   if ((u16(0x9a2) & 0x200) && !balled_up() && !hanging() && (mt == 3 || !u16(0xb36)) && rng.chance(P.fight ? 0.05f : mt == 3 ? 0.4f : 0.12f)) {
     p.add(FLY, 1);
+    return;
+  }
+  if (can && !P.fight && !u16(0xb36) && rng.chance(0.15f) && plugged(ex, ey)) {
+    int d = ex < 0 ? LT : RT, side = abs(ex), aim = ey < -24 ? (side < 24 ? UP : R) : 0;
+    p.add(d | X, 3);
+    if (aim == UP && side > 4) p.add(d | X, side / 2);  // right under it
+    p.add(X, std::max(1, 64 - cc));
+    if (ey > 4 && ey < 30) { p.add(DN | X, 4); p.add(X, 8); }  // kneeling
+    p.add(aim | X, 3);
+    p.add(aim, rng.range(6, 20));
     return;
   }
   if (can && !hanging() && rng.chance(0.35f) && cold_prey() >= 0) { p.add(HUNT, 1); return; }
