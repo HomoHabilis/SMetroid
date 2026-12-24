@@ -21,7 +21,7 @@ def job(a):
         t=time.time(); hp=g.hp; ok=bool(c.step_door(('door',v['door']),('at',),10)); return dict(visit=i,share=share,seed=seed,ok=ok and g.hp>0,sec=time.time()-t,play=len(g.inputs),hurt=hp-g.hp,run=g.tally,log=log[-3:])
     except Exception as e: return dict(visit=i,share=share,seed=seed,ok=False,sec=time.time()-t,err=repr(e))
 if __name__=='__main__':
-    wf,out,shares,secs=sys.argv[1],sys.argv[2],[float(x) for x in sys.argv[3].split(',')],float(sys.argv[4]); test={t['room'] for t in pickle.load(open(D+'tasks.pkl','rb')) if t['split']=='test'}
+    wf,out,shares,secs=sys.argv[1],sys.argv[2],[float(x) for x in sys.argv[3].split(',')],float(sys.argv[4]); test={t['room'] for t in pickle.load(open(D+TASKS,'rb')) if t['split'] in ('test','test2')}
     I=[i for i,v in enumerate(V()) if v.get('door') and (len(sys.argv)<6 or v['room'] in test)]; r=random.Random(5); r.shuffle(I); t0=time.time(); res=[]; pend=[]; J=[(i,s,1000*i+7,wf) for i in I for s in r.sample(shares,len(shares))]
     print('crossings',len(I),flush=True)
     with Pool(NP) as p:

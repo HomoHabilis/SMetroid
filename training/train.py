@@ -2,14 +2,20 @@
 from common import *
 import torch, torch.nn.functional as F
 def load(files,rooms=None,kinds=None):
+    """Examples of several files in one piece, filled in place because two copies would not fit into memory."""
     zs=[]
     for f in files:
-        z=dict(np.load(f)); m=np.ones(len(z['act']),bool)
+        z=np.load(f); m=np.ones(len(z['act']),bool)
         if rooms is not None: m&=np.isin(z['room'],list(rooms))
         if kinds is not None: m&=np.isin(z['kind'],kinds)
-        zs.append({k:z[k][m] for k in ('bits','dist','vec','act','togo','room','kind')})
-    d={k:np.concatenate([z[k] for z in zs]) for k in zs[0]}
-    d['bits']=d['bits'].view(np.int16)
+        zs.append((z,m))
+    n=sum(int(m.sum()) for _,m in zs); d={}
+    for k in ('bits','dist','vec','act','togo','room','kind'):
+        for i,(z,m) in enumerate(zs):
+            a=z[k][m]
+            if k=='bits': a=a.astype(np.uint32).view(np.int32)
+            if not i: d[k]=np.empty((n,*a.shape[1:]),a.dtype); at=0
+            d[k][at:at+len(a)]=a; at+=len(a)
     return {k:torch.from_numpy(v) for k,v in d.items()}
 def train(d,out,seconds=120,init=None,val=None,lr=1e-3,bs=512,wd=1e-2,log=True,max_epochs=30,wt=None,smooth=0.0,seed=0):
     torch.manual_seed(seed); torch.set_num_threads(NP)

@@ -5,7 +5,7 @@ import numpy as np
 
 from .game import ACTS, DEFAULT_ACTS, GOAL, Game, Params
 
-QUANT, VH, VW, VC, VN, NA, CROP, H1, H2, HF = 4, 21, 25, 17, 128, 216, 9, 32, 64, 256
+QUANT, VH, VW, VC, VN, NA, CROP, H1, H2, HF = 4, 21, 25, 21, 128, 217, 9, 32, 64, 256
 FRESH = 256  # longest episode kept in the buffers by default, in decisions
 
 
@@ -39,13 +39,15 @@ class Player(Game):
 
     def set_net(self, weights):
         w = np.ascontiguousarray(weights, np.float32)
+        if w.size != self.n_weights:
+            w = np.ascontiguousarray(widen(w))
         assert w.size == self.n_weights
         self.lib.policy_set(w.ctypes.data)
 
-    def aim(self, goal, arg=0, targets=(), rect=(0, 0, 0, 0), weapons=1):
+    def aim(self, goal, arg=0, targets=(), rect=(0, 0, 0, 0), weapons=1, lock_arg=-1):
         """Give the order; the present state is where it starts."""
         p = Params()
-        p.goal, p.goal_arg, p.quant, p.weapon_mask, p.lock_arg = GOAL[goal], arg, QUANT, weapons, -1
+        p.goal, p.goal_arg, p.quant, p.weapon_mask, p.lock_arg = GOAL[goal], arg, QUANT, weapons, lock_arg
         p.rect[:] = rect
         p.act[:] = [DEFAULT_ACTS[k] for k in ACTS]
         t = np.asarray(targets, np.int32)
@@ -59,7 +61,7 @@ class Player(Game):
         out = dict(act=np.zeros(limit, np.int16), here=np.zeros(limit, np.float32), value=np.zeros(limit, np.float32),
                    logp=np.zeros(limit, np.float32), xy=np.zeros((limit, 2), np.int32), buttons=np.zeros(limit, np.uint16))
         if full:
-            out.update(bits=np.zeros((limit, VH * VW), np.uint16), dist=np.zeros((limit, VH * VW), np.int8), vec=np.zeros((limit, VN), np.float32))
+            out.update(bits=np.zeros((limit, VH * VW), np.uint32), dist=np.zeros((limit, VH * VW), np.int8), vec=np.zeros((limit, VN), np.float32))
         rec = Record(**{k: v.ctypes.data for k, v in out.items()})
         won = C.c_int()
         n = self.lib.policy_play(dict(net=0, macros=1, given=2)[mode], limit, temp, seed, given.ctypes.data if given is not None else None,
@@ -80,6 +82,33 @@ class Player(Game):
         return lg, v[0]
 
 
+def widen(w):
+    """Weights of a network from before weapon selection (17 channels, 216 actions) for the present one: it never presses select."""
+    w, vc, na, at, out = np.asarray(w, np.float32), 17, 216, 0, []
+    c2h, c2w = ((VH - 1) // 2 - 1) // 2, ((VW - 1) // 2 - 1) // 2
+
+    def take(*shape):
+        nonlocal at
+        n = int(np.prod(shape))
+        at += n
+        return w[at - n:at].reshape(shape)
+
+    def channels(a, axis):  # the distance channel stays last
+        body, last = np.split(a, [vc - 1], axis)
+        shape = list(a.shape)
+        shape[axis] = VC - vc
+        return np.concatenate([body, np.zeros(shape, np.float32), last], axis)
+
+    out += [channels(take(3, 3, vc, H1), 2), take(H1), take(3, 3, H1, H2), take(H2)]
+    f = take(c2h * c2w * H2 + CROP * CROP * vc + VN, HF)
+    a, b, c = np.split(f, [c2h * c2w * H2, c2h * c2w * H2 + CROP * CROP * vc])
+    out += [a, channels(b.reshape(CROP * CROP, vc, HF), 1), c, take(HF), take(HF, HF), take(HF)]
+    o, g = take(HF, na + 1), take(na + 1)
+    out += [np.insert(o, na, 0, 1), np.insert(g, na, -30)]
+    assert at == w.size
+    return np.concatenate([p.ravel() for p in out])
+
+
 def make_net():
     import torch
     from torch import nn
@@ -91,7 +120,7 @@ def make_net():
             c2h, c2w = ((VH - 1) // 2 - 1) // 2, ((VW - 1) // 2 - 1) // 2
             self.f1, self.f2 = nn.Linear(c2h * c2w * H2 + CROP * CROP * VC + VN, HF), nn.Linear(HF, HF)
             self.o = nn.Linear(HF, NA + 1)
-            self.register_buffer("shift", torch.arange(16).view(1, 16, 1, 1))
+            self.register_buffer("shift", torch.arange(VC - 1).view(1, VC - 1, 1, 1))
             with torch.no_grad():
                 self.o.weight *= 0.1
 

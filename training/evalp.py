@@ -11,7 +11,7 @@ def one(a):
     if wf and _w!=wf: g.set_net(np.load(wf)); _w=wf
     lim=int(min(900,3*t['len']+60)); res=[]
     for s in seeds:
-        g.load(s0); g.step(0,1+s%9); g.aim('door',t['door'],t['targets'])
+        g.load(s0); g.step(0,1+s%9); g.aim(**goal(t))
         r=g.perform('net' if wf else 'macros',lim,temp=temp,seed=s*7919+t['id'],full=False)
         res.append((r['won'],r['n'],1-float(r['here'].min())/max(1,float(r['here'][0])) if r['won']!=1 else 1.0))
     return t['id'],mseed,res

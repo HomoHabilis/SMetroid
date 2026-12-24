@@ -1206,7 +1206,7 @@ Status swing(Plan &done) {
   Status r = RUNNING;
   auto play = [&](int btn, int most, auto until) {
     int k = 0;
-    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    while (k < most && r == RUNNING && !until() || P.quant && k % P.quant && r == RUNNING) sm_step(btn, 1, 0), k++, r = status();
     done.add(btn, k);
   };
   auto never = [] { return false; };
@@ -1325,7 +1325,7 @@ Status climb(Plan &done) {
   Status r = RUNNING;
   auto play = [&](int btn, int most, auto until) {
     int k = 0;
-    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    while (k < most && r == RUNNING && !until() || P.quant && k % P.quant && r == RUNNING) sm_step(btn, 1, 0), k++, r = status();
     done.add(btn, k);
   };
   auto never = [] { return false; };
@@ -1358,7 +1358,7 @@ Status leap(Plan &done) {
   Status r = RUNNING;
   auto play = [&](int btn, int n) {
     int k = 0;
-    while (k < n && r == RUNNING) sm_step(btn, 1, 0), k++, r = status();
+    while ((k < n || P.quant && k % P.quant) && r == RUNNING) sm_step(btn, 1, 0), k++, r = status();
     if (done.n && done.s[done.n - 1].btn == btn) done.s[done.n - 1].n += k;
     else done.add(btn, k);
   };
@@ -1426,7 +1426,7 @@ Status blast(Plan &done) {
   Status r = RUNNING;
   auto play = [&](int btn, int most, auto until) {
     int k = 0;
-    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    while (k < most && r == RUNNING && !until() || P.quant && k % P.quant && r == RUNNING) sm_step(btn, 1, 0), k++, r = status();
     done.add(btn, k);
   };
   auto never = [] { return false; };
@@ -1511,8 +1511,10 @@ void worker(int idx, double t0) {
         net_plan(done, rng.range(3, 15), P.policy_temp, r);
         for (int i = 0; i < done.n; i++) frames += done.s[i].n, ran += done.s[i].n;
       } else if (P.quant) {
-        make_macro(p);
-        for (int i = 0; i < p.n; i++) {
+        if ((P.weapon_mask & 16) && !balled_up() && (hanging() || can_grapple(-1) || can_grapple(0) || can_grapple(1)) && rng.chance(hanging() ? 0.7f : 0.4f)) p.add(SWING, 1);
+        else if ((P.weapon_mask & 8) && u16(0x9ce) && (u16(0x9a2) & 4) && !u16(0x592) && rng.chance(P.lock_arg >= 0 ? 0.12f : 0.06f) && blast_helps()) p.add(BLAST, 1);
+        else make_macro(p);
+        for (int i = 0; i < p.n && p.s[0].btn < LEAP; i++) {
           if (p.s[i].btn >= HUNT) { p.n = 0; break; }
           p.s[i].n = std::max(1, (p.s[i].n + rng.below(P.quant)) / P.quant) * P.quant;
         }
@@ -1523,8 +1525,9 @@ void worker(int idx, double t0) {
         if (want < 0) break;
         for (int k = 0; k < 6 && u16(0x9d2) != want; k++) {
           if (done.n + 2 > MAXSEG) break;
-          sm_step(SEL, 2, 0); sm_step(0, 2, 0); frames += 4; ran += 4;
-          done.add(SEL, 2); done.add(0, 2);
+          int hold = P.quant ? P.quant : 2;
+          sm_step(SEL, hold, 0); sm_step(0, hold, 0); frames += 2 * hold; ran += 2 * hold;
+          done.add(SEL, hold); done.add(0, hold);
           if ((r = status()) != RUNNING) break;
         }
       }

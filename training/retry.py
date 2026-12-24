@@ -4,7 +4,7 @@ retry.py WEIGHTS OUT SECONDS SEED"""
 from together import *
 def job(a):
     global _w
-    t,m,seed,wf=a; r=random.Random(seed); out=[]; tries=wins=asked=0
+    t,m,seed,wf=a; t=armed(t,m); r=random.Random(seed); out=[]; tries=wins=asked=0
     try:
         g=G(); g.set_net(np.load(wf)); g=begin(t,m); g.seed=seed%100000*1000; hard='hard' in t
         base=dict(id=t['id'],visit=t['visit'],room=t['room'],door=t['door'],m=m); ref=t['len'] if not hard else 200
@@ -20,7 +20,7 @@ def job(a):
                 q=min(got,key=lambda q:q['n']); g.load(st); s=needed_shots(g,t,q['buttons'],3)
                 if s is not None and (lost or r.random()<.4): out.append(dict(base,pre=np.array(pre,np.uint16),sol=s,kind='dagger'))
             elif depth:
-                asked+=1; g.load(st); g.inputs=pre[:]; res,s=solve(g,t,6 if hard else 3,walls=False,acts=A,policy=.6)
+                asked+=1; g.load(st); g.inputs=pre[:]; res,s=solve(g,t,6 if hard else 3,walls=False,acts=dict(A,**((t.get('kw') or {}).get('acts') or {})),policy=.6)
                 if res.found:
                     g.load(st); s=needed_shots(g,t,s)
                     if s is not None: out.append(dict(base,pre=np.array(pre,np.uint16),sol=s,kind='recover'))
@@ -35,8 +35,10 @@ def job(a):
     except Exception as e: return dict(task=t['id'],m=m,demos=out,err=repr(e),tries=tries,wins=wins,asked=asked)
 if __name__=='__main__':
     wf,out,secs,sd=sys.argv[1],sys.argv[2],float(sys.argv[3]),int(sys.argv[4])
-    T=[t for t in pickle.load(open(D+'tasks2.pkl','rb')) if t['split']=='train']; r=random.Random(sd); t0=time.time(); res=[]; pend=[]
-    fail=pickle.load(open(wf+'.train1.0.ev','rb')); W=[.08 if 'hard' in t else .15+np.mean([x[0]!=1 for x in fail[t['id']]]) for t in T]
+    T=[t for t in pickle.load(open(D+TASKS,'rb')) if t['split']=='train']; r=random.Random(sd); t0=time.time(); res=[]; pend=[]
+    if os.environ.get('SM_EFFORT'): W=[.15 if 'hard' in t else (t['fr']/20000)**.5 for t in T]
+    else:
+        fail=pickle.load(open(wf+'.train1.0.ev','rb')); W=[.08 if 'hard' in t else .15+np.mean([x[0]!=1 for x in fail[t['id']]]) for t in T]
     with Pool(NP,initializer=fresh) as p:
         while True:
             while len(pend)<2*NP and time.time()-t0<secs: pend.append(p.apply_async(job,((r.choices(T,W)[0],0 if r.random()<.5 else r.randint(1,10**6),r.randint(1,10**6),wf),)))

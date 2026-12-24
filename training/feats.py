@@ -1,13 +1,13 @@
 """feats.py IN.pkl OUT.npz : replay demonstration recipes and record what the network would have seen."""
 from common import *
-from demos import mutate
+from demos import mutate,armed
 from multiprocessing import Pool
 def goal_of(g,d,T):
     if d['kind']=='branch':
         w,h=g.u16(0x7a5),g.u16(0x7a7); x,y=d['end'][0]>>4,d['end'][1]>>4
         if not(0<=x<w and 0<=y<h): return None
-        return dict(goal='region',targets=[y*w+x],rect=(16*x-16,16*y-16,16*x+32,16*y+32))
-    return dict(goal='door',arg=d['door'],targets=T[(d['visit'],d['door'])]['targets'])
+        return dict(goal='region',targets=[y*w+x],rect=(16*x-16,16*y-16,16*x+32,16*y+32),weapons=goal(armed(T[(d['visit'],d['door'])],d['m'])).get('weapons',1))
+    return goal(armed(T[(d['visit'],d['door'])],d['m']))
 def one(ds):
     T=TT(); out=[]; key=None
     for d in ds:

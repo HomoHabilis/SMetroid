@@ -31,6 +31,7 @@ def start(t,mut=None):
     return g
 def solve(g,t,seconds,targets=None,**kw):
     n=len(g.inputs)
+    kw=dict(dict(t.get('kw') or {},**kw)) if t.get('kw') else kw  # crossings that need weapons bring their own settings
     kw=dict(dict(solutions=3,extra=.5,hurt_seconds=1.5,workers=1,weapons=1,quant=4),**kw)
     walls=kw.pop('walls',True)
     # Wall jumps are a shortcut: look for a way without them first, and use them only if there is none.
@@ -46,4 +47,5 @@ def fresh():
     if _g is not None and _g.lib.search_init(900,60000): raise RuntimeError('no memory')
 TASKS=os.environ.get('SM_TASKS') or 'tasks.pkl'
 # How the teacher plays in stage 2: shots mostly where the way is blocked or an enemy is near, the network choosing some moves.
+def goal(t): return dict(goal='door',arg=t['door'],targets=t['targets'],**{k:v for k,v in (t.get('kw') or {}).items() if k in ('weapons','lock_arg')})
 AIMED=dict(shoot=0.1,aim=0.1,fight=0.25)

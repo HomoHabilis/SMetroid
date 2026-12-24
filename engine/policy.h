@@ -4,13 +4,14 @@
 // everything is mirrored so that she always faces right. The order to carry out ("reach that door")
 // arrives as the distance map of the search, computed from the same tiles.
 namespace {
-const int QUANT = 4, VW = 25, VH = 21, VC = 17, VN = 128, NA = 216;
+const int QUANT = 4, VW = 25, VH = 21, VC = 21, VN = 128, NA = 217;
 const int CROP = 9, H1 = 32, H2 = 64, HF = 256;
 enum { T_SOLID = 1, T_SLOPE = 2, T_HFLIP = 4, T_VFLIP = 8, T_HALF = 16, T_SHOOT = 32, T_BOMB = 64, T_SPIKE = 128, T_DOOR = 256,
-       T_CRUMBLE = 512, T_LIQUID = 1024, T_ENEMY = 2048, T_FROZEN = 4096, T_SHOT = 8192, T_GOAL = 16384, T_OUT = 32768 };
+       T_CRUMBLE = 512, T_LIQUID = 1024, T_ENEMY = 2048, T_FROZEN = 4096, T_SHOT = 8192, T_GOAL = 16384, T_OUT = 32768,
+       T_GRAPPLE = 1 << 16, T_SUPER = 1 << 17, T_POWER = 1 << 18, T_LOCK = 1 << 19 };  // wants the grapple beam, a super missile, a power bomb; the coloured door to open
 
 struct View {
-  uint16_t bits[VH * VW];
+  uint32_t bits[VH * VW];
   int8_t dist[VH * VW];  // how much closer to the goal than Samus, in steps of 1/8 tile
   float vec[VN];
   bool mirror;
@@ -20,8 +21,8 @@ int g_last[3];  // the last three actions, as seen by the network (not mirrored:
 std::unordered_map<uint64_t, DistMap> view_cache;
 const DistMap &view_map() {
   uint64_t th = hash_tiles();
-  Caps cap = {u16(0x9a4), 0, 0};
-  uint64_t key = th ^ (uint64_t)cap.items * 0x9E3779B97F4A7C15ull;
+  Caps cap = {u16(0x9a4), P.weapon_mask & 4 ? u16(0x9ca) > 0 : 0, P.weapon_mask & 8 ? u16(0x9ce) > 0 : 0};
+  uint64_t key = th ^ (uint64_t)(cap.items | cap.supers << 16 | cap.pbs << 17) * 0x9E3779B97F4A7C15ull;
   auto it = view_cache.find(key);
   if (it != view_cache.end()) return it->second;
   if (view_cache.size() > 500) view_cache.clear();
@@ -36,7 +37,7 @@ const DistMap &view_map() {
   return m;
 }
 
-uint16_t tile_bits(int i, int w, int n) {
+uint32_t tile_bits(int i, int w, int n) {
   int type = 0, bts = 0;
   const uint8_t *ty = W + 0x10002, *bt = W + 0x16402;
   for (int hop = 0; hop < 8; hop++) {
@@ -51,11 +52,15 @@ uint16_t tile_bits(int i, int w, int n) {
     case 1: return T_SLOPE | (bts & 0x40 ? T_HFLIP : 0) | (bts & 0x80 ? T_VFLIP : 0) | ((bts & 31) < 5 ? T_HALF : 0);
     case 2: return T_SPIKE;
     case 9: return T_DOOR;
-    case 0xa: return T_SPIKE | T_SOLID;
+    case 0xa: return T_SPIKE | T_SOLID | (bts == 3 ? T_GRAPPLE : 0);
     case 0xb: return T_CRUMBLE | T_SOLID;
-    case 0xc: return bts < 8 || (bts >= 0x40 && bts < 0x46) ? T_SHOOT | T_SOLID : T_SOLID;
+    case 0xc:
+      if (bts == 8 || bts == 9 || bts == 0x4c || bts == 0x4d) return T_POWER | T_SOLID;
+      if (bts == 0xa || bts == 0xb || (bts >= 0x48 && bts < 0x4c)) return T_SUPER | T_SOLID;
+      return bts < 8 || (bts >= 0x40 && bts < 0x48) ? T_SHOOT | T_SOLID : T_SOLID;
     case 0xf: return T_BOMB | T_SOLID;
-    case 8: case 0xe: return T_SOLID;
+    case 0xe: return T_GRAPPLE | T_SOLID;
+    case 8: return T_SOLID;
   }
   return 0;
 }
@@ -75,20 +80,20 @@ void look(View &v) {
   v.mirror = u8(0xa1e) == 4;
   int type = u16(0x196e), fy = type == 6 ? s16(0x195e) : type == 2 || type == 4 ? s16(0x1962) : -1;
   int liquid = fy < 0 ? 1 << 20 : fy / 16;
-  static uint16_t raw[VH][VW];
+  static uint32_t raw[VH][VW];
   for (int j = 0; j < VH; j++)
     for (int i = 0; i < VW; i++) {
       int tx = cx + i - VW / 2, ty = cy + j - VH / 2, at = j * VW + (v.mirror ? VW - 1 - i : i);
       if (tx < 0 || tx >= w || ty < 0 || ty >= h) { raw[j][i] = T_OUT; v.dist[at] = -127; continue; }
       int t = ty * w + tx, d = m.d[t];
-      uint16_t b = tile_bits(t, w, n);
+      uint32_t b = tile_bits(t, w, n);
       if (v.mirror && (b & T_SLOPE)) b ^= T_HFLIP;
       if (ty > liquid) b |= T_LIQUID;
       if (d <= 2) b |= T_GOAL;
       raw[j][i] = b;
       v.dist[at] = d >= 59000 ? -127 : std::clamp((here - d) * 4, -127, 127);
     }
-  auto box = [&](int ex, int ey, int rx, int ry, uint16_t bit) {
+  auto box = [&](int ex, int ey, int rx, int ry, uint32_t bit) {
     int x0 = ((ex - rx) >> 4) - cx + VW / 2, x1 = ((ex + rx) >> 4) - cx + VW / 2, y0 = ((ey - ry) >> 4) - cy + VH / 2, y1 = ((ey + ry) >> 4) - cy + VH / 2;
     for (int j = std::max(0, y0); j <= std::min(VH - 1, y1); j++)
       for (int i = std::max(0, x0); i <= std::min(VW - 1, x1); i++) raw[j][i] |= bit;
@@ -101,6 +106,16 @@ void look(View &v) {
   for (int k = 0; k < 18; k++) {
     int id = u16(0x1997 + 2 * k);
     if (id && id != 0xf337 && id != 0xf381) box(s16(0x1a4b + 2 * k), s16(0x1a93 + 2 * k), 4, 4, T_SHOT);
+  }
+  int lock = P.lock_arg >= 0 ? lock_plm() : -1, lock_id = lock < 0 ? 0 : u16(0x1c37 + 2 * lock), lx = 0, ly = 0;
+  if (lock >= 0) {
+    int at = u16(0x1c87 + 2 * lock) / 2;
+    lx = at % w, ly = at / w;
+    bool wall = eye_door(lock_id) || (lock_id - 0xc85a) / 6 % 4 < 2;  // in a side wall: four tiles down, else four across
+    for (int q = 0; q < 4; q++) {
+      int i = lx + (wall ? 0 : q) - cx + VW / 2, j = ly + (wall ? q : 0) - cy + VH / 2;
+      if (i >= 0 && i < VW && j >= 0 && j < VH) raw[j][i] |= T_LOCK;
+    }
   }
   for (int j = 0; j < VH; j++)
     for (int i = 0; i < VW; i++) v.bits[j * VW + (v.mirror ? VW - 1 - i : i)] = raw[j][i];
@@ -150,15 +165,36 @@ void look(View &v) {
   }
   if (mt < 28) f[k + mt] = 1;
   k += 28;
+  // Weapons: what is selected, what may be used, the rope, the coloured door.
+  int sel = u16(0x9d2), side = v.mirror ? -1 : 1, mis = P.weapon_mask & 2 ? u16(0x9c6) : 0, sup = P.weapon_mask & 4 ? u16(0x9ca) : 0;
+  if (sel < 5) f[k + sel] = 1;
+  k += 5;
+  f[k++] = std::min(mis, 20) / 20.0f, f[k++] = mis > 0;
+  f[k++] = std::min(sup, 5) / 5.0f, f[k++] = sup > 0;
+  f[k++] = (P.weapon_mask & 8) && u16(0x9ce);
+  f[k++] = (P.weapon_mask & 16) && (u16(0x9a2) & 0x4000);
+  bool rope = hanging();
+  f[k++] = rope;
+  f[k++] = rope ? u16(0xcfe) / 64.0f : 0;
+  f[k++] = rope ? side * std::clamp((s16(0xd08) - x) / 64.0f, -2.0f, 2.0f) : 0;
+  f[k++] = rope ? std::clamp((s16(0xd0c) - y) / 64.0f, -2.0f, 2.0f) : 0;
+  for (int a : g_last) f[k++] = (a & SEL) > 0;
+  if (lock >= 0) {
+    f[k] = lock_hits_left() / 5.0f;
+    f[k + 1] = side * std::clamp((lx - cx) / 8.0f, -2.0f, 2.0f), f[k + 2] = std::clamp((ly - cy) / 8.0f, -2.0f, 2.0f);
+    f[k + (eye_door(lock_id) || lock_id >= 0xc88a ? 3 : lock_id >= 0xc872 ? 4 : 5)] = 1;  // missiles, super missile, power bomb
+  }
 }
 
-// Actions: left/right x up/down x A x B x X x shoulder button.
+// Actions: left/right x up/down x A x B x X x shoulder button, and one for the next weapon.
 int act_buttons(int a, bool mirror) {
+  if (a == NA - 1) return SEL;
   const int lr[3] = {0, LT, RT}, ud[3] = {0, UP, DN}, sh[3] = {0, L, R};
   int b = lr[a % 3] | ud[a / 3 % 3] | (a / 9 % 2 ? A : 0) | (a / 18 % 2 ? B : 0) | (a / 36 % 2 ? X : 0) | sh[a / 72];
   return mirror ? flip(b) : b;
 }
 int button_act(int b, bool mirror) {
+  if (b & SEL) return NA - 1;
   if (mirror) b = flip(b);
   return (b & LT ? 1 : b & RT ? 2 : 0) + 3 * (b & UP ? 1 : b & DN ? 2 : 0) + 9 * !!(b & A) + 18 * !!(b & B) + 36 * !!(b & X) + 72 * (b & L ? 1 : b & R ? 2 : 0);
 }
@@ -209,8 +245,8 @@ void forward(const View &v, float *logits, float &value) {
         scatter(a1, C1H, C1W, H1, net.c1, VC, y, x, c, a);
         if (mid) axpy(h1, crop + (size_t)((cy * CROP + cx) * VC + c) * HF, a, HF);
       };
-      for (int b = v.bits[i]; b; b &= b - 1) put(__builtin_ctz(b), 1);
-      if (v.dist[i]) put(16, v.dist[i] / 32.0f);
+      for (uint32_t b = v.bits[i]; b; b &= b - 1) put(__builtin_ctz(b), 1);
+      if (v.dist[i]) put(VC - 1, v.dist[i] / 32.0f);
     }
   for (int y = 0; y < C1H; y++)
     for (int x = 0; x < C1W; x++)
@@ -256,7 +292,7 @@ void net_plan(Plan &done, int decisions, float temp, Status &r) {
 
 extern "C" {
 struct Record {  // where to write what happened; any pointer may be null
-  uint16_t *bits;
+  uint32_t *bits;
   int8_t *dist;
   float *vec;
   int16_t *act;
@@ -271,7 +307,7 @@ int policy_sizes(int32_t *out) {
   return sizeof v / sizeof *v;
 }
 void policy_set(const float *w) { net.set(w); }
-void policy_forward(const uint16_t *bits, const int8_t *dist, const float *vec, float *logits, float *value) {
+void policy_forward(const uint32_t *bits, const int8_t *dist, const float *vec, float *logits, float *value) {
   View v;
   memcpy(v.bits, bits, sizeof v.bits);
   memcpy(v.dist, dist, sizeof v.dist);
