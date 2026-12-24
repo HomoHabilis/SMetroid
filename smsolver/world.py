@@ -70,6 +70,7 @@ class World:
         f = game.lib.flood_static
         f.argtypes = [C.c_int, C.c_int, C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_void_p]
         self.item_base = ITEM_BASE_PAL if game.pal else 0xEED7
+        self._there = {}
         self.items = self._items()
         self.items.update(self._links())
         self.stations = self._stations()
@@ -143,6 +144,13 @@ class World:
                 tiles = [r * wide + c for r in range(y - ry >> 4, (y + ry - 1 >> 4) + 1) for c in range(x - rx >> 4, (x + rx - 1 >> 4) + 1)]
                 out.append((Statue(e, x >> 4, y >> 4, 0, hp, heals & 0xFF, event - 1, slot), tiles))
         return out
+
+    def present(self, room, it):
+        """Whether the item is there in the room as it is now."""
+        state = self.state(room)
+        if state.ptr not in self._there:
+            self._there[state.ptr] = {(p.x, p.y) for p in [*self.rom.plms(state), *(p for p, _ in self.statues(state, room.w * 16))]}
+        return (it["x"], it["y"]) in self._there[state.ptr]
 
     def _links(self):
         """Coloured doors that open grey ones elsewhere, which share their bit and no other way to open."""
@@ -553,7 +561,7 @@ class World:
                     near = [(y + dy) * room.w * 16 + x + dx for dy in (0, 1) for dx in (-1, 0, 1)]
                     push(("station", rp, x, y), np.array(near), 5)
             for it in by_room.get(room.ptr, ()):
-                if not g.has_item(it["id"]) and not ("plm" in it and not self.key(it["plm"])):
+                if not g.has_item(it["id"]) and not ("plm" in it and not self.key(it["plm"])) and self.present(room, it):
                     n = self.item_key(it["id"], room.ptr, it["x"], it["y"], "plm" in it)
                     w = room.w * 16  # the item's own block can be solid until it is shot or touched
                     push(("item", n), np.array([(it["y"] + b) * w + it["x"] + a for a, b in
