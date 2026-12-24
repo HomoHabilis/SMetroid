@@ -35,8 +35,8 @@ enum { B = 0x8000, Y = 0x4000, SEL = 0x2000, START = 0x1000, UP = 0x800, DN = 0x
 enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STATE = 6, G_REFILL = 7, G_KILLS = 8, G_RISE = 9 };
 enum Act { AC_RUN, AC_JUMP, AC_SHOOT, AC_AIM, AC_WALLJUMP, AC_MORPH, AC_UNMORPH, AC_BOMB, AC_WEAPON, AC_IDLE,
            AC_ELEVATOR, AC_GRAPPLE, AC_LONGRUN, AC_REJUMP, AC_SPARK, AC_FIGHT, AC_N };
-const int MAXSEG = 24;
-const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa, CLIMB = 0xfff9, LEAP = 0xfff8, CHARGE = 0xfff7, STARE = 0xfff6, CRACK = 0xfff5, ROLL = 0xfff4;  // plans that are worked out while playing
+const int MAXSEG = 40;
+const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa, CLIMB = 0xfff9, LEAP = 0xfff8, CHARGE = 0xfff7, STARE = 0xfff6, CRACK = 0xfff5, ROLL = 0xfff4, ROCKET = 0xfff3;  // plans that are worked out while playing
 }  // namespace
 
 extern "C" struct Params {
@@ -730,7 +730,7 @@ struct Plan {
   Seg s[MAXSEG];
   int n = 0;
   void add(int btn, int len) {
-    if (len > 0 && n && s[n - 1].btn == btn && btn < ROLL) s[n - 1].n += len;
+    if (len > 0 && n && s[n - 1].btn == btn && btn < ROCKET) s[n - 1].n += len;
     else if (len > 0 && n < MAXSEG) s[n++] = {(uint16_t)btn, (uint16_t)len};
   }
 };
@@ -1061,6 +1061,31 @@ int crumbling(int &mouth, int &row) {
   return 0;
 }
 
+// The longest shaft that the way ahead goes straight up, if it stands on the floor Samus is on: the middle, in pixels, and
+// how far she can be off it; -1 if there is none.
+int shaft(uint64_t th, int &play) {
+  if (targets.empty()) return -1;
+  const DistMap &m = dist_map(th);
+  int x = std::clamp(s16(0xaf6) >> 4, 0, m.w - 1), y = std::clamp(s16(0xafa) >> 4, 0, m.h - 1), y0 = y, rise = 0, best = 0, col = -1, row = 0;
+  for (int k = 0; k < 200; k++) {
+    int bx = x, by = y, b = m.d[y * m.w + x];
+    auto look = [&](int u, int v) { if (u >= 0 && v >= 0 && u < m.w && v < m.h && m.d[v * m.w + u] < b) b = m.d[v * m.w + u], bx = u, by = v; };
+    look(x, y - 1), look(x - 1, y), look(x + 1, y), look(x, y + 1);
+    if (bx == x && by == y) break;
+    rise = by < y ? rise + 1 : 0;
+    if (rise > best) best = rise, col = bx, row = by + rise / 2;
+    x = bx, y = by;
+  }
+  if (best < 9) return -1;
+  auto open = [&](int c, int r) { int t = block_type(r * m.w + c, m.w, m.w * m.h); return t != 8 && t != 1; };
+  int a = col, b = col, foot = row;
+  while (a > 1 && col - a < 6 && open(a - 1, row)) a--;
+  while (b < m.w - 2 && b - col < 6 && open(b + 1, row)) b++;
+  while (foot < m.h - 1 && open((a + b) / 2, foot + 1)) foot++;
+  play = std::max(0, (b - a + 1) * 8 - 8);
+  return abs(foot - y0) < 4 ? (a + b + 1) * 8 : -1;
+}
+
 void make_plan(Plan &p) {
   int cc = u16(0xcd0), ex, ey, mt = u8(0xa1f);
   bool can = (u16(0x9a6) & 0x1000) && u16(0x9d2) == 0 && mt != 4 && mt != 8 && mt != 0x11;
@@ -1072,6 +1097,7 @@ void make_plan(Plan &p) {
     return;
   }
   if (!P.fight && (u16(0x9a2) & 4) && !balled_up() && !u16(0xb36) && rng.chance(0.4f) && crumbling(ex, ey)) { p.add(ROLL, 1); return; }
+  if ((u16(0x9a2) & 0x2000) && !P.fight && !balled_up() && !u16(0xb36) && u16(0x9c2) > 80 && rng.chance(0.08f)) { p.add(ROCKET, 1); return; }
   if (hint.hard && !P.fight && u16(0x9ca) && !u16(0xb36) && rng.chance(0.15f)) { p.add(CRACK, 1); return; }
   if (P.fight && P.weak[2] && foe && !balled_up() && rng.chance(0.15f)) { p.add(SNIPE, 1); return; }
   if ((P.weapon_mask & 8) && !P.fight && u16(0x9ce) && (u16(0x9a2) & 4) && !u16(0x592) && rng.chance(P.lock_arg >= 0 ? 0.12f : 0.06f) && (P.goal == G_KILLS ? foe : blast_helps())) {
@@ -1522,6 +1548,45 @@ Status charge(Plan &done) {
   return r;
 }
 
+// Store the speed boost under a shaft and shoot straight up through it.
+Status rocket(Plan &done) {
+  Status r = RUNNING;
+  int play = 0, col = shaft(hash_tiles(), play);
+  if (col < 0) return r;
+  int x = col, last = -1, still = 0, way = s16(0xaf6) < x ? 1 : -1, dy = 0;
+  auto step = [&](int btn) {
+    sm_step(btn, 1, 0), r = status(), done.add(btn, 1);
+    still = s16(0xaf6) == last && s16(0xafa) == dy ? still + 1 : 0, last = s16(0xaf6), dy = s16(0xafa);
+    return r == RUNNING && done.n + 8 < MAXSEG;
+  };
+  auto away = [&] { return (x - s16(0xaf6)) * way; };
+  int go = way > 0 ? RT : LT, room = rng.range(260, 480);
+  for (int k = 0; k < 160 && away() < room && still < 8; k++) if (!step((go ^ (LT | RT)) | B)) return r;
+  still = 0;
+  int brake = rng.range(0, 70);
+  for (int k = 0; k < 300 && away() > brake && still < 12; k++) {
+    if (u16(0xb36)) { if (!step(go | B)) return r; continue; }
+    if (!step(go | ((u8(0xb3f) & 7) >= 4 || (u16(0xa96) == 9 && u16(0xa94) <= 2) ? B : 0))) return r;
+  }
+  if ((u8(0xb3f) & 7) < 4) return r;
+  for (int k = 0; k < 6; k++) if (!step(DN)) return r;
+  for (int k = rng.range(2, 8); k > 0; k--) if (!step(0)) return r;
+  int off = rng.range(0, play), fire = A;
+  if (rng.chance(0.5f)) {  // or from a jump, past something at the foot of the shaft
+    int side = s16(0xaf6) < x ? -1 : 1, from = x + side * (play + rng.range(16, 110)), in = side < 0 ? RT : LT;
+    for (int k = 0; k < 60 && abs(from - s16(0xaf6)) > 3; k++) if (!step(s16(0xaf6) < from ? RT : LT)) return r;
+    for (int k = rng.range(8, 16); k > 0; k--) if (!step(in)) return r;
+    for (int k = 0; k < 90 && (k < 8 || u16(0xb36)) && abs(x - s16(0xaf6)) > off + 2; k++) if (!step(in | A)) return r;
+    if (!u16(0xb36)) return r;
+    fire = 0;
+  }
+  for (int k = 0; k < 90 && fire && abs(x - s16(0xaf6)) > off + 2; k++) if (!step(s16(0xaf6) < x ? RT : LT)) return r;
+  for (int k = fire ? 6 : 2; k > 0; k--) if (!step(0)) return r;
+  still = 0;
+  for (int k = 0; k < 300 && still < 40; k++) if (!step(k < 4 && fire ? A : A | UP)) return r;
+  return r;
+}
+
 // Wall jump up one wall, over and over: away from it, jump, and back to it, each time as the rise ends.
 Status climb(Plan &done) {
   Status r = RUNNING;
@@ -1714,8 +1779,8 @@ void worker(int idx, double t0) {
           if ((r = status()) != RUNNING) break;
         }
       }
-      if (p.n && p.s[0].btn >= ROLL && p.s[0].btn != SWITCH) {
-        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : p.s[0].btn == CLIMB ? climb(done) : p.s[0].btn == LEAP ? leap(done) : p.s[0].btn == CHARGE ? charge(done) : p.s[0].btn == STARE ? stare(done) : p.s[0].btn == CRACK ? crack(done) : p.s[0].btn == ROLL ? roll(done) : fly(done);
+      if (p.n && p.s[0].btn >= ROCKET && p.s[0].btn != SWITCH) {
+        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : p.s[0].btn == CLIMB ? climb(done) : p.s[0].btn == LEAP ? leap(done) : p.s[0].btn == CHARGE ? charge(done) : p.s[0].btn == STARE ? stare(done) : p.s[0].btn == CRACK ? crack(done) : p.s[0].btn == ROLL ? roll(done) : p.s[0].btn == ROCKET ? rocket(done) : fly(done);
         p.n = 0;
         for (int i = 0; i < done.n; i++) frames += done.s[i].n, ran += done.s[i].n;
       }

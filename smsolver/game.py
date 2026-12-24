@@ -426,7 +426,7 @@ class Game(Emu):
                 if self.gs != 8 or self.room != room or (self.x - 16 * take_off) * way >= 0:
                     break
                 was = self.x
-                if not short and (way, self.x >> 4) in self.pits and not self.u16(0xB36):
+                if (not short or self.u8(0xB3F) & 7 >= 4) and (way, self.x >> 4) in self.pits and not self.u16(0xB36):
                     hop = 10
                 press = run | 0x80 * (hop > 0)
                 if short and self.u8(0xB3F) & 7 < 4 and not (self.u16(0xA96) == 9 and self.u16(0xA94) <= 2):
@@ -453,7 +453,7 @@ class Game(Emu):
                 break
             self.load(state)
             self.inputs += inputs
-            r = self.run_search(goal, *a, seconds=seconds / 4, **kw)
+            r = self.attempts(goal, *a, seconds=seconds / 2, tries=1, **kw)
             if r.found:
                 break
             self.load(start)
