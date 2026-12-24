@@ -869,10 +869,20 @@ def main():
     ap.add_argument("--out", default="data/run")
     ap.add_argument("--time", type=float, default=100)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--net", help="weights of the movement network (.npy), to help the searches")
+    ap.add_argument("--share", type=float, default=0.7, help="how much of the moves in ordinary searches the network picks")
+    ap.add_argument("--workers", type=int, default=os.cpu_count(), help="emulators to run side by side")
+    ap.add_argument("--memory", type=int, default=7000, help="MB for the states of a search")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    g = Game()
-    g.seed = a.seed * 1000
+    if a.net:
+        from .policy import Player
+        g = Player(arena_mb=a.memory)
+        g.set_net(np.load(a.net))
+        g.share = a.share
+    else:
+        g = Game(arena_mb=a.memory)
+    g.seed, g.workers = a.seed * 1000, a.workers
     if a.start:
         g.restore(a.start)
     else:
