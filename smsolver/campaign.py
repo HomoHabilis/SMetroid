@@ -59,6 +59,8 @@ class Campaign:
     def item_value(self, it):
         g, k = self.g, it["kind"]
         v = VALUE.get(k, 0)
+        if k == "spazer" and g.u16(0x9A8) & 8:
+            v = 0  # cannot be worn together with the stronger Plasma Beam
         if k == "energy":
             v += max(0, 599 - g.u16(0x9C4)) * 4  # health matters most early on
         cap = dict(missile=0x9C8, super=0x9CC, pb=0x9D0).get(k)
@@ -764,28 +766,31 @@ class Campaign:
 
     def wear_plasma(self):
         """Taking the Spazer turns the stronger Plasma Beam off: turn it on again in the equipment menu."""
-        g, press = self.g, lambda b: (self.g.play(b, 8), self.g.play(0, 16))
+        g = self.g
         if not g.u16(0x9A8) & 8 or g.u16(0x9A6) & 8 or g.gs != 8:
             return
         start, n = g.save(), len(g.inputs)
-        press(START)
-        for _ in range(30):  # the map comes up
-            g.play(0, 5)
-        press(R)  # over to the equipment
-        g.play(0, 90)
-        for _ in range(12):
-            if g.u16(0x755) == 0x401:  # fifth line of the beams
-                press(A)
-                break
-            press(DOWN)
-        press(START)
-        for _ in range(60):
-            if g.gs == 8:
-                break
-            g.play(0, 5)
-        done = g.gs == 8 and g.u16(0x9A6) & 8
+
+        def press(button, until, tries=12):  # the game overlooks a button now and then, just after an item for one
+            for _ in range(tries):
+                g.play(button, 8)
+                for _ in range(24):
+                    g.play(0, 5)
+                    if until():
+                        return True
+            return False
+
+        steps = [(START, lambda: g.gs == 0xF), (R, lambda: g.u16(0x727) == 1)]  # the map, and over to the equipment
+        done = all(press(b, u) for b, u in steps)
+        for _ in range(8):  # down to the fifth line of the beams
+            if done and g.u16(0x755) != 0x401:
+                was = g.u16(0x755)
+                done = press(DOWN, lambda: g.u16(0x755) != was, 3)
+        done = done and press(A, lambda: g.u16(0x9A6) & 8, 1) and press(START, lambda: g.gs == 8)
         self.say("  Plasma Beam", "turned on again" if done else "could not be turned on")
-        if not done:
+        if done:
+            g.settle()
+        else:
             g.load(start)
             del g.inputs[n:]
 
@@ -848,6 +853,7 @@ class Campaign:
                 if not self.stock(want, enough=lambda: not self.low()) and self.low():
                     self.stock(want)  # further away, then
                 self.brave = self.low()  # nothing to be had: go on without
+                self.far_stock = None  # the way there costs more than she had
                 came = ("at",)
                 best = self.w.explore()
                 c = self.choose(best)
@@ -872,10 +878,10 @@ class Campaign:
                     came = ("at",)
                     continue
             ahead = fights[0].ptr if fights and len(path) >= 8 else g.room if c[1][0] == "door" and c[0] < -2500 else None
-            short = g.hp < 0.6 * g.u16(0x9C4) or fights and (g.hp < 0.75 * g.u16(0x9C4) or g.u16(0x9C6) < 0.15 * g.u16(0x9C8))
+            short = g.hp < 0.6 * g.u16(0x9C4) or fights and (g.hp < 0.75 * g.u16(0x9C4) or g.u16(0x9C6) < 0.15 * g.u16(0x9C8) or g.u16(0x9CE) < 2 < g.u16(0x9D0))
             if ahead and short and self.far_stock != (ahead if fights else c[1]):
                 self.far_stock = ahead if fights else c[1]  # supplies are easier to find before the last stretch
-                self.stock((int(0.85 * g.u16(0x9C4)), min(40, g.u16(0x9C8) // 2) if fights else 0, 0, 0))
+                self.stock((int(0.85 * g.u16(0x9C4)), min(40, g.u16(0x9C8) // 2) if fights else 0, 0, 3 if fights else 0))
                 came = ("at",)
                 continue
             if self.last < 3 and any(n[0] == "door" and self.w.statues(self.w.rom.door(n[1]).dest) for n in path):
