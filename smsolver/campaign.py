@@ -828,7 +828,7 @@ class Campaign:
                 n, ammo = len(g.inputs), self.w.boss_needs_ammo(fights[0]) or max(self.w.enemy_hp(self.w.state(fights[0]))) > 3000
                 short_of = any(self.lacking((int(0.75 * g.u16(0x9C4)), 24 * ammo, 7 * ammo, 0)))
                 if self.prepared < 2 or short_of:  # she has stocked up for it before: do not turn back for one missile
-                    self.stock((int(0.85 * g.u16(0x9C4)), 30 * ammo, 10 * ammo, 0), reach=300 if self.deep == fights[0].ptr else 1500)  # not all the way back
+                    self.stock((int(0.85 * g.u16(0x9C4)), 30 * ammo, 10 * ammo, 0), reach=300 if self.deep == fights[0].ptr else 500)  # not all the way back
                 if len(g.inputs) != n:
                     came = ("at",)
                     continue
