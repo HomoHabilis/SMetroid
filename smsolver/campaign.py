@@ -70,6 +70,10 @@ class Campaign:
         g = self.g
         return g.items, g.u16(0x9A8) & 3, sum(g.boss_bits(a) << 8 * a for a in range(7))
 
+    def arms(self):
+        """What decides which fights can be won."""
+        return *self.gear(), self.g.u16(0x9A8), self.g.u16(0x9C4) // 300
+
     def choose(self, best):
         """Goal with the best value for its distance; good items close by come first."""
         opts, near = [], []
@@ -493,7 +497,7 @@ class Campaign:
                 self.hopeless[node] += 8000  # forgotten once she has found new equipment
                 self.w.penalty[g.room, None, door] = self.w.penalty.get((g.room, None, door), 0) + 5000
                 self.outside = None
-                self.lost.add((room.ptr, *self.gear()))
+                self.lost.add((room.ptr, *self.arms()))
                 self.say(f"  {room.ptr:04X} is too strong for now, back to {g.room:04X}", g.info())
                 self.save("retreat")
             return False
@@ -757,14 +761,14 @@ class Campaign:
             return False
         if self.shut_off(near) and self.sit_in_hand(seconds):
             return False
-        gear, had = self.gear(), [g.u16(at) or it["kind"] != k for k, at in (("missile", 0x9C8), ("super", 0x9CC), ("pb", 0x9D0))]
+        arms, had = self.arms(), [g.u16(at) or it["kind"] != k for k, at in (("missile", 0x9C8), ("super", 0x9CC), ("pb", 0x9D0))]
         r = g.attempts("item", it["id"], targets=[i], seconds=seconds,
                        tries=2 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
         self.say(f"  ITEM {it['kind']} #{it['id']} in {room.ptr:04X}", describe(r))
         if r.found:
             g.settle()
             self.say("   ", g.info())
-            if self.gear() != gear or not all(had):  # new abilities, new chances
+            if self.arms() != arms or not all(had):  # new abilities, new chances
                 self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000}
                 self.hopeless = {}
             self.save(f"{it['kind']}{it['id']}")
@@ -835,7 +839,7 @@ class Campaign:
                     continue
             for i, node in enumerate(path):
                 if node[0] == "door" and self.w.boss(ahead := self.w.rooms[self.w.rom.door(node[1]).dest]):
-                    known = (ahead.ptr, *self.gear()) in self.lost  # nothing else helps, so fight it out this time
+                    known = (ahead.ptr, *self.arms()) in self.lost  # nothing else helps, so fight it out this time
                     self.outside = None if known else (ahead.ptr, node, g.save(), len(g.inputs))
                 ok = self.guarded(steps[node[0]], node, came if i == 0 else path[i - 1], seconds)
                 if not ok:
