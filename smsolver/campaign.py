@@ -713,7 +713,7 @@ class Campaign:
         if g.items & 0x2000 and not room.doors[idx].elevator:
             t, bts = g.tiles()  # blocks in the way that only a boosted run breaks?
             brief = lambda: g.goto_door(node[1], seconds=seconds / 2, tries=1, **kw)  # they may not be in the way at all
-            ways = [brief, run, walk] if ((t == 0xB) & ((bts & 0xF) >= 0xE)).any() else [walk, run]
+            ways = [brief, run, walk] if g.race() or ((t == 0xB) & ((bts & 0xF) >= 0xE)).any() else [walk, run]
         if g.items & 0x4200 == 0x4000 and len(g.swings(w.exit_tiles(room, idx))) > 2:  # a gap to cross with the grapple beam, not yet in flight
             brief = lambda: g.goto_door(node[1], seconds=seconds / 2, tries=1, **kw)
             ways = [brief, lambda: g.goto_door(node[1], by=g.by_swings, seconds=1.5 * seconds, **kw), *ways]

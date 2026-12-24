@@ -102,10 +102,15 @@ class Game(Emu):
         t = self.ram[0x10002:0x10002 + 2 * n].view(np.uint16).reshape(h, w)
         return t >> 12, self.ram[0x16402:0x16402 + n].reshape(h, w)
 
+    def race(self):
+        """Whether there are shutters in this room that close in front of Samus."""
+        return any(self.u16(0xF78 + 64 * k) == 0xD51F for k in range(32))
+
     def runways(self, shortest=16):
         """Long stretches of floor in this room, longest first: (tiles, way to run, [(x, y) of each tile, start
         first], blocks to break first). Blocks that a boosted run breaks by itself do not count.
-        Small pits on the way are hopped over: self.pits has the (way, x) where they begin."""
+        Small pits on the way are hopped over: self.pits has the (way, x) where they begin. In a race against
+        shutters no time is lost on hops over blocks that carry her as long as they are whole."""
         t, bts = (v.copy() for v in self.tiles())
         h, w = t.shape
         for _ in range(3):  # the other parts of a larger block refer to its first tile
@@ -119,7 +124,7 @@ class Game(Emu):
         free = (t <= 7) & (t != 1) | boosted | blocks
         slope = t == 1
         stand = np.zeros((h, w), bool)  # room for Samus with her feet in this tile
-        stand[2:-1] = (free | slope)[2:-1] & free[1:-2] & (free | slope)[:-3] & (~free[3:] | slope[2:-1])
+        stand[2:-1] = (free | slope)[2:-1] & free[1:-2] & (free | slope)[:-3] & (~free[3:] | slope[2:-1] | blocks[3:] & self.race())
         out, self.pits = [], set()
         clear = free | slope
         for way in (1, -1):
@@ -292,6 +297,7 @@ class Game(Emu):
         r = Result()
         t, bts = self.tiles()
         fast = (t == 0xB) & ((bts & 0xF) >= 0xE)
+        hard = ((t == 0xC) & ((bts & 0xFE) == 8)).any()  # blocks for power bombs beyond the runway
         options = []
         for length, way, path, solid in ways:  # blocks that need the boost cut off the first part of a runway
             cuts = [0] + [k + 1 for k in range(length - 1) for x, y in [path[k]] if fast[y - 2:y + 1, x].any()
@@ -324,7 +330,7 @@ class Game(Emu):
                 if not r.found:
                     break
             if r.found:
-                r = self.long_jump(way, path, goal, *a, seconds=seconds, until=began + 2 * seconds, weapons=weapons & ~8, **kw)
+                r = self.long_jump(way, path, goal, *a, seconds=seconds, until=began + 2 * seconds, weapons=weapons if hard else weapons & ~8, **kw)
                 if r.found:
                     return r
             self.load(start)
