@@ -21,6 +21,7 @@ import numpy as np
 from .lz import compress
 
 AIR, SOLID = 0, 8
+ESCAPE = 0xB8AC  # the object that makes the lava rise once the Speed Booster is taken
 KINDS = ("step",) * 4 + ("rock",) * 3 + ("pit",) * 3 + ("ledge", "gone")  # ledges find a place almost anywhere
 KITS = (0x0004, 0x1004, 0x1105, 0x3105, 0x7325)  # morph; bombs; high jump and Varia; speed; all but screw attack
 PAIRS = (("varia", "hijump"), ("ice", "wave"), ("spazer", "plasma"))
@@ -77,6 +78,22 @@ class Checker:
 
 def is_item(world, plm):
     return 0 <= plm - world.item_base < 63 * 4 and (plm - world.item_base) % 4 == 0
+
+
+def chased(world, room, states):
+    """Whether lava or acid rises in the room. The way out is then a race, and Checker knows nothing about time."""
+    for s in states:
+        if any(p.id == ESCAPE for p in world.rom.plms(s)):
+            return True
+        fx = s.fx
+        while fx and world.rom.u16(0x83, fx) != 0xFFFF:
+            at, to, speed = (world.rom.u16(0x83, fx + k) for k in (2, 4, 6))
+            if world.rom.u8(0x83, fx + 9) in (2, 4) and speed >= 0x8000 and to < min(at, room.h * 256):
+                return True
+            if not world.rom.u16(0x83, fx):
+                break
+            fx += 16
+    return False
 
 
 def protected(world, room, states, t):
@@ -208,7 +225,7 @@ def terrain(rom, world, rng, density):
             done.append(c)
             _, x, y, wide, high = c
             keep[y - 1:y + high + 1, x - 1:x + wide + 1], kind = True, None  # not to be undone by the next one
-        if not done:
+        if not done or any(chased(world, r, states) for r in rooms):
             continue
         packed = compress(t.bytes())
         to = at if len(packed) <= size else space.take(len(packed))
