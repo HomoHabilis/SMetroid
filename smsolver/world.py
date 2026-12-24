@@ -65,6 +65,8 @@ class World:
         self.rooms = self.rom.all_rooms()
         self.opened = {}  # room: tiles that are gone for good
         self.penalty = {}  # (room, entry, exit) -> extra cost learned from failed searches
+        self.burning, self.burn_rate, self.burnt = set(), 0.25, {}  # code of such rooms; health per frame; health lost at the nodes of explore()
+        self.breath = None  # the most health to be had here, if it is known to be less than full
         self.heat = {}  # room -> whether it was seen to burn Samus
         self._lv, self._inner = {}, {}
         f = game.lib.flood_static
@@ -384,9 +386,16 @@ class World:
             return False
         if room.ptr in self.heat:
             return self.heat[room.ptr]
+        if self.code(room) in self.burning:
+            return True
         fx = self.state(room).fx
         glow = self.rom.u8(0x83, fx + 13) if fx else 0
         return room.area == 2 and (glow & 8 > 0 or glow & 0x82 == 0x82)
+
+    def code(self, room):
+        """What the game runs in this room each frame and once at the start: (address, address)."""
+        state = self.state(room).ptr
+        return self.rom.u16(0x8F, state + 18), self.rom.u16(0x8F, state + 24)
 
     def water(self, room):
         """Row of tiles where the water of a room begins, if it slows Samus down, else None."""
@@ -419,13 +428,33 @@ class World:
     def feel_heat(self):
         """Stand still for a second in a copy of the present to see whether this room is hot."""
         g = self.g
-        if g.room in self.heat or g.u16(0x9A2) & 1 or self.rooms[g.room].area != 2:
+        room = self.rooms[g.room]
+        if g.room in self.heat or g.u16(0x9A2) & 1:
             return
-        s, hp = g.save(), g.hp
-        for _ in range(3):
+        s, lost = g.save(), []
+        for k in range(8):
+            before = g.hp
             g.step(0, 20)
-        self.heat[g.room] = 8 <= hp - g.hp <= 20
+            lost.append(before - g.hp)
+            if k == 2 and not any(lost):
+                break
+        usual = sorted(lost)[len(lost) // 2]  # enemies may hurt her now and then too
+        steady = 3 <= usual <= 16 and sum(abs(v - usual) < 2 for v in lost) > 4
         g.load(s)
+        if room.area == 2:
+            self.heat[g.room] = 8 <= sum(lost[:3]) <= 20 or steady
+        elif steady and not self.air_here():  # a hack: rooms that run the same code will burn her too
+            self.heat[g.room] = True
+            if self.code(room)[0]:
+                self.burning.add(self.code(room))
+        if self.heat.get(g.room):
+            self.burn_rate = usual / 20
+
+    def air_here(self):
+        """Whether Samus is in special air, which may hurt her too."""
+        g = self.g
+        t, x = g.tiles()[0], min(g.x >> 4, g.u16(0x7A5) - 1)
+        return any(t[y, x] == 2 for y in range(max(0, g.y - 20 >> 4), min(t.shape[0], (g.y + 20 >> 4) + 1)))
 
     # -- planning ----------------------------------------------------------------------------
     def flood(self, room, targets, live=False, strict=True, supers=None, pbs=None, now=False, shut=False):
@@ -499,6 +528,8 @@ class World:
         start = self.here(room0)
         best, secrets = {("at",): (0, None)}, self.secrets()
         pq = [(0, ("at",))]
+        most = self.breath or g.u16(0x9C4)  # health to live on
+        self.burnt = burnt = {("at",): max(0, most - g.hp) if self.hot(room0) else 0}  # by the heat since the last cool room
         by_room = {}
         for it in self.items.values():
             by_room.setdefault(it["room"], []).append(it)
@@ -525,6 +556,9 @@ class World:
                 v = int(dist[tiles].min())
                 if v >= 59000:
                     return
+                loss = burnt[node] + v * 7 * self.burn_rate if hot else 0  # about 7 frames for each tile
+                if hot and loss > 0.97 * most:
+                    return
                 v += v * self.HEAT * hot
                 if wet is not None and max(min(src) // w, tiles.min() // w) > wet + 3:
                     v = v * self.WET + 300 + 30 * max(0, int(min(src) // w - tiles.max() // w))  # low jumps
@@ -536,7 +570,7 @@ class World:
                     v += 500
                 v += c + extra + self.penalty.get((room.ptr, node, n), 0) + self.penalty.get((room.ptr, None, n), 0)
                 if n not in best or v < best[n][0]:
-                    best[n] = (v, node)
+                    best[n], burnt[n] = (v, node), loss
                     heapq.heappush(pq, (v, n))
 
             for k, d in enumerate(room.doors):
@@ -554,7 +588,7 @@ class World:
             if self.boss(room):
                 k = ("boss", room.ptr)
                 if k not in best or c + 100 < best[k][0]:
-                    best[k] = (c + 100, node)
+                    best[k], burnt[k] = (c + 100, node), burnt[node]
             if room.ptr in secrets:
                 push(("secret", room.ptr), np.array(src), 30)
             for (rp, x, y), kind in self.stations.items():

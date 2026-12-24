@@ -2,6 +2,7 @@
 import argparse
 import ast
 import copy
+import itertools
 import os
 import time
 
@@ -45,6 +46,7 @@ class Campaign:
         self.patience = 1500  # seconds without any progress before going back to an earlier save
         self.path = []  # (checkpoint, progress when it was made) of the saves that lead here
         self.mark = None, time.time()  # the present progress and when it was reached
+        self.crossed = []  # doors to rooms not seen before: (saves until then, room, node)
         self.backs = {}  # progress: how often she has gone back from there
 
     def say(self, *a):
@@ -61,7 +63,7 @@ class Campaign:
         path = os.path.join(self.out, f"{self.n:03d}_{tag}")
         self.g.checkpoint(path + ".npz")
         with open(path + ".learned", "w") as f:  # what failed or hurt so far
-            f.write(repr((self.w.penalty, self.hopeless, self.w.opened)))
+            f.write(repr((self.w.penalty, self.hopeless, self.w.opened, (sorted(self.w.burning), self.w.burn_rate))))
         self.path.append((path, self.progress()))
 
     def progress(self):
@@ -75,13 +77,15 @@ class Campaign:
             self.mark = p, time.time()
         return time.time() - self.mark[1] > self.patience
 
-    def go_back(self):
+    def go_back(self, shut_in=False):
         """Return to the save before the last thing gained, further back each time, and do something else first:
         what she took or how she came here may have shut her in. False if there is nothing to go back to."""
         g, now = self.g, self.progress()
         steps = [i for i in range(1, len(self.path)) if self.path[i][1] != self.path[i - 1][1]]
         if self.path and self.path[-1][1] != now:
             steps.append(len(self.path))
+        if shut_in and any(k[0] for k in self.crossed):  # to before a room she had not seen
+            steps, now = [k[0] for k in self.crossed if k[0]], len(self.seen)
         if not steps:
             return False
         k = self.backs[now] = self.backs.get(now, 0) + 1
@@ -92,10 +96,15 @@ class Campaign:
         with open(file + ".learned") as f:
             self.w.opened = ast.literal_eval(f.read())[2]
         for j in taken:
-            if not self.w.taken(j):  # leave these for later
-                i = self.w.items[j]["id"]
-                self.hopeless[i] = self.hopeless.get(i, 0) + 2000
+            if not shut_in and not self.w.taken(j):  # leave these for later
+                it = self.w.items[j]["id"]
+                self.hopeless[it] = self.hopeless.get(it, 0) + 2000
         self.say(f"no progress: back to {os.path.basename(file)}", g.info())
+        for at, room, node in self.crossed:  # there is no way back out of one of these rooms
+            if at > i and shut_in:
+                self.w.penalty[room, None, node] = self.w.penalty.get((room, None, node), 0) + 3000
+        self.crossed = [k for k in self.crossed if k[0] <= i]
+        self.w.breath = None
         del self.path[i + 1:]
         self.mark = then, time.time()
         self.prepared = self.stands = self.last = 0
@@ -139,6 +148,11 @@ class Campaign:
                 back = [(c, n) for n, (c, _) in best.items() if n[0] == "door" and self.w.rom.door(n[1]).dest == self.home]
                 if back:
                     return min(back)
+
+        def safe(n):  # not to be left with too little health in the middle of burning rooms
+            cool = n[0] == "door" and not self.w.hot(self.w.rooms[self.w.rom.door(n[1]).dest])
+            return cool or self.w.burnt[n] < 0.55 * (self.w.breath or self.g.u16(0x9C4))
+
         def boss_value(n):  # the strongest ones last, when she has found more
             hp = max(self.w.enemy_hp(self.w.state(self.w.rooms[n[1]])), default=0)
             early = 6000 * (hp > 3000 and self.g.u16(0x9C4) < 300)
@@ -151,7 +165,7 @@ class Campaign:
             if bosses and self.w.statue_room(room):
                 continue  # they wait for all of them
             v = min(3000, 300 * rooms) - self.hopeless.get(("frontier", room, *self.gear()), 0)
-            if v > 0 and room != self.g.room:
+            if v > 0 and room != self.g.room and safe(n):
                 opts.append((best[n][0] - v, n))
         for n, (c, _) in best.items():
             if n[0] == "item":
@@ -162,11 +176,13 @@ class Campaign:
                 v = 5000 - self.hopeless.get(n, 0)
             else:
                 continue
+            if not safe(n):
+                continue
             opts.append((c - v, n))
             if v >= 4 * c:
                 near.append((c * (0.4 if n[0] == "boss" else 1), n))
         if not opts:  # nothing to gain in sight: look at rooms not seen yet
-            opts = [(c, n) for n, (c, _) in best.items() if n[0] == "door" and self.w.rom.door(n[1]).dest not in self.seen]
+            opts = [(c, n) for n, (c, _) in best.items() if n[0] == "door" and self.w.rom.door(n[1]).dest not in self.seen and safe(n)]
         return min(near) if near else min(opts) if opts else None
 
     def weapons(self, supers=False, pbs=False):
@@ -371,7 +387,7 @@ class Campaign:
 
     def fight(self, bit, slot, limit=400, guard=False, retreat=False):
         """Wear a boss down in stages. Each one keeps the cheapest of several ways to hurt it; a stage
-        that finds none rewinds the fight by one stage, then two, and so on. Gives up after limit seconds
+        that finds none rewinds the fight by one stage, later by two, four, and so on. Gives up after limit seconds
         without progress. retreat: also when it costs Samus much more of her health than the boss of its own.
         guard: something that stands still and may be replaced by the next one once dead."""
         g, t = self.g, time.time()
@@ -413,7 +429,7 @@ class Campaign:
                 return True
             else:
                 fails += 1
-                del trail[max(1, len(trail) - (fails + 1) // 2):]
+                del trail[max(1, len(trail) - max(1, 2 ** fails // 4)):]  # 1, 1, 2, 4, 8 stages back
                 g.load(trail[-1][0])
                 del g.inputs[trail[-1][1]:]
         return True
@@ -678,6 +694,8 @@ class Campaign:
         g = self.g
         key = ("frontier", g.room, *self.gear())
         self.hopeless[key] = self.hopeless.get(key, 0) + 3000
+        if self.w.hot(self.w.rooms[g.room]):
+            return
         start, n = g.save(), len(g.inputs)
         look = lambda: g.tiles()[0].copy()
         first = last = look()
@@ -875,6 +893,8 @@ class Campaign:
         self.say(f"  {room.ptr:04X} -> {w.rom.door(node[1]).dest:04X}", describe(r), f"hp={g.hp}")
         if not r.found and self.endure(node, w.exit_tiles(room, idx) % (room.w * 16) * 16, kw):
             return True
+        if r.found and g.room not in self.seen:
+            self.crossed.append((len(self.path), room.ptr, node))
         k = (room.ptr, prev, node)
         if not r.found:
             for k in alike:
@@ -973,6 +993,8 @@ class Campaign:
                 self.seen.add(g.room)
                 self.save(f"room{g.room:04X}")
             self.w.feel_heat()
+            if self.w.breath and g.hp > self.w.breath + 30:
+                self.w.breath = None
             self.tally()
             if self.airs and g.try_air(self.airs):
                 self.say(f"special air: {g.air}")
@@ -998,13 +1020,27 @@ class Campaign:
                 continue
             if not c:
                 self.say("nothing reachable", g.info())
-                if not self.go_back():
+                if not self.go_back(True):
                     return
                 came = ("at",)
                 continue
             path = self.w.path(best, c[1])
+            if self.w.breath and c[0] > 2000:  # too little health for the good ways, and the others have failed
+                self.say(f"shut in: {c}")
+                if self.go_back(True):
+                    came = ("at",)
+                    continue
             goal = self.w.items[c[1][1]] if c[1][0] == "item" else c[1]
             self.say(f"goal {goal} score {c[0]} steps {len(path)}")
+            need = max(self.w.burnt[n] for n in path)
+            if g.hp < min(need + 50, 0.95 * g.u16(0x9C4)) and not self.w.hot(self.w.rooms[g.room]):  # through burning rooms: with enough health or not at all
+                n = len(g.inputs)
+                if not self.stock((min(int(need) + 80, int(0.95 * g.u16(0x9C4))), 0, 0, 0)) and g.hp < need:
+                    self.say(f"  {need:.0f} health needed on the way, no more than {g.hp} to be had")
+                    self.w.breath = g.hp
+                if len(g.inputs) != n or g.hp < need:
+                    came = ("at",)
+                    continue
             steps = dict(door=self.step_door, item=self.step_item, station=self.step_station, boss=self.step_boss, secret=self.step_secret, home=self.step_home)
             fights = [r for n in path if n[0] == "door" and self.w.boss(r := self.w.rooms[self.w.rom.door(n[1]).dest])]
             if fights and len(path) < 5 and self.prepared < 3:
@@ -1030,7 +1066,12 @@ class Campaign:
                 if len(g.inputs) != n:
                     came = ("at",)
                     continue
+            burnt = dict(self.w.burnt)
             for i, node in enumerate(path):
+                if i and not self.w.hot(self.w.rooms[g.room]):
+                    chain = itertools.takewhile(lambda n: burnt[n] > 0, path[i + 1:])  # the burning rooms behind this door
+                    if g.hp < min(max((burnt[n] for n in chain), default=0) + 50, 0.95 * g.u16(0x9C4)):
+                        break  # see to that first
                 if node[0] == "door" and self.w.boss(ahead := self.w.rooms[self.w.rom.door(node[1]).dest]):
                     known = (ahead.ptr, *self.arms()) in self.lost  # nothing else helps, so fight it out this time
                     self.outside = None if known else (ahead.ptr, node, g.save(), len(g.inputs))
@@ -1044,6 +1085,10 @@ class Campaign:
                 if self.g.room not in self.seen:
                     self.seen.add(self.g.room)
                     self.save(f"room{self.g.room:04X}")
+                    burning = len(self.w.burning)
+                    self.w.feel_heat()
+                    if len(self.w.burning) > burning:
+                        break  # the first room of this kind: that may change the plan
                 if fights and len(path) >= 5 and len(path) - 1 - i == 3 and self.prepared < 3:
                     self.deep = fights[0].ptr
                     break  # think again: what the way here cost may be found again before the fight
@@ -1077,7 +1122,10 @@ def main():
         c.home, c.start = g.room, (g.y >> 4, g.x >> 4)
     learned = (a.start or "").replace(".npz", ".learned")
     if os.path.exists(learned):
-        c.w.penalty, c.hopeless, c.w.opened = (*ast.literal_eval(open(learned).read()), {})[:3]
+        known = ast.literal_eval(open(learned).read())
+        c.w.penalty, c.hopeless, c.w.opened = (*known, {})[:3]
+        if len(known) > 3:
+            c.w.burning, c.w.burn_rate = {tuple(k) for k in known[3][0]}, known[3][1]
     c.run(a.time)
     c.save("end")
 
