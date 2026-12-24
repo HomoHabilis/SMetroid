@@ -110,6 +110,8 @@ class World:
                     down = room.w * 16 * (1 if p.id == 0xC82A else -1)
                     for j in (i + k * down for k in range(1, 5)):
                         ty[2 * j + 1], bt[j] = 0xC0, 0x10
+                elif p.id == 0xB703 and i < n and p.x < room.w * 16:  # moves the screen on: always turns into air
+                    ty[2 * i + 1], bt[i] = 0x30, 0x46
                 elif p.id in (0xC836, 0xC83A):  # what opens it, on its left or right
                     j = i + (1 if p.arg & 2 else -1)
                     ty[2 * j + 1], bt[j] = 0xC0, 0x46 + p.arg // 2
@@ -530,18 +532,23 @@ class World:
         start = self.here(room0)
         best, secrets = {("at",): (0, None)}, self.secrets()
         pq = [(0, ("at",))]
-        most = self.breath or g.u16(0x9C4)  # health to live on
-        self.burnt = burnt = {("at",): max(0, most - g.hp) if self.hot(room0) else 0}  # by the heat since the last cool room
+        most = (self.breath or g.u16(0x9C4)) + g.u16(0x9D6)  # health to live on
+        self.burnt = burnt = {("at",): max(0, most - g.hp - g.u16(0x9D6)) if self.hot(room0) else 0}  # by the heat since the last cool room
         by_room = {}
         for it in self.items.values():
             by_room.setdefault(it["room"], []).append(it)
         dry = g.u16(0x9CC) and not g.u16(0x9CA) or g.u16(0x9D0) and not g.u16(0x9CE) or g.u16(0x9C8) >= 5 > g.u16(0x9C6)
         while pq:
             c, node = heapq.heappop(pq)
-            if c > best[node][0] or node[0] in ("item", "station", "boss", "secret") or c > max_cost:
+            if c > best[node][0] or node[0] in ("item", "boss", "secret") or c > max_cost:
                 continue
+            if node[0] == "station" and not (self.hot(self.rooms[node[1]]) and self.stations[node[1:]] in ("fog", "energy")):
+                continue  # but in burning rooms they are stages on the way
             if node[0] == "at":
                 room, src, live = room0, start, True
+            elif node[0] == "station":
+                room, live = self.rooms[node[1]], False
+                src = [(node[3] + dy) * room.w * 16 + node[2] + dx for dy in (0, 1) for dx in (-1, 0, 1)]
             else:
                 d = self.rom.door(node[1])
                 room, src, live = self.rooms[d.dest], self.entry_tiles(d), False
@@ -551,7 +558,7 @@ class World:
 
             hot, wet, w = self.hot(room), self.water(room), room.w * 16
             plain = self.flood(room, src, live, strict, now=unlocked, without=0x2000) if hot and g.items & 0x2000 else None
-            burns = self.lava(room, None if live else node[1])
+            burns = self.lava(room, node[1] if node[0] == "door" else None)
 
             def push(n, tiles, extra):  # uses dist as it is at the time of the call
                 if not len(tiles):
@@ -559,9 +566,10 @@ class World:
                 v = int(dist[tiles].min())
                 if v >= 59000:
                     return
-                loss = burnt[node] + v * 7 * self.burn_rate if hot else 0  # about 7 frames for each tile
+                # about 5.5 frames for each tile, as measured in Ascent
+                loss = (burnt[node] if node[0] != "station" else 0) + v * 5.5 * self.burn_rate if hot else 0
                 if plain is not None and plain[tiles].min() > v:  # the run-up and the shinespark take health too
-                    loss += 100
+                    loss += 60
                 if hot and loss > 0.97 * most:
                     return
                 v += v * self.HEAT * hot

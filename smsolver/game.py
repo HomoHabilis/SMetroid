@@ -69,15 +69,19 @@ class Game(Emu):
 
     def try_air(self, kinds):
         """Find out what kinds of special air (blocks of type 2, by their second byte) do to Samus, by putting
-        them around her in a copy of the present. False if there is no room for that here."""
+        them around her in a copy of the present. False if that is not possible now."""
         start, n = self.save(), len(self.inputs)
         self.step(0x80, 12)
-        w, h, x, y = self.u16(0x7A5), self.u16(0x7A7), self.x >> 4, self.y >> 4
+        w, h = self.u16(0x7A5), self.u16(0x7A7)
+        x, y = min(max(self.x >> 4, 7), w - 8), min(max(self.y >> 4, 4), h - 5)  # away from the edges of the room
+        for a, v in (0xAF6, x), (0xB10, x), (0xAFA, y), (0xB14, y):
+            self.ram[a:a + 2] = (v * 16 + 8 & 255, v * 16 + 8 >> 8)
         at = [v * w + u for v in range(y - 3, y + 4) for u in range(x - 6, x + 7) if 0 <= u < w and 0 <= v < h]
-        at = [i for i in at if self.ram[0x10003 + 2 * i] >> 4 == 0]
+        for i in at:  # nothing in the way, whatever the room looks like
+            self.ram[0x10003 + 2 * i] &= 15
         self.ram[0x9C2:0x9C4] = (max(1, self.u16(0x9C4) - 60) & 255, max(1, self.u16(0x9C4) - 60) >> 8)  # room for more health
         air = self.save()
-        ok = len(at) >= 78 and self.gs == 8 and not self.ram[0x10003 + 2 * (y * w + x)] >> 4
+        ok = len(at) >= 78 and self.gs == 8
 
         def feel(kind):
             self.load(air)
@@ -92,13 +96,13 @@ class Game(Emu):
             return self.hp - hp if self.hp < 0x8000 else -hp, self.x - x0, self.y - y0, y1 - y0
 
         if ok:
-            _, fx, fy, fall = feel(None)
+            loss, fx, fy, fall = feel(None)
             table = np.zeros(256, np.uint8)
             for k in kinds:
                 hp, dx, dy, soon = feel(k)
-                dx, dy = dx - fx, dy - fy
-                table[k] = self.AIR.index("kills" if hp < -90 else "hurts" if hp < -30 else "right" if dx > 50 else "left" if dx < -20 else
-                                          "up" if dy < -30 else "down" if soon - fall > 12 else "hurts" if hp < 0 else "heals" if hp > 0 else "harmless")
+                dx, dy, worse = dx - fx, dy - fy, hp - loss
+                table[k] = self.AIR.index("kills" if hp < -90 else "hurts" if worse < -30 else "right" if dx > 50 else "left" if dx < -20 else
+                                          "up" if dy < -30 else "down" if soon - fall > 12 else "hurts" if worse < 0 else "heals" if hp > 0 else "harmless")
             self.air = {k: self.AIR[table[k]] for k in kinds}
             self.lib.set_air(table.ctypes.data)
         self.load(start)
