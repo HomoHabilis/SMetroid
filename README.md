@@ -66,5 +66,9 @@ the solver, so seed 1 is no longer an unseen game. Another seed is the fairer te
 With seed 2, new to the solver, the first attempt got as far as Mother Brain's second form in 2 h 16 and hung there: the solver took
 the pause in which the reserve tanks fill Samus up for a dead end. With that corrected it went on from its last save to the ending.
 
+With seed 3, also new to the solver (118 rooms changed, 53 items moved), the first attempt went from power-on to the ending without
+help and without any change to the solver: 1 h 32 of computing on 4 cores, a playthrough of 3 h 23, confirmed by a replay on the unmodified core. So of two unseen altered games,
+one was beaten at the first attempt and one needed a correction near the end.
+
 When a run has gained nothing for 25 minutes (`--patience`), the solver goes back to an earlier save, further each time, and leaves
 what it took last for later.
