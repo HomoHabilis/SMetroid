@@ -172,10 +172,11 @@ class Campaign:
         self.barren[g.room] = 0 if worth else self.barren.get(g.room, 0) + 1
         return worth
 
-    def stock(self, want, limit=240, enough=None, reach=1500):
+    def stock(self, want, limit=240, enough=None, reach=1500, done=None):
         """Collect health and ammunition: here, at stations and in rooms with good drops. True if complete.
 
-        enough: what will do if nothing is close by. reach: how far to go for it."""
+        enough: what will do if nothing is close by. reach: how far to go for it.
+        done: whether part of it is as good as all."""
         g, w, t = self.g, self.w, time.time()
         if self.stocking:
             return False
@@ -187,7 +188,7 @@ class Campaign:
             for _ in range(30):
                 if self.g.won:
                     return True
-                if not any(self.lacking(want)):
+                if not any(self.lacking(want)) or done and done():
                     self.save("stocked")
                     return True
                 if time.time() - t > limit:
@@ -683,7 +684,7 @@ class Campaign:
             return False
         elif plm and not w.grey(plm):
             if lock == 500:
-                if self.stock((0,) + w.key_cost(plm)):
+                if self.stock((0,) + w.key_cost(plm), done=lambda: any(0 < k <= g.u16(a) for k, a in zip(w.key_cost(plm), self.AMOUNTS[1:]))):
                     return False  # plan again from here
                 w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
                 return False
