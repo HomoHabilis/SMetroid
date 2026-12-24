@@ -36,7 +36,7 @@ enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STA
 enum Act { AC_RUN, AC_JUMP, AC_SHOOT, AC_AIM, AC_WALLJUMP, AC_MORPH, AC_UNMORPH, AC_BOMB, AC_WEAPON, AC_IDLE,
            AC_ELEVATOR, AC_GRAPPLE, AC_LONGRUN, AC_REJUMP, AC_SPARK, AC_FIGHT, AC_N };
 const int MAXSEG = 24;
-const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa, CLIMB = 0xfff9, LEAP = 0xfff8, CHARGE = 0xfff7;  // plans that are worked out while playing
+const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa, CLIMB = 0xfff9, LEAP = 0xfff8, CHARGE = 0xfff7, STARE = 0xfff6;  // plans that are worked out while playing
 }  // namespace
 
 extern "C" struct Params {
@@ -729,7 +729,7 @@ struct Plan {
   Seg s[MAXSEG];
   int n = 0;
   void add(int btn, int len) {
-    if (len > 0 && n && s[n - 1].btn == btn && btn < CHARGE) s[n - 1].n += len;
+    if (len > 0 && n && s[n - 1].btn == btn && btn < STARE) s[n - 1].n += len;
     else if (len > 0 && n < MAXSEG) s[n++] = {(uint16_t)btn, (uint16_t)len};
   }
 };
@@ -1019,10 +1019,29 @@ bool plugged(int &dx, int &dy) {
   return false;
 }
 
+// The eye in the door that bars the way, if a missile from where Samus stands can hit it once it opens:
+// offset from her and the direction to aim in; jump: only from a jump. Such an eye stays shut if she is too close.
+bool eye_in_sight(int &dx, int &aim, bool &jump) {
+  int i = P.lock_arg >= 0 && !u16(0xb36) && !balled_up() ? lock_plm() : -1;
+  if (i < 0 || !eye_door(u16(0x1c37 + 2 * i)) || !u16(0x9c6)) return false;
+  int b = u16(0x1c87 + 2 * i) / 2, w = std::max(1, u16(0x7a5));
+  dx = b % w * 16 + 8 - s16(0xaf6);
+  int dy = b / w * 16 + 16 - s16(0xafa), side = abs(dx);
+  if (side < 24 || side > 104 || abs(dy) > 70) return false;
+  aim = abs(dy) < 14 ? 0 : dy < 0 ? R : L;
+  jump = aim && abs(side - 8 - abs(dy)) > 26;
+  return !jump || dy < 0;
+}
+bool eye_open() {
+  int i = lock_plm();
+  return i >= 0 && W[0x10002 + u16(0x1c87 + 2 * i) + 1] >> 4 == 0xc;
+}
+
 void make_plan(Plan &p) {
   int cc = u16(0xcd0), ex, ey, mt = u8(0xa1f);
   bool can = (u16(0x9a6) & 0x1000) && u16(0x9d2) == 0 && mt != 4 && mt != 8 && mt != 0x11;
-  bool foe = can && near_enemy(ex, ey);
+  bool foe = can && near_enemy(ex, ey), leap_up;
+  if (P.lock_arg >= 0 && rng.chance(0.3f) && eye_in_sight(ex, ey, leap_up)) { p.add(STARE, 1); return; }
   if (P.fight && (P.weapon_mask & 16) && held() && rng.chance(0.7f)) { p.add(SWING, 1); return; }
   if ((P.weapon_mask & 16) && !balled_up() && (hanging() || can_grapple(-1) || can_grapple(0) || can_grapple(1)) && rng.chance(hanging() ? 0.7f : 0.4f)) {
     p.add(SWING, 1);
@@ -1252,6 +1271,37 @@ Status snipe(Plan &done) {
   if (hold) play(aim, 3, never);
   else play(aim | X, 3, never), play(aim, 5, never);
   play(hold, rng.range(5, 25), never);
+  return r;
+}
+
+// Wait with a missile ready for the eye of a door to open, and hit it each time it does.
+Status stare(Plan &done) {
+  Status r = RUNNING;
+  auto play = [&](int btn, int most, auto until) {
+    int k = 0;
+    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    done.add(btn, k);
+  };
+  auto never = [] { return false; };
+  int dx, aim;
+  bool jump;
+  while (u16(0x9d2) != 1 && done.n + 4 < MAXSEG && r == RUNNING) play(SEL, 2, never), play(0, 2, never);
+  for (int k = 0; k < 6 && done.n + 10 < MAXSEG && r == RUNNING && lock_plm() >= 0; k++) {
+    if (!eye_in_sight(dx, aim, jump)) break;
+    int d = dx < 0 ? LT : RT;
+    if ((dx < 0) != (u8(0xa1e) == 4)) play(d, 3, never);
+    play(jump ? 0 : aim, 260, [] { return eye_open(); });
+    if (!eye_open()) break;
+    if (jump) {
+      int i = lock_plm(), top = u16(0x1c87 + 2 * i) / 2 / std::max(1, u16(0x7a5)) * 16;
+      play(A, 40, [&] { return s16(0xafa) - 6 < top + rng.range(20, 30); });
+      play(A | X, 2, never);
+      play(0, 60, [] { return !u16(0xb36) && !u16(0xb2e); });
+    } else {
+      play(aim | X, 3, never);
+    }
+    play(jump ? 0 : aim, 50, [] { return !eye_open(); });
+  }
   return r;
 }
 
@@ -1579,8 +1629,8 @@ void worker(int idx, double t0) {
           if ((r = status()) != RUNNING) break;
         }
       }
-      if (p.n && p.s[0].btn >= CHARGE && p.s[0].btn != SWITCH) {
-        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : p.s[0].btn == CLIMB ? climb(done) : p.s[0].btn == LEAP ? leap(done) : p.s[0].btn == CHARGE ? charge(done) : fly(done);
+      if (p.n && p.s[0].btn >= STARE && p.s[0].btn != SWITCH) {
+        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : p.s[0].btn == CLIMB ? climb(done) : p.s[0].btn == LEAP ? leap(done) : p.s[0].btn == CHARGE ? charge(done) : p.s[0].btn == STARE ? stare(done) : fly(done);
         p.n = 0;
         for (int i = 0; i < done.n; i++) frames += done.s[i].n, ran += done.s[i].n;
       }

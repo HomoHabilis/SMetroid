@@ -847,8 +847,12 @@ class Campaign:
         if g.items & 0x4200 == 0x4000 and len(g.swings(w.exit_tiles(room, idx))) > 2:  # a gap to cross with the grapple beam, not yet in flight
             brief = lambda: g.goto_door(node[1], seconds=seconds / 2, tries=1, **kw)
             ways = [brief, lambda: g.goto_door(node[1], by=g.by_swings, seconds=1.5 * seconds, **kw), *ways]
+        first = ways[0]
         if not room.doors[idx].elevator and len(g.ledges(w.exit_tiles(room, idx)) or ()) > 1:
             ways.append(lambda: g.goto_door(node[1], by=g.by_ledges, seconds=seconds / 2, **kw))
+            if ways[0] is walk and not fails:  # a short try of both before a long one of either
+                ways[:1] = [lambda: g.goto_door(node[1], seconds=seconds / 2, tries=1, **kw),
+                            lambda: g.goto_door(node[1], by=g.by_ledges, seconds=seconds / 2, most=1, **kw), walk]
         start, n = g.save(), len(g.inputs)
         r = None
         for way in ways:
@@ -858,7 +862,7 @@ class Campaign:
                 r = q
             if r.found:
                 break
-            if way is ways[0] and node not in self.endured and not w.hot(room):  # quicker to rule out than the other ways
+            if way is first and node not in self.endured and not w.hot(room):  # quicker to rule out than the other ways
                 self.endured.add(node)
                 if self.endure(node, w.exit_tiles(room, idx) % (room.w * 16) * 16, kw):
                     return True

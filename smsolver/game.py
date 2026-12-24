@@ -261,7 +261,7 @@ class Game(Emu):
                 del self.inputs[n:]
         return r
 
-    def by_ledges(self, goal, *a, seconds=20, **kw):
+    def by_ledges(self, goal, *a, seconds=20, most=3, **kw):
         """Like attempts(), but go from ledge to ledge the way a person would, one leap at a time."""
         start, n, w = self.save(), len(self.inputs), self.u16(0x7A5)
         tries, step = 0, 0
@@ -271,11 +271,11 @@ class Game(Emu):
             if not way:
                 break
             x, y, lead = way[0]
-            r = self.attempts("region", 1, rect=(16 * x - 16, 16 * y - 40, 16 * x + 32, 16 * y + 8), targets=[y * w + x], seconds=seconds, tries=3, way=lead,
+            r = self.attempts("region", 1, rect=(16 * x - 16, 16 * y - 40, 16 * x + 32, 16 * y + 8), targets=[y * w + x], seconds=seconds, tries=most, way=lead,
                               **{k: v for k, v in kw.items() if k in ("weapons", "w_ammo")})
             if self.verbose:
                 print("      ledge", (x, y), "of", [v[:2] for v in way], describe(r), flush=True)
-            if not r.found and abs(16 * x - self.x) > 100:  # too wide: take a run from the far end of this ledge
+            if not r.found and most > 1 and abs(16 * x - self.x) > 100:  # too wide: take a run from the far end of this ledge
                 r = self.leap(x, y, "region", 1, rect=(16 * x - 16, 16 * y - 40, 16 * x + 32, 16 * y + 8), targets=[y * w + x], seconds=seconds)
             if not r.found:
                 self.load(start)
@@ -283,7 +283,7 @@ class Game(Emu):
                 return r
             step += 1
         if step:
-            r = self.attempts(goal, *a, seconds=seconds, tries=3, **kw)
+            r = self.attempts(goal, *a, seconds=seconds, tries=most, **kw)
             if not r.found:
                 self.load(start)
                 del self.inputs[n:]
