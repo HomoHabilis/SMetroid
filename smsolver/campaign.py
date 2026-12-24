@@ -35,6 +35,8 @@ class Campaign:
         self.stands = 0
         self.barren = {}  # rooms where hunting for drops gave nothing: how often in a row
         self.brave = False
+        self.outside = None  # (room of a boss, door that leads there, state of the game before it, its input count)
+        self.lost = set()  # (room of a boss, gear) of the fights given up
         self.home = None  # the room where the game began
 
     def say(self, *a):
@@ -293,10 +295,11 @@ class Campaign:
         g = self.g
         return any(g.u16(0xF78 + 64 * k) and g.u16(0xF8C + 64 * k) >= 700 for k in range(8))
 
-    def fight(self, bit, slot, limit=400, guard=False):
+    def fight(self, bit, slot, limit=400, guard=False, retreat=False):
         """Wear a boss down in stages. Each one keeps the cheapest of several ways to hurt it; a stage
         that finds none rewinds the fight by one stage, then two, and so on. Gives up after limit seconds
-        without progress. guard: something that stands still and may be replaced by the next one once dead."""
+        without progress. retreat: also when it costs Samus much more of her health than the boss of its own.
+        guard: something that stands still and may be replaced by the next one once dead."""
         g, t = self.g, time.time()
         at = 0xF8C + 64 * slot
         x = g.s16(at - 0x12)
@@ -307,17 +310,23 @@ class Campaign:
         if guard:
             self.approach(slot)
         total = 480 if push else left()
-        trail, fails, weak, lowest = [(g.save(), len(g.inputs))], 0, (0, 0, 0), left()
+        hp0 = g.hp
+        trail, fails, weak, lowest, slow = [(g.save(), len(g.inputs))], 0, (0, 0, 0), left(), False
         while left() and not g.boss_bits(bit >> 8) & bit & 0xFF:
-            if time.time() - t > limit:
+            losing = retreat and hp0 and g.hp / hp0 < left() / total - 0.3
+            if time.time() - t > limit or losing:
                 g.load(trail[0][0])
                 del g.inputs[trail[0][1]:]
                 return False
             hp = left()
             scarce = not push and hp / 100 > 0.4 * (g.u16(0x9C6) + 3 * g.u16(0x9CA))  # every missile counts
+            bite = total // (12 + 12 * fails)
+            slow = slow or scarce and fails > 0
+            if slow and not push:  # hit by hit: the beam takes time, and the boss may be in reach only now and then
+                bite = min(bite, 90)
             r = g.run_search("boss", bit, fight=1, seconds=20 + 5 * fails, solutions=12, extra=4, hurt_seconds=6,
-                             stage=max(0, hp - max(1, total // (12 + 12 * fails))), w_boss=80 / max(total, 1), weapons=self.weapons(True), enemy_slot=slot, push=push,
-                             w_frame=-0.01, w_ammo=60.0 if scarce else 20.0, w_damage=40.0, weak=weak, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
+                             stage=max(0, hp - max(1, bite)), w_boss=80 / max(total, 1), weapons=self.weapons(True), enemy_slot=slot, push=push,
+                             w_frame=-0.01, w_ammo=60.0 if scarce and not fails else 20.0, w_damage=40.0, weak=weak, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
             self.say(f"  BOSS in {g.room:04X} hp {hp} -> {left()}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)} sup={g.u16(0x9CA)}")
             if r.found:
                 seen = g.weak_spot(*trail[-1], slot)
@@ -474,8 +483,19 @@ class Campaign:
             g.play(0, 10)
         self.prepared = 0
         self.save(f"before{room.ptr:04X}")
-        if not self.fight(bit, slot):
+        way_back = self.outside if self.outside and self.outside[0] == room.ptr else None
+        if not self.fight(bit, slot, limit=150 if way_back else 400, retreat=bool(way_back)):
             self.hopeless[node] = self.hopeless.get(node, 0) + 5000
+            if way_back:  # too strong for now: back to before its door, and look for something that helps first
+                _, door, state, n = way_back
+                g.load(state)
+                del g.inputs[n:]
+                self.hopeless[node] += 8000  # forgotten once she has found new equipment
+                self.w.penalty[g.room, None, door] = self.w.penalty.get((g.room, None, door), 0) + 5000
+                self.outside = None
+                self.lost.add((room.ptr, *self.gear()))
+                self.say(f"  {room.ptr:04X} is too strong for now, back to {g.room:04X}", g.info())
+                self.save("retreat")
             return False
         self.outlast(bit, room.w * 256)
         g.settle()
@@ -812,6 +832,9 @@ class Campaign:
                     came = ("at",)
                     continue
             for i, node in enumerate(path):
+                if node[0] == "door" and self.w.boss(ahead := self.w.rooms[self.w.rom.door(node[1]).dest]):
+                    known = (ahead.ptr, *self.gear()) in self.lost  # nothing else helps, so fight it out this time
+                    self.outside = None if known else (ahead.ptr, node, g.save(), len(g.inputs))
                 ok = self.guarded(steps[node[0]], node, came if i == 0 else path[i - 1], seconds)
                 if not ok:
                     came, self.brave = ("at",), False
