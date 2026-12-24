@@ -55,6 +55,10 @@ as the key, but keep them out of the repository all the same.
 ## Altered rooms
 
 `python3 -m alter.build ORIGINAL.sfc ALTERED.sfc --seed 1` makes a version of the game with changed terrain in about
-120 rooms and about 50 items in other places. The seed decides what changes, so nothing the solver was tuned on helps it there.
+120 rooms and about 50 items in other places. The seed decides what changes.
 Then run the solver with `SM_ROM=ALTERED.sfc`. `python3 -m alter.compare RUN_DIR LOG ALTERED.sfc` measures the same crossings with
 the same Samus in either game. The altered ROM contains the original: keep it out of git.
+
+Result so far: with seed 1 the solver went from power-on to the ending without help on the fifth attempt (1 h 40 of computing
+on 4 cores, a playthrough of 3 h 11, confirmed by a replay on the unmodified core). The four attempts before it got stuck, and the general faults they showed were corrected in
+the solver, so seed 1 is no longer an unseen game. Another seed is the fairer test.
