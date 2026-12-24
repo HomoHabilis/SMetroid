@@ -426,6 +426,10 @@ class Game(Emu):
         return "\n".join("".join(r) for r in rows)
 
     # -- waiting -----------------------------------------------------------------------------
+    def alive(self):
+        """The game goes on, or stands still for a moment while the reserve tanks fill Samus up."""
+        return self.gs in (8, 0x1B)
+
     def in_control(self):
         """True if the game runs normally and Samus reacts to left/right."""
         if self.gs != 8 or self.u16(0x797):
@@ -567,7 +571,7 @@ class Game(Emu):
                 shut = self.shutters(r.best_x, r.best_y)
                 if shut and key[1]:
                     self.shut[key] = shut
-            if kept and r.start_h > kept[0] + 15:  # that part only looked good, its speed is gone
+            if kept and (r.start_h > kept[0] + 15 or r.nodes < 3):  # that part only looked good: her speed is gone, or she is about to die
                 self.load(kept[1])
                 del self.inputs[kept[2]:]
                 kept, i = None, i + 1

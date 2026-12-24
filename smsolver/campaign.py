@@ -39,6 +39,10 @@ class Campaign:
         self.outside = None  # (room of a boss, door that leads there, state of the game before it, its input count)
         self.lost = set()  # (room of a boss, gear) of the fights given up
         self.home = None  # the room where the game began
+        self.patience = 1500  # seconds without any progress before going back to an earlier save
+        self.path = []  # (checkpoint, progress when it was made) of the saves that lead here
+        self.mark = None, time.time()  # the present progress and when it was reached
+        self.backs = {}  # progress: how often she has gone back from there
 
     def say(self, *a):
         self.log(f"[{time.time() - self.t0:6.0f}s]", *a, flush=True)
@@ -55,6 +59,44 @@ class Campaign:
         self.g.checkpoint(path + ".npz")
         with open(path + ".learned", "w") as f:  # what failed or hurt so far
             f.write(repr((self.w.penalty, self.hopeless, self.w.opened)))
+        self.path.append((path, self.progress()))
+
+    def progress(self):
+        """What can only ever grow: events, dead bosses and items taken."""
+        return bytes(self.g.u8(a) for a in [*range(0xD820, 0xD830), *range(0xD870, 0xD884)])
+
+    def stuck(self):
+        """True if nothing has been gained for a long time."""
+        p = self.progress()
+        if p != self.mark[0]:
+            self.mark = p, time.time()
+        return time.time() - self.mark[1] > self.patience
+
+    def go_back(self):
+        """Return to the save before the last thing gained, further back each time, and do something else first:
+        what she took or how she came here may have shut her in. False if there is nothing to go back to."""
+        g, now = self.g, self.progress()
+        steps = [i for i in range(1, len(self.path)) if self.path[i][1] != self.path[i - 1][1]]
+        if self.path and self.path[-1][1] != now:
+            steps.append(len(self.path))
+        if not steps:
+            return False
+        k = self.backs[now] = self.backs.get(now, 0) + 1
+        i = steps[max(0, len(steps) - 2 ** (k - 1))] - 1
+        file, then = self.path[i]
+        taken = [j for j in self.w.items if g.has_item(j)]
+        g.restore(file + ".npz")
+        with open(file + ".learned") as f:
+            self.w.opened = ast.literal_eval(f.read())[2]
+        for j in taken:
+            if not g.has_item(j):  # leave these for later
+                self.hopeless[j] = self.hopeless.get(j, 0) + 2000
+        self.say(f"no progress: back to {os.path.basename(file)}", g.info())
+        del self.path[i + 1:]
+        self.mark = then, time.time()
+        self.prepared = self.stands = self.last = 0
+        self.refills, self.barren, self.far_stock, self.outside, self.brave, self.deep = {}, {}, None, None, False, None
+        return True
 
     def item_value(self, it):
         g, k = self.g, it["kind"]
@@ -246,7 +288,7 @@ class Campaign:
             ok = step(node, prev, seconds)
             if g.won or ok and self.scenes > scenes:  # a scene costs what it costs
                 return True
-            dead = g.hp == 0 or g.gs not in (8, 0xC)
+            dead = g.hp == 0 or not g.alive() and g.gs != 0xC
             if not dead and (not ok or g.hp > 0.25 * g.u16(0x9C4) or g.hp > 0.6 * hp0):
                 return ok
             if ok and not dead and node[0] == "boss" and g.hp > 60:
@@ -451,7 +493,7 @@ class Campaign:
         start, n = g.save(), len(g.inputs)
         back = lambda: g.u16(0xF8C + 64 * slot) >= 1000 and g.u8(0xA1F) != 0x1B  # not held by a scene
         for _ in range(900):
-            if back() or not 0 < g.hp < 2000 or g.gs != 8:
+            if back() or not 0 < g.hp < 2000 or not g.alive():
                 break
             g.play(0, 10)
             if g.countdown:  # that was the last one
@@ -481,7 +523,7 @@ class Campaign:
                     g.play(0 if there else way, 5)
                     if g.boss_bits(bit >> 8) & bit & 0xFF:
                         return True
-                    if g.gs not in (8, 0xC) or g.hp < hp - 5:
+                    if not g.alive() and g.gs != 0xC or g.hp < hp - 5:
                         break
                 hurt, x = g.hp < hp - 5, g.x
                 g.load(s)
@@ -573,7 +615,7 @@ class Campaign:
             now = look()
             quiet, last = 0 if (now != last).any() else quiet + 1, now
             changed = ((first != 0) & (now == 0)).any() and g.hp
-            if g.gs != 8 or (changed and quiet >= 5):
+            if not g.alive() or (changed and quiet >= 5):
                 break
         self.say(f"  waited in {g.room:04X}:", "it changed" if changed else "nothing happened", g.info())
         if changed:
@@ -590,7 +632,7 @@ class Campaign:
         g.goto_door(node[1], by=g.run_search, seconds=5, partial=True, **kw)
         way, hp = 0x200 if xs.min() < g.x else 0x100, g.hp
         for _ in range(limit):
-            if g.gs == 8 and g.room == room and 0 < g.hp < 2000:
+            if g.alive() and g.room == room and 0 < g.hp < 2000:
                 g.play(way, 50)
         if g.gs == 8 and g.room == room and 0 < g.hp < 2000:
             r = g.goto_door(node[1], seconds=10, tries=2, **dict(kw, w_hurt=0.1))
@@ -832,6 +874,8 @@ class Campaign:
         came, g = ("at",), self.g
         self.wear_plasma()
         while time.time() - self.t0 < until and not g.won:
+            if self.stuck() and self.go_back():
+                came = ("at",)
             if self.w.boss(self.w.rooms[g.room]) and self.boss_awake():
                 self.step_boss(("boss", g.room), None, seconds)
             if self.last_stand():
@@ -862,7 +906,10 @@ class Campaign:
                 continue
             if not c:
                 self.say("nothing reachable", g.info())
-                return
+                if not self.go_back():
+                    return
+                came = ("at",)
+                continue
             path = self.w.path(best, c[1])
             goal = self.w.items[c[1][1]] if c[1][0] == "item" else c[1]
             self.say(f"goal {goal} score {c[0]} steps {len(path)}")
@@ -923,6 +970,7 @@ def main():
     ap.add_argument("--out", default="data/run")
     ap.add_argument("--time", type=float, default=100)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--patience", type=float, default=1500, help="seconds without progress before going back to an earlier save")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     g = Game()
@@ -932,6 +980,7 @@ def main():
     else:
         g.boot()
     c = Campaign(g, a.out)
+    c.patience = a.patience
     if not a.start:
         c.home, c.start = g.room, (g.y >> 4, g.x >> 4)
     learned = (a.start or "").replace(".npz", ".learned")

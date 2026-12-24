@@ -62,3 +62,9 @@ the same Samus in either game. The altered ROM contains the original: keep it ou
 Result so far: with seed 1 the solver went from power-on to the ending without help on the fifth attempt (1 h 40 of computing
 on 4 cores, a playthrough of 3 h 11, confirmed by a replay on the unmodified core). The four attempts before it got stuck, and the general faults they showed were corrected in
 the solver, so seed 1 is no longer an unseen game. Another seed is the fairer test.
+
+With seed 2, new to the solver, the first attempt got as far as Mother Brain's second form in 2 h 16 and hung there: the solver took
+the pause in which the reserve tanks fill Samus up for a dead end. With that corrected it went on from its last save to the ending.
+
+When a run has gained nothing for 25 minutes (`--patience`), the solver goes back to an earlier save, further each time, and leaves
+what it took last for later.
