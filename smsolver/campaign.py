@@ -7,7 +7,7 @@ import time
 
 import numpy as np
 
-from .emu import A, DOWN, LEFT, RIGHT
+from .emu import A, DOWN, LEFT, R, RIGHT, START
 from .game import Game, describe
 from .world import World
 
@@ -762,6 +762,33 @@ class Campaign:
                 w.penalty[k] = max(w.penalty.get(k, 0), 5 * (hp - g.hp))
         return bool(r.found)
 
+    def wear_plasma(self):
+        """Taking the Spazer turns the stronger Plasma Beam off: turn it on again in the equipment menu."""
+        g, press = self.g, lambda b: (self.g.play(b, 8), self.g.play(0, 16))
+        if not g.u16(0x9A8) & 8 or g.u16(0x9A6) & 8 or g.gs != 8:
+            return
+        start, n = g.save(), len(g.inputs)
+        press(START)
+        for _ in range(30):  # the map comes up
+            g.play(0, 5)
+        press(R)  # over to the equipment
+        g.play(0, 90)
+        for _ in range(12):
+            if g.u16(0x755) == 0x401:  # fifth line of the beams
+                press(A)
+                break
+            press(DOWN)
+        press(START)
+        for _ in range(60):
+            if g.gs == 8:
+                break
+            g.play(0, 5)
+        done = g.gs == 8 and g.u16(0x9A6) & 8
+        self.say("  Plasma Beam", "turned on again" if done else "could not be turned on")
+        if not done:
+            g.load(start)
+            del g.inputs[n:]
+
     def step_item(self, node, prev, seconds):
         g, w = self.g, self.w
         it, room = w.items[node[1]], w.rooms[g.room]
@@ -781,6 +808,7 @@ class Campaign:
         self.say(f"  ITEM {it['kind']} #{it['id']} in {room.ptr:04X}", describe(r))
         if r.found:
             g.settle()
+            self.wear_plasma()
             self.say("   ", g.info())
             if self.gear() != gear or not all(had):  # new abilities, new chances
                 self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000}
@@ -797,6 +825,7 @@ class Campaign:
 
     def run(self, until, seconds=30):
         came, g = ("at",), self.g
+        self.wear_plasma()
         while time.time() - self.t0 < until and not g.won:
             if self.w.boss(self.w.rooms[g.room]) and self.boss_awake():
                 self.step_boss(("boss", g.room), None, seconds)
