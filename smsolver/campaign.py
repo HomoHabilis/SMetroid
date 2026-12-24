@@ -401,9 +401,10 @@ class Campaign:
         return fails < 6
 
     def formidable(self):
-        """Slots of enemies in the room as strong as a last boss."""
+        """Slots of enemies in the room as strong as a last boss, if the game itself counts one of them as a boss."""
         g = self.g
-        if g.countdown:
+        kinds = {g.u16(0xF78 + 64 * k) for k in range(8)} - {0}
+        if g.countdown or not any(self.w.rom.u16(0xA0, e + 0x10) for e in kinds):  # the boss number of its kind
             return []
         main = [k for k in range(8) if g.u16(0xF78 + 64 * k) and 3000 <= g.u16(0xF8C + 64 * k) < 30000]
         return main if sum(g.u16(0xF8C + 64 * k) for k in main) >= 10000 else []
