@@ -1368,7 +1368,9 @@ Status stare(Plan &done) {
 }
 
 // Roll over crumbling blocks before they give way: a ball formed while running keeps the speed.
-Status roll(Plan &done) {
+struct Hop { int start = 0, hold = 0, land = -1; };  // take-off and jump, and how far from the low ceiling she came down on the row
+
+Status roll_once(Plan &done, bool &hard, bool &over, Hop &hop) {
   Status r = RUNNING;
   auto play = [&](int btn, int most, auto until) {
     int k = 0;
@@ -1386,15 +1388,47 @@ Status roll(Plan &done) {
     int x = (s16(0xaf6) + side * margin) >> 4, y = s16(0xafa) + u16(0xb00) + 2;
     return !u16(0xb36) && !(block_type((y >> 4) * w + x, w, w * u16(0x7a7)) || block_type(((y >> 4) + 1) * w + x, w, w * u16(0x7a7)));
   };
+  bool up = row * 16 < s16(0xafa) + u16(0xb00) - 8;  // the row is above her floor: a jump onto its first blocks
+  int high = (s16(0xafa) + u16(0xb00)) / 16 - row, hold = rng.range(8, 18);
+  if (up && high > 5) return r;
+  if (up && hop.land >= 0 && rng.chance(0.8f)) start = hop.start + rng.range(-8, 8), hold = std::max(4, hop.hold + rng.range(-1, 1));
+  else if (up) start = rng.range(60, 200);
+  hard = up;
   auto ready = [&] { return left() < start && !u16(0xb36) && u16(0xb42) * 4 + (u16(0xb44) >> 14) + u16(0xb46) * 4 >= 10; };
   for (int k = 0; k < 3 && r == RUNNING && !ready() && same <= 6; k++) {
     play(go, 160, [&] { return ready() || edge() || stuck(); });
     if (edge() && !ready()) play(go | A, rng.range(6, 30), never);
   }
   if (!ready()) return r;
+  if (up) {
+    play(go | A, hold, never);
+    play(go, 60, [&] { return !u16(0xb36); });
+    if (abs(s16(0xafa) + u16(0xb00) - row * 16) > 12) return r;  // not on the ledge
+    if (left() > hop.land) hop = {start, hold, left()};
+    play(go, rng.range(0, 4), never);
+  }
   play(DN | B, 1, never), play(B, 1, never), play(DN | B, 1, never);
   same = 0;
-  play(go, 260, [&] { return left() < -32 && s16(0xafa) > row * 16 + 8 || stuck(); });
+  int stop = rng.chance(0.5f) ? -rng.range(48, 260) : -100000;  // the way on may be down through the blocks half-way
+  play(go, 260, [&] { return left() < stop || left() < -32 && s16(0xafa) > row * 16 + 8 || stuck(); });
+  if (left() < stop) play(go ^ (LT | RT) ^ B, 40, [&] { return s16(0xafa) > row * 16 + 8 || u16(0xb42) + u16(0xb46) < 1; }), play(0, 40, [&] { return s16(0xafa) > row * 16 + 24; });
+  over = left() < -64;
+  return r;
+}
+
+// Up onto a high row the take-off has to fit to a few pixels: several goes from the same place.
+Status roll(Plan &done) {
+  static std::vector<uint8_t> from;
+  from.resize(snap);
+  sm_save(from.data());
+  bool hard = false, over = false;
+  Hop hop;  // the best one so far: the more room on the row, the faster the ball
+  Status r = roll_once(done, hard, over, hop);
+  for (int k = 0; k < 24 && hard && !over && r != WON; k++) {
+    sm_load(from.data());
+    done.n = 0;
+    r = roll_once(done, hard, over, hop);
+  }
   return r;
 }
 
