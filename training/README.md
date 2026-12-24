@@ -23,6 +23,9 @@ Needs `pip install numpy torch`. No GPU was used.
 | `together.py` | Stage 2 examples: search that shoots where needed, with the network choosing part of the moves; `SM_HEAVY=1` for heavily altered rooms |
 | `retry.py` | The network tries six times from the same moment; the best attempt becomes an example, the search helps where all fail |
 | `altval.py`, `levels.py`, `effort.py` | Tests: heavily altered validation rooms; easy, medium and hard crossings; tries and play needed against the search |
+| `screen2.py`, `split3.py`, `stage3.py` | Stage 3: crossings of a second winning run, practice weighted by what each crossing costs the search. `SM_TASKS=tasks3.pkl` |
+| `tools.py`, `stage4.py`, `courseval.py` | Stage 4: crossings that select a weapon, practice rooms with grapple gaps and weapon blocks. `SM_TASKS=tasks4.pkl` |
+| `searchval.py`, `fullgame.py` | Search with and without a network: single crossings (`w.npy@0.4` sets the share), and the full solver's own crossings |
 
 Every emulated frame of these scripts, failures included, is added to `frames.bin` in the working folder (`common.frames()` reads the total).
 Full-game runs write theirs to `frames.tsv` in the output folder.
@@ -63,6 +66,32 @@ Paired test on one machine (`fullgame.py`, 342 room crossings of the earlier win
 median time 1.02 s with the network and 1.45 s without, median saved positions 52 and 99, faster in 193 crossings and slower in 120,
 passed 318 and 315. Total time fell by 10% (95% range -2 to 22%), as a few hard crossings take most of it. In the 29 rooms the
 network never trained on, total time did not change clearly (6% more, range from 27% less to 50% more).
+
+## Stages 3 and 4: costly crossings, weapons (2026-12-24)
+
+The network can now select a weapon (217 actions) and sees ammunition, hanging from the grapple, and which blocks and doors need what.
+Older weights are widened when loaded. Costly crossings: the costliest tenth takes 37% of the search.
+
+| | Stage 2 network | Stage 3 (costly crossings) | Stage 4 (plus weapons) |
+| --- | --- | --- | --- |
+| 65 validation crossings, 21 rooms, no rewinding | not run | 82% | 83% |
+| Frames searched against the search alone, network at 70% of the moves (range) | 0.76 (0.58 to 0.95) | 0.97 (0.71 to 1.22) | 0.82 (0.61 to 1.01) |
+| Unseen: 63 crossings, 29 rooms, no rewinding, 20 tries | 88% | not run | 90% |
+| Unseen: 75 crossings of the second run, 32 rooms | 78% | not run | 80% |
+| Unseen, frames searched at 40%: the 63 / the 75 | 0.89 / 0.84 | not run | 0.98 / 0.78 |
+| Unseen, a weapon must be selected (20 crossings), frames searched | 1.22 (0.87 to 1.54) | not run | 1.01 (0.54 to 1.36) |
+
+- More practice on costly crossings brought no measurable gain, and neither did the weapons: where one must be selected the search needs as many frames as without the network.
+- The grapple was not learned. In practice gaps the stage 4 network gets across in 83% of tries (hand-written moves 24%, stage 2 network 61% on fewer gaps), but on the rope in only 1%. Only 97 examples used it.
+- Shares of 40, 70 and 90% save about the same; 20% saves less with the stage 2 network.
+
+Paired test again with the solver at 8d270ee and the stage 4 network at 40% (749 crossings of both winning runs, one worker each, same machine):
+median time 1.22 s with the network and 1.45 s without, median saved positions 56 and 76, passed 724 and 718.
+Total time 8% less (95% range 0 to 16%), saved positions 15% less (8 to 22%). Another test shared the machine for the last 56 crossings; without them 6% (-2 to 13%).
+Most crossings lie in rooms the network trained on. In the validation rooms total time was 26% more (7 to 53% more), in the unseen ones 6% less (13% less to 6% more).
+
+The search alone has meanwhile reached the ending unaided too, in 6,872 s (commit 7c4df69), against 10,291 s for the older search with the stage 2 network.
+So the network is not needed to finish the game; its saving in total time is small.
 
 ## Trial results (European ROM, 63 crossings in 29 unseen rooms)
 
