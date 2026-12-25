@@ -16,7 +16,7 @@ def rain(name, w, h, at, doors, items=(), enemies=(), **more):
 
 
 def ship():
-    r = surface("ship", 4, 2, (8, 2), [("chasm", "left", 1, 3, 0), ("cliffs", "right", 1, 0, 2)], enemies=[("ship", 33, 20.5)])
+    r = surface("ship", 4, 2, (8, 2), [("chasm", "left", 1, 3, 0), ("cliffs", "right", 1, 0, 2)], enemies=[("ship", 33, 19.5)])
     r.air(3, 0, 61, 26)
     r.air(0, 22, 64, 26)
     r.solid(0, 0, 5, 22)                # cliffs on both sides, in steps
@@ -33,6 +33,13 @@ def ship():
     r.decor += [("tree", 10, 26), ("tree2", 52, 26), ("marker", 47.5, 26), ("reeds", 14.5, 26), ("reeds", 57, 26, 1), ("boulder", 18.5, 26), ("small", 60, 26),
                 ("reeds", 19, 13), ("small", 14, 20), ("stump", 53, 16), ("small", 45.5, 26)]
     r.enemies += [("dusk", 14, 18, 0, 2), ("dusk", 51, 13, 90, 3), ("dusk", 48, 21, 40, 2), ("snail", 48, 26)]
+    # the hull, as in the original: Samus stands on it, and gets in from there with down
+    hull = ("12 13 55 00 40 15 53 52", ". 12 13 # # # # # # 53 52 .", "12 13 # # # # # # # # 53 52", "80 80 # # # # # # # # c0 c0", ". . 80 80 80 80 c0 c0 c0 c0 . .")
+    for y, row in enumerate(hull):
+        row = row.split()
+        for x, k in enumerate(row):
+            if k != ".":
+                r.unseen[33 - len(row) // 2 + x, 17 + y] = (R.SOLID, 0) if k == "#" else (R.SLOPE, int(k, 16))
     r.open_doors()
     return r
 
@@ -200,7 +207,7 @@ def shaft():
 
 
 def save():
-    r = rain("save", 1, 1, (18, 5), [("shaft", "right", 0, 0, 2)], still=True, fx="", station=(7, 9))
+    r = rain("save", 1, 1, (18, 5), [("shaft", "right", 0, 0, 2)], still=True, fx="", station=(7, 10))
     r.air(3, 4, 13, 10)
     r.air(13, 6, 16, 10)
     r.slope(3, 4, FLIP | DOWN)

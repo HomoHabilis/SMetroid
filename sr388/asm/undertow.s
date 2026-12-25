@@ -36,6 +36,7 @@ p_y     = state + 18 * NEXT + 2
 q_x     = state + 18 * NEXT + 4  ; where it ends
 q_y     = state + 18 * NEXT + 6
 t_i     = state + 18 * NEXT + 8  ; place in the path of the joint
+sound   = state + 18 * NEXT + 10 ; its health when it last shut its mouth
 m_x     = state + 19 * NEXT      ; where the bow begins, and the straight lower part ends
 m_y     = state + 19 * NEXT + 2
 old_x   = state + 19 * NEXT + 4
@@ -58,7 +59,7 @@ water_v = $197C
 water_t = $1980
 
 LIFE    = 10000                 ; the game must not see its health run out: it is beaten below this
-HALF    = 10550
+HALF    = 10450
 JOINTS  = 12
 FIRST   = 4 * NEXT              ; the first joint, and what comes after the last one
 AFTER   = FIRST + JOINTS * NEXT
@@ -256,6 +257,8 @@ rising: lda count
 ; back to waiting, shorter when it is hurt
 rest:   lda #HOVER
         sta state
+        lda e_health
+        sta sound
         lda #84
         ldy e_health
         cpy #HALF
@@ -363,6 +366,8 @@ look:   lda s_x
 
 spitting:
         jsr look
+        jsr enough
+        bcs :+
         dec count
         bne :+
         jmp rest
@@ -457,10 +462,18 @@ striking:
         noise $0025
 @end:   rts
 
-caught: dec count
+caught: jsr enough
+        bcs :+
+        dec count
         beq :+
         rts
 :       jmp rest
+; carry: it has been hurt so much since it opened its mouth that it shuts it
+enough: lda sound
+        sec
+        sbc e_health
+        cmp #350
+        rts
 
 ; down, and then the water comes up
 diving: dec count
@@ -1276,6 +1289,10 @@ draw_all:
         adc e_tiles
         sta $1A
         jsr head
+        lda e_colour            ; only the head flashes: all of it would be too bright
+        clc
+        adc e_tiles
+        sta $1A
         ldx #FIRST
 @joint: lda e_x,x               ; 24 pixels to each side
         sec

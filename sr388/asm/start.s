@@ -17,12 +17,23 @@ new_game:
         lda #START_STATION
         sta $078B
         lda f:$800000 + STATIONS + 14 * START_STATION + 4      ; what she carries, see room.STARTS
+        pha
+        and #$F7FF
         sta $09A2
         sta $09A4
-        and #$1000              ; whoever starts later in the game has missiles too
+        pla
+        bit #$1000              ; whoever starts later in the game has missiles too, and energy tanks
         beq :+
+        lda #299
+        sta $09C2
+        sta $09C4
+        lda #15
+        bra @missiles
+:       and #$0800
+        beq @missiles
         lda #10
-:       sta $09C6
+@missiles:
+        sta $09C6
         sta $09C8
         lda #0
         sta $7FFE02

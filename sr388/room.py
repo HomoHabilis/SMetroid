@@ -35,7 +35,7 @@ class Room:
     fx: str = ""                   # "rain" or "water"; the height of the water is in lava
     still_back: bool = False       # the background does not waver under water: that costs 10 of the 262 lines of a frame
     front: int = 0                 # from this row on the rock hides enemies that are behind it
-    station: tuple = ()            # block of a save station
+    station: tuple = ()            # block of a save station, in the row of the floor
     locks: tuple = ()              # red hatches: "left" or "right" (where it faces), block of its upper end
     plate: tuple = ()              # a plate that holds the hatch open: block x and row, three wide. See asm/echo.s
 
@@ -47,6 +47,7 @@ class Room:
         self.stumps, self.statues, self.drums, self.roots, self.ferns = [], [], [], [], []
         self.decor, self.bars, self.frozen, self.loose = [], [], [], []     # see decor.py; the last three x0, y0, x1, y1 in blocks
         self.gates = []                 # sealed doors into the greater part of an area: x, y of the upper left block, sign (decor.gate)
+        self.unseen = {}                # x, y: block type and shape of what stands in the way without being drawn, such as the ship's hull
         self.holds = []                 # x, y of handholds
         self.care = []                  # x0, y0, x1, y1 in pixels: here the picture matters most
         self.hung = []                  # chains to the ceiling: x in pixels, row
@@ -317,5 +318,6 @@ def trial():
 from opening import OPENING  # noqa: E402  (needs what is above)
 
 ROOMS = [ice_cave, lava_cave, den, ruins, trial] + OPENING
-# room, block Samus stands in, what she carries (4: morph ball, 0x200: ledge grip, 0x1000: bombs): the start of the game, and others that the page (play/) can choose
-STARTS = [("ship", 27, 24, 4), ("ice", 5, 28, 0x1204), ("ruins", 4, 25, 0x1204), ("trial", 13, 12, 0x1204)]
+# room, block Samus stands in, what she carries (4: morph ball, 0x200: ledge grip, 0x1000: bombs, and more of everything; 0x800: ten missiles):
+# the start of the game, and others that the page (play/) can choose: before the mini boss, before the great boss, and the older rooms
+STARTS = [("ship", 27, 24, 4), ("ice", 5, 28, 0x1204), ("ruins", 4, 25, 0x1204), ("trial", 13, 12, 0x1204), ("hub", 37, 41, 0x0804), ("maze", 5, 25, 0x1204)]

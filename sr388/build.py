@@ -237,10 +237,12 @@ def draw_look(rooms):
                                 table += w(tiles.get(a[q:q + 8, c:c + 8]) | FG_PAL << 10 | before)
                     n = blocks[k]
                 if y < r.H:
-                    level += w(n | int(r.t[y, x]) << 12)
+                    level += w(n | r.unseen.get((x, y), (int(r.t[y, x]),))[0] << 12)
                 else:
                     more.append(n)
         extras.append(np.array(more, int).reshape(-1, r.W))
+        for (x, y), (_, shape) in r.unseen.items():
+            r.b[y, x] = shape
         levels.append(w(len(level)) + level + r.b.tobytes())
         views.append(fg[row * 16:(row + r.H) * 16, :r.W * 16])
         row += part.shape[0] // 16
@@ -283,7 +285,7 @@ ENEMIES = {
     "louse": (partial(art.dressed_sheet, "beetle", "rain"), art.rain.SLATE, 20, 8, 12, 7, 0x21, 0x2000, "beetle_init", "beetle_main", 0x802D),
     "listener": (art.listener.sheet, art.listener.COLOURS, 10800, 20, 34, 25, 0x2D, 0x2800, "listen_init", "listen_main", "listen_shot", "listen_touch"),
     "stone": (art.listener.stone_sheet, art.listener.COLOURS, 100, 10, 12, 13, 0x21, 0x2800, "stone_init", "stone_main", "stone_shot"),
-    "undertow": (art.undertow.sheet, art.undertow.COLOURS, 11100, 20, 36, 22, 0x2D, 0x2800, "under_init", "under_main", "under_shot", "under_touch"),
+    "undertow": (art.undertow.sheet, art.undertow.COLOURS, 10900, 20, 36, 22, 0x2D, 0x2800, "under_init", "under_main", "under_shot", "under_touch"),
     "clot": (art.undertow.sheet, art.undertow.COLOURS, 20, 12, 5, 5, 0x21, 0x2D00, "clot_init", "clot_main", "clot_shot"),
     "glim": (partial(art.dressed_sheet, "moth", "rain"), art.rain.SLATE, 10, 0, 6, 6, 0x21, 0x2400, "moth_init", "moth_main", 0x804C),
 }
@@ -327,7 +329,7 @@ def add_enemies(rom, labels):
 
 # red hatches: seen from the room they face left or right
 HATCHES, HATCH_BITS = {"left": 0xC88A, "right": 0xC890}, 0x70
-SAVES = {"save": STATION + len(room.STARTS)}            # rooms with a save station
+SAVES = {"save": 1}                                     # rooms with a save station; 0 is the ship, from STATION on come the STARTS
 
 
 # tiles of the map screen: which edges they show (left, right, top, bottom; how they are drawn unflipped), with an item's dot or without
@@ -540,7 +542,7 @@ def build(src):
             + bytes(r.scroll) + w(scrolls, 0, 0, plms, back, 0x91D5)
         rom.put(0x8F, where[r.name], head + state)
     for n, name, x, y, carries in [(STATION + n, *s) for n, s in enumerate(room.STARTS)] + [(0, *room.STARTS[0])] \
-            + [(n, k, rooms[k].station[0] + 1, rooms[k].station[1], 0) for k, n in SAVES.items()]:
+            + [(n, k, rooms[k].station[0] + 1, rooms[k].station[1] - 1, 0) for k, n in SAVES.items()]:
         door = rom.add(0x83, w(where[name]) + bytes([0, 0, 0, 0, x // 16, y // 16]) + w(0x8000, 0))
         rom.put(0x80, 0xC4C5 + 14 * n, w(where[name], door, carries, x // 16 * 256, y // 16 * 256,        # what she carries: see asm/start.s
                                          y % 16 * 16 + 16 - 24, x % 16 * 16 + 8 - 128))
