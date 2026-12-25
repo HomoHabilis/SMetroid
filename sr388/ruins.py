@@ -1,6 +1,7 @@
 """The pillar ruins: old masonry under moss, fluted columns, lamps on chains to grapple, and a green forest behind."""
 import numpy as np
 
+import decor
 from noise import dither, fractal, noise, rgb, run_length, tiled
 from relief import OFF, Relief
 from metal import depth_map
@@ -351,7 +352,7 @@ def ruins(room):
         out = altar(out, m, ix * 16 + 8, iy * 16 + 16)
     for ix, iy, _ in room.items:
         out[iy * 16:iy * 16 + 16, ix * 16:ix * 16 + 16] = 0
-    return out.astype(np.uint8)
+    return decor.gates(out, room)
 
 
 def altar(out, m, x, y):

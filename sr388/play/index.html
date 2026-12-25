@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,viewport-fit=cover">
-<title>SR388 test rooms</title>
-<meta name="claude:search" content="Three playable test rooms for a Super Metroid hack: an ice cave, a lava cave and a miniboss chamber, with three new moves: sliding on ice, hanging from ledges, and a ball that clings to walls and ceilings. The player opens their own Japan/USA ROM, the page patches it and runs it in a SNES emulator with touch buttons or a keyboard. Cold teal page with the game screen above a drawn game pad.">
+<title>SR388: the opening</title>
+<meta name="claude:search" content="Playable opening of a Super Metroid hack: a green-sky surface with the ship, a rain cavern with a mini boss and a great water serpent, sealed doors to an ice, a lava and a ruins area, and new moves such as hanging from ledges and rings and an echo of Samus to return to. The player opens their own Japan/USA ROM, the page patches it and runs it in a SNES emulator with touch buttons or a keyboard, and keeps the progress. Cold teal page with the game screen above a drawn game pad.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@400;600&family=Saira+Condensed:wght@600&display=swap">
 <style>
 :root{color-scheme:dark;--bg:#16444d;--deep:#0a2329;--panel:#1f5964;--line:#4b8d97;--ink:#f1fffd;--soft:#b5dcdc;--hot:#f0523d;--hotink:#1c0502}
@@ -13,11 +13,12 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Saira,system-u
 h1,h2{font-family:"Saira Condensed",Saira,sans-serif;font-weight:600;line-height:1.05;margin:0}
 h1{font-size:24px}h2{font-size:32px;margin-bottom:14px}
 button{font:600 16px Saira,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 14px;cursor:pointer}
-button:disabled{opacity:.45}
+select{font:600 16px Saira,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 10px;max-width:100%}
+button:disabled,select:disabled{opacity:.45}
 :focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 #stage{background:var(--deep);padding:env(safe-area-inset-top) max(12px,env(safe-area-inset-right)) 18px max(12px,env(safe-area-inset-left))}
 #top{display:flex;justify-content:space-between;align-items:center;gap:8px;max-width:760px;margin:auto;padding:10px 0;flex-wrap:wrap}
-#top div{display:flex;gap:8px}
+#top div{display:flex;gap:8px;flex-wrap:wrap}
 #play{max-width:760px;margin:auto}
 #screen{position:relative;aspect-ratio:1.306;background:#000;max-width:calc((100vh - 90px)*1.306);margin:auto}
 canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
@@ -50,9 +51,9 @@ h2.next{margin-top:36px}dl{display:grid;grid-template-columns:auto minmax(0,1fr)
 .half{display:grid;gap:12px;align-content:start}
 </style>
 </head>
-<body>
+<body data-start="0">
 <section id="stage">
-  <div id="top"><h1>SR388 test rooms</h1><div><button id="other" disabled>To the ruins</button><button id="again" disabled>Start over</button><button id="full" disabled>Full screen</button></div></div>
+  <div id="top"><h1>SR388: the opening</h1><div><select id="from" aria-label="Start from" disabled></select><button id="again" disabled>Start over</button><button id="full" disabled>Full screen</button></div></div>
   <div id="play">
     <div id="screen">
       <canvas id="tv" width="256" height="224" aria-label="Game screen"></canvas>
@@ -69,37 +70,31 @@ h2.next{margin-top:36px}dl{display:grid;grid-template-columns:auto minmax(0,1fr)
   </div>
 </section>
 <section id="how"><div>
-  <h2>Slide on the ice</h2>
+  <h2>The opening</h2>
   <dl>
-    <dt>Slide</dt><dd>Run in the ice cave and let go of the direction. Samus glides on with her feet braced.</dd>
-    <dt>Brake</dt><dd>Hold the opposite direction to stop sooner.</dd>
-    <dt>Go on</dt><dd>Hold the same direction to run on at that speed. You can aim, shoot, duck or jump out of a slide.</dd>
+    <dt>Where to</dt><dd>Samus starts beside her ship with the morph ball only. The way leads over the cliffs, down into the rain cavern and to its two bosses.</dd>
+    <dt>Later</dt><dd>Some things can be seen long before they can be reached. Ice, lava and ruins each have a sealed door here. The areas behind those doors are not built yet.</dd>
+    <dt>Save</dt><dd>Stand on top of the ship and press down, or use the save station in the cavern. The page also keeps your place on this device when you leave.</dd>
+    <dt>Start from</dt><dd>The list above the screen goes straight to a boss or to another room. Each entry keeps its own place.</dd>
   </dl>
-  <h2 class="next">Hang from a ledge</h2>
+  <h2 class="next">Hang from ledges and rings</h2>
   <dl>
-    <dt>Catch</dt><dd>Jump at a ledge and keep holding towards it as you fall past its edge.</dd>
+    <dt>Ledge Grip</dt><dd>This power lies in the rain cavern. Without it Samus cannot hang from anything.</dd>
+    <dt>Catch</dt><dd>Jump at a ledge and hold towards it, or jump up to a ring on a chain.</dd>
     <dt>Climb</dt><dd>Press Jump, then hold towards the ledge.</dd>
-    <dt>Aim</dt><dd>Up, down and away, or the two aim buttons. Shoot works while you hang.</dd>
-    <dt>Leap</dt><dd>Hold away from the ledge and press Jump.</dd>
+    <dt>Leap</dt><dd>Hold away from the ledge, or the way you want to go from a ring, and press Jump.</dd>
+    <dt>Aim</dt><dd>The two aim buttons, up and down. Shoot works while you hang.</dd>
     <dt>Let go</dt><dd>Press down.</dd>
   </dl>
-  <h2 class="next">Swing all the way round</h2>
+  <h2 class="next">In the other rooms</h2>
   <dl>
-    <dt>Grapple</dt><dd>Take the Grapple Beam at the bottom of the ruins, choose it with Switch weapon, then hold Shoot at a lamp. Both aim buttons and up work in the air.</dd>
-    <dt>Build speed</dt><dd>Keep Shoot held and press the direction Samus is moving in, left and right in turn. After a few swings she goes over the top.</dd>
-    <dt>Rope</dt><dd>Down makes it longer, up shorter. A long one throws further.</dd>
-    <dt>Throw</dt><dd>Hold the direction you want to fly and release Shoot while she is going up.</dd>
+    <dt>Echo</dt><dd>Take the Echo Recall in the echo room and choose it with Switch weapon. Dash leaves an echo, Dash again brings Samus back to it. An echo holds a plate down.</dd>
+    <dt>Ice</dt><dd>Samus slides when you let go. Hold the opposite direction to brake.</dd>
+    <dt>Spider Ball</dt><dd>It lies in the lava cave. As a ball, hold an aim button to cling to walls and ceilings, and a direction to roll.</dd>
+    <dt>Swing</dt><dd>The Grapple Beam lies in the ruins. Hold Shoot at a lamp, push left and right in turn, and let go on the way up.</dd>
   </dl>
-  <h2 class="next">Roll on walls and ceilings</h2>
-  <dl>
-    <dt>Curl up</dt><dd>Press down twice.</dd>
-    <dt>Cling</dt><dd>Hold either aim button. The ball sticks to whatever it touches.</dd>
-    <dt>Roll</dt><dd>Hold a direction. Keep holding it to go on up the wall, along the ceiling and round corners.</dd>
-    <dt>Drop</dt><dd>Release the aim button, or press Jump.</dd>
-  </dl>
-  <p>The ice cave's exit at the bottom right leads to the lava cave. The Spider Ball lies there, on the far side of the lava. Take it up the shaft behind it, then along the ceiling and round the hanging rock to the energy tank. The Spider Ball also takes you up the lava cave's right wall to the pillar ruins, or use the button above to go straight there with it. The energy tank of the ruins lies on the slab hung from the ceiling: swing round the last lamp, on the right, and let go on the left side. Each cave holds an energy tank and a missile pack. A one-eyed flyer waits behind the ice cave's top right doorway, past the energy tank. If it grabs you, press any buttons quickly to break free. You can shoot the icicles and the plants, but not the fireballs.</p>
   <p>Keyboard: arrows, X jump, Z dash, S shoot, A cancel, Q aim down, W aim up, Shift switches weapon, Enter start.</p>
-  <p>A tribute to Metroid: SR388, the cancelled fan game by Von Richter and team. The art and the code of these rooms are new and use none of their files. The page runs the snes9x emulator.</p>
+  <p>A tribute to Metroid: SR388, the cancelled fan game by Von Richter and team. The art and the code are new and use none of their files. The page runs the snes9x emulator.</p>
 </div></section>
 <script src="core.js"></script>
 <script>
@@ -109,7 +104,9 @@ const SIZE = 3145728, SHA1 = "da957f0d63d14cb441d215462904c4fa8519c613", FPS = 6
 const DIR = { u: 1 << 11, d: 1 << 10, l: 1 << 9, r: 1 << 8 };
 const KEYS = { ArrowUp: DIR.u, ArrowDown: DIR.d, ArrowLeft: DIR.l, ArrowRight: DIR.r, x: 1 << 7, z: 1 << 15, s: 1 << 6, a: 1 << 14, q: 1 << 5, w: 1 << 4, Shift: 1 << 13, Enter: START };
 const tv = $("tv").getContext("2d"), touches = new Map(), keys = new Set(), one = new Uint16Array(1);
-let core, first, cart, ruins = false, audio, due = 0, owed = 0, last = 0;
+// the starting points in the patch, in the order of STARTS in room.py, and the order in which they are offered
+const STARTS = [[0, "The beginning"], [4, "Before the mini boss"], [5, "Before the great boss"], [3, "Echo room"], [1, "Ice cave"], [2, "Pillar ruins"]];
+let core, cart, id, place = +document.body.dataset.start, audio, due = 0, owed = 0, last = 0;
 
 const unpack = async (bytes, how) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(how))).arrayBuffer());
 const say = text => { $("problem").textContent = text; };
@@ -141,7 +138,7 @@ async function check(rom) {
   if (rom[0] === 0x50 && rom[1] === 0x4b) rom = await unzip(rom) || rom;
   if (rom.length === SIZE + 512) rom = rom.slice(512);
   const sum = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", rom)), b => b.toString(16).padStart(2, "0")).join("");
-  if (sum !== SHA1) throw new Error("This is another game or version. The rooms need the unmodified Japan/USA ROM.");
+  if (sum !== SHA1) throw new Error("This is another game or version. The opening needs the unmodified Japan/USA ROM.");
   return rom;
 }
 
@@ -163,49 +160,52 @@ const shelf = () => new Promise((ok, no) => {
   r.onsuccess = () => ok(r.result);
   r.onerror = () => no(r.error);
 });
-const kept = async rom => {
+const kept = async (key, value) => {
   const db = await shelf();
   return new Promise((ok, no) => {
-    const s = db.transaction("rom", rom ? "readwrite" : "readonly").objectStore("rom"), r = rom ? s.put(rom, "rom") : s.get("rom");
+    const s = db.transaction("rom", value === undefined ? "readonly" : "readwrite").objectStore("rom"), r = value === undefined ? s.get(key) : s.put(value, key);
     r.onsuccess = () => ok(r.result);
     r.onerror = () => no(r.error);
   });
 };
 
-// the second start point of the patch takes the place of the first, and Samus has the Spider Ball
+// the chosen starting point takes the place of the first
 function moved(rom) {
-  const out = rom.slice(), code = [0xa9, 0x04, 0x10, 0x8d, 0xa2, 0x09];
-  out.copyWithin(0x44e1, 0x44ef, 0x44fd);
-  const at = out.subarray(0x10000, 0x18000).findIndex((_, i) => code.every((b, k) => out[0x10000 + i + k] === b));
-  if (at < 0) throw new Error("The patch has changed.");
-  out[0x10001 + at] = 0x06;
+  const out = rom.slice();
+  out.copyWithin(0x44e1, 0x44e1 + 14 * place, 0x44ef + 14 * place);
   return out;
 }
+
+// where the player is, one for each starting point. A state of an older patch would not fit
+const keep = () => { if (core) kept("at" + place, { id, state: core.save() }).catch(() => {}); if (core) kept("place", place).catch(() => {}); };
 
 async function boot(rom) {
   say("Starting the console");
   const [wasm, ips] = await Promise.all([data("core.txt"), data("patch.txt")]);
   cart = patch(rom, ips);
+  id = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", ips)), b => b.toString(16)).join("");
+  if (document.body.dataset.start === "0") place = await kept("place").catch(() => 0) || 0;
   await run(await unpack(wasm, "deflate"));
 }
 
 let program;
-async function run(wasm) {
+async function run(wasm, anew) {
   program = wasm;
-  const c = await Core.open(program, ruins ? moved(cart) : cart);
+  const c = await Core.open(program, moved(cart));
+  const was = anew ? null : await kept("at" + place).catch(() => null);
+  if (was?.id === id) c.load(was.state);
   // press Start through the menus until the first room is there
-  for (let f = 0; c.u16(0x998) !== 8; f++) {
+  else for (let f = 0; c.u16(0x998) !== 8; f++) {
     if (f > 4000) throw new Error("The game did not start.");
     one[0] = f > 200 && f % 40 < 4 ? START : 0;
     c.play(one, false);
     if (f % 60 === 0) await new Promise(r => setTimeout(r));
   }
-  first = c.save();
   core = c;
   $("gate").hidden = true;
   say("");
-  $("again").disabled = $("other").disabled = $("full").disabled = false;
-  $("other").textContent = ruins ? "To the ice cave" : "To the ruins";
+  $("again").disabled = $("from").disabled = $("full").disabled = false;
+  $("from").value = place;
 }
 
 // -- running
@@ -284,19 +284,29 @@ for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) pad.addEve
 pad.addEventListener("contextmenu", e => e.preventDefault());
 
 const name = e => e.key.length === 1 ? e.key.toLowerCase() : e.key;
-addEventListener("keydown", e => { if (!core || !(name(e) in KEYS) || e.ctrlKey || e.metaKey || e.target.tagName === "BUTTON" && e.key === "Enter") return; e.preventDefault(); wake(); keys.add(name(e)); light(); });
+addEventListener("keydown", e => { if (!core || !(name(e) in KEYS) || e.ctrlKey || e.metaKey || (e.target.tagName === "SELECT" || e.target.tagName === "BUTTON" && e.key === "Enter")) return; e.preventDefault(); wake(); keys.add(name(e)); light(); });
 addEventListener("keyup", e => { keys.delete(name(e)); light(); });
 addEventListener("blur", () => { keys.clear(); touches.clear(); light(); });
 document.addEventListener("visibilitychange", () => { if (audio) document.hidden ? audio.suspend() : audio.resume(); });
-$("again").onclick = () => { core.load(first); wake(); };
-$("other").onclick = async () => {
-  wake();
-  ruins = !ruins;
+setInterval(() => { if (!document.hidden) keep(); }, 15000);
+document.addEventListener("visibilitychange", () => { if (document.hidden) keep(); });
+addEventListener("pagehide", keep);
+async function start(anew) {
   core = null;
-  $("again").disabled = $("other").disabled = true;
-  $("other").textContent = "Starting";
-  try { await run(program); } catch (e) { $("gate").hidden = false; say(e.message); }
+  $("again").disabled = $("from").disabled = true;
+  try { await run(program, anew); } catch (e) { $("gate").hidden = false; say(e.message); }
+}
+let sure;
+const calm = () => { clearTimeout(sure); sure = 0; $("again").textContent = "Start over"; };
+$("again").onclick = async () => {
+  wake();
+  if (!sure) { $("again").textContent = "Lose progress?"; sure = setTimeout(calm, 4000); return; }
+  calm();
+  await start(true);
+  keep();
 };
+for (const [n, name] of STARTS) $("from").add(new Option(name, n));
+$("from").onchange = async () => { wake(); calm(); keep(); place = +$("from").value; $("from").blur(); await start(false); keep(); };
 $("full").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("stage").requestFullscreen()).catch(() => {});
 $("file").onchange = async e => {
   const f = e.target.files[0];
@@ -304,13 +314,13 @@ $("file").onchange = async e => {
   wake();
   try {
     const rom = await check(new Uint8Array(await f.arrayBuffer()));
-    kept(rom).catch(() => {});
+    kept("rom", rom).catch(() => {});
     await boot(rom);
   } catch (err) { say(err.message); }
   e.target.value = "";
 };
 requestAnimationFrame(tick);
-kept().then(rom => rom && boot(rom)).catch(() => say(""));
+kept("rom").then(rom => rom && boot(rom)).catch(() => say(""));
 }
 </script>
 </body>

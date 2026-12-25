@@ -1,5 +1,6 @@
 ; Ledge hanging: Samus catches the edge of a ledge while falling towards it, hangs from
-; one hand and can aim and fire with the other.
+; one hand and can aim and fire with the other. She needs the Ledge Grip (the Space Jump of the original), and can also hold on to
+; handholds: marked blocks of air that carry nobody.
 ;   Up / aim buttons   aim            Jump          climb up
 ;   Down               let go         away + Jump   leap off the wall
 
@@ -19,6 +20,7 @@ btn_jump        = $09B4
 btn_aim_down    = $09BC
 btn_aim_up      = $09BE
 level           = $7F0002
+level_bts       = $7F6402
 
 hang_side       = $7FFE00       ; direction of the ledge: $0100 right, $0200 left
 hang_wait       = $7FFE02       ; frames before a new grab is allowed
@@ -28,7 +30,7 @@ HAND            = 14            ; the hand is this far above Samus's centre
 GRAB_DEPTH      = 8             ; how far below the edge the hand may be when it catches
 
 .import spider_try, slide_try
-.export set_pose, stop, send, put
+.export set_pose, stop, send, put, hang_move
 
 .a16
 .i16
@@ -60,7 +62,14 @@ after_move:
         beq @moving
 @no:    rts
 @moving:
-        lda $0B36               ; 2: moving down
+        lda $09A2               ; not without the Ledge Grip
+        bit #$0200
+        beq @no
+        jsl ring_near | $EF0000 ; a ring is caught from below as well
+        bcc :+
+        pha
+        jmp @take
+:       lda $0B36               ; 2: moving down
         cmp #2
         bne @no
         lda y_pos
@@ -119,7 +128,7 @@ after_move:
         adc $12
         asl a
         tax                     ; block of the ledge
-        jsr is_solid
+        jsl is_solid | $EF0000
         bcc @drop
         phx
         txa
@@ -127,10 +136,10 @@ after_move:
         sbc room_width
         sbc room_width
         tax
-        jsr is_open             ; the block above it
+        jsl is_open | $EF0000   ; the block above it
         plx
         bcc @drop
-        txa
+@take:  txa
         sta hang_block
         pla
         sta hang_side
@@ -157,38 +166,6 @@ after_move:
 @drop:  plx
         rts
 
-; X = block. Carry set if a hand can hold on to it.
-is_solid:
-        lda level,x
-        and #$F000
-        cmp #$8000
-        beq @yes
-        cmp #$C000              ; can be shot
-        beq @yes
-        cmp #$E000              ; grapple
-        beq @yes
-        cmp #$F000              ; can be bombed
-        beq @yes
-        clc
-        rts
-@yes:   sec
-        rts
-
-; X = block. Carry set if Samus fits in it.
-is_open:
-        lda level,x
-        and #$F000
-        cmp #$8000
-        bcs @no
-        cmp #$1000              ; slope
-        beq @no
-        cmp #$5000              ; points to another block
-        beq @no
-        sec
-        rts
-@no:    clc
-        rts
-
 stop:   stz $0B2C               ; vertical speed
         stz $0B2E
         stz $0B36
@@ -204,7 +181,7 @@ hang_move:
         rep #$30
         lda hang_block
         tax
-        jsr is_solid
+        jsl is_solid | $EF0000
         bcc @fall               ; the ledge was destroyed
         lda move_type
         and #$00FF
@@ -262,6 +239,8 @@ hang_input:
         eor #$0300
         and held
         bne @away
+        jsl is_ring | $EF0000   ; from a ring, on and through it in a somersault
+        bcs @on
         lda hang_side           ; climb: straight up, facing the ledge
         cmp #$0100
         beq :+
@@ -269,6 +248,10 @@ hang_input:
         bra :++
 :       lda #$004D
 :       jsr set_pose
+        jsl $9098BC
+        plp
+        rts
+@on:    jsr set_pose
         jsl $9098BC
         plp
         rts
@@ -384,3 +367,171 @@ put:    sta $16
 
 poses:  .word $0067, $002B, $006D, $006F        ; facing right: ahead, up, diagonal up, diagonal down
         .word $0068, $002C, $006E, $0070        ; facing left
+
+.segment "BANKEF"
+; Carry set, and a somersault's pose in A, if she holds a ring and pushes towards it
+is_ring:
+        lda hang_side
+        and held
+        beq @no
+        lda hang_block
+        tax
+        lda level,x
+        and #$F000
+        bne @no
+        lda hang_side
+        cmp #$0100
+        beq :+
+        lda #$001A
+        sec
+        rtl
+:       lda #$0019
+        sec
+        rtl
+@no:    clc
+        rtl
+
+; Is a ring within reach, before Samus or right over her, and does she want to go that way? Carry set: A = side,
+; X = block, Y = its row; and she is drawn to where the ring is in her hand.
+ring_near:
+        lda facing
+        and #$00FF
+        cmp #8
+        beq :+
+        lda #$0200
+        bra :++
+:       lda #$0100
+:       sta $14
+        and held
+        beq @no
+        lda y_pos
+        sec
+        sbc #HAND
+        bmi @no
+        pha
+        and #$000F
+        cmp #12
+        pla
+        bcs @no
+        lsr a
+        lsr a
+        lsr a
+        lsr a
+        tay
+        sep #$20
+        sta $4202
+        lda room_width
+        sta $4203
+        rep #$20
+        lda x_radius
+        inc a
+        inc a
+        sta $16
+        lda $4216
+        sta $18                 ; the row's first block
+        lda $14                 ; first at arm's length, then overhead
+        cmp #$0100
+        beq :+
+        lda x_pos
+        clc
+        sbc $16
+        bra :++
+:       lda x_pos
+        clc
+        adc $16
+:       jsr @look
+        bcs @found
+        lda x_pos
+        jsr @look
+        bcs @found
+@no:    clc
+        rtl
+@found: lda $1A                 ; its column
+        asl a
+        asl a
+        asl a
+        asl a
+        clc
+        adc #8
+        pha
+        lda $14
+        cmp #$0100
+        beq :+
+        pla
+        sec
+        adc $16
+        bra :++
+:       pla
+        sec
+        sbc $16
+:       sta x_pos
+        sta $0B10
+        lda $14
+        sec
+        rtl
+@look:  lsr a
+        lsr a
+        lsr a
+        lsr a
+        sta $1A
+        clc
+        adc $18
+        tax
+        lda level_bts,x
+        and #$00FF
+        cmp #HOLD
+        bne :+
+        txa
+        asl a
+        tax
+        lda level,x
+        and #$F000
+        bne :+
+        sec
+        rts
+:       clc
+        rts
+
+; X = block. Carry set if a hand can hold on to it.
+is_solid:
+        lda level,x
+        and #$F000
+        cmp #$8000
+        beq @yes
+        cmp #$C000              ; can be shot
+        beq @yes
+        cmp #$E000              ; grapple
+        beq @yes
+        cmp #$F000              ; can be bombed
+        beq @yes
+        cmp #0                  ; a handhold: air that is marked
+        bne @no
+        phx
+        txa
+        lsr a
+        tax
+        lda level_bts,x
+        plx
+        and #$00FF
+        cmp #HOLD
+        beq @yes
+@no:    clc
+        rtl
+@yes:   sec
+        rtl
+
+; X = block. Carry set if Samus fits in it.
+is_open:
+        lda level,x
+        and #$F000
+        cmp #$8000
+        bcs @no
+        cmp #$1000              ; slope
+        beq @no
+        cmp #$5000              ; points to another block
+        beq @no
+        sec
+        rtl
+@no:    clc
+        rtl
+

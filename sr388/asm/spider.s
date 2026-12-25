@@ -37,7 +37,7 @@ ahead           = $20           ; direction of travel
 steps           = $22
 
 .import set_pose, stop
-.export spider_try
+.export spider_try, spider_move
 
 .a16
 .i16

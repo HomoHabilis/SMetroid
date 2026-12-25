@@ -3,11 +3,17 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import creatures
+import decor
 import flyer
+import listener
+import undertow
 import metal
 import plant
+import rain
 import ruins
+import surface
 import terrain
+import wild
 from noise import BAYER, dither, fractal, rgb, tiled
 from metal import METAL
 from terrain import ICE, STONE, spike
@@ -308,13 +314,17 @@ def plant_maps():
 
 
 def creature_sheet(kind):
-    return slices(creatures.KINDS[kind][0])[0]
+    return slices({**creatures.KINDS, **wild.KINDS}[kind][0])[0]
 
 
-def creature_maps():
-    """Assembly source of the sprite maps of what lives in the ruins, looking right and left."""
+def dressed_sheet(kind, look):
+    return slices(wild.dressed(kind, look))[0]
+
+
+def creature_maps(kinds=creatures.KINDS):
+    """Assembly source of the sprite maps of creatures, looking right and left."""
     out = []
-    for kind, (frames, (_, oy)) in creatures.KINDS.items():
+    for kind, (frames, (_, oy)) in kinds.items():
         for i, m in enumerate(slices(frames)[1]):
             for side in "rl":
                 out.append(f"m_{kind}{i}{side}: .word {len(m)}")
@@ -369,4 +379,5 @@ def bgr15(pal):
 # look: (foreground, its colours, background, its colours)
 LOOKS = {"ice": (terrain.ice, ICE, cave, ROCK), "lava": (terrain.rock, STONE, glow, GLOW),
          "metal": (metal.chamber, METAL, metal.machine, metal.BACK),
+         "surface": (surface.cliff, surface.CLIFF, surface.sky, surface.SKY), "rain": (rain.slate, rain.SLATE, rain.curtain, rain.DEEP_),
          "ruins": (ruins.ruins, ruins.RUIN, ruins.forest, ruins.FOREST)}

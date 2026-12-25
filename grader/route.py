@@ -18,6 +18,7 @@ class Grid:
         self.solid = solid & ~self.slope
         for t in (11, 12, 15):                          # gives way to a shot, a step or a bomb
             self.solid &= types != t
+        self.holds = {(int(x), int(y)) for y, x in zip(*((types == 0) & (bts == 0x7E)).nonzero())}      # see sr388/asm/hang.s
         self.door = {}
         for y, x in zip(*(types == 9).nonzero()):
             self.door.setdefault(int(bts[y, x]) & 0x7F, []).append((int(x), int(y)))
@@ -67,6 +68,8 @@ def reach(g, start, jump, moves=()):
             for d in (-1, 1):
                 if "hang" in moves and not g.ground(x, y) and 0 <= x + d < g.w and not g.free(x + d, y - 2) and tall(x + d, y - 3):
                     push(x + d, y - 3, 0, False)
+                if "hang" in moves and not g.ground(x, y) and (x + d, y - 2) in g.holds:      # a handhold: from there she jumps anew
+                    push(x, y, 8 * jump + ASIDE, False)
                 if "walljump" in moves and not g.free(x + d, y) and not g.ground(x, y):
                     push(x, y, 8 + ASIDE, False)
         if ball and "spider" in moves:

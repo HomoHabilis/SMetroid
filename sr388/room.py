@@ -3,12 +3,16 @@ import dataclasses as D
 
 import numpy as np
 
-AIR, SLOPE, SOLID, DOOR, GRAPPLE = 0, 1, 8, 9, 14
+AIR, SLOPE, SOLID, DOOR, GRAPPLE, BOMB = 0, 1, 8, 9, 14, 15
 UP, DOWN = 0x12, 0x52              # 45 degree floor rising to the right / falling to the right
 G1, G2, G3, G4 = 0x16, 0x17, 0x57, 0x56  # gentle floor: rising over two blocks, then falling
+HOLD = 0x7E                        # marks a block of air as a handhold
 FULL = 0x13                        # full block next to a slope: a plain solid one there stops Samus
+PAD_END, PAD, PAD_END_LOW, PAD_LOW = 8, 9, 10, 11     # our own shapes: a plate, raised and half way down, see build.py
 FLIP = 0x80                        # the same on the ceiling
-ENERGY, MISSILE, SPIDER, GRAPPLE_BEAM = 0xEED7, 0xEEDB, 0xEF03, 0xEF17
+ENERGY, MISSILE, SPIDER, ECHO, GRAPPLE_BEAM = 0xEED7, 0xEEDB, 0xEF03, 0xEF0F, 0xEF17
+CHARGE = 0xEEFB
+BOMBS, ICE_BEAM, HIJUMP, FLASH, VARIA, GRIP = 0xEEE7, 0xEEEF, 0xEEF3, 0xEEF7, 0xEF07, 0xEF1B
 
 
 @D.dataclass
@@ -26,6 +30,14 @@ class Room:
     scroll: tuple = (0x81, 0x41)   # speed of the background
     still: bool = False            # the camera does not move
     slippery: bool = False         # Samus slides, see asm/slide.s
+    hatch: tuple = (0, 6)          # metal rooms: block of the hatch's upper left corner
+    lamps: tuple = ()              # small lights on metal: x, y in pixels, half width
+    fx: str = ""                   # "rain" or "water"; the height of the water is in lava
+    still_back: bool = False       # the background does not waver under water: that costs 10 of the 262 lines of a frame
+    front: int = 0                 # from this row on the rock hides enemies that are behind it
+    station: tuple = ()            # block of a save station, in the row of the floor
+    locks: tuple = ()              # red hatches: "left" or "right" (where it faces), block of its upper end
+    plate: tuple = ()              # a plate that holds the hatch open: block x and row, three wide. See asm/echo.s
 
     def __post_init__(self):
         self.W, self.H = self.w * 16, self.h * 16
@@ -33,6 +45,10 @@ class Room:
         self.b = np.zeros((self.H, self.W), np.uint8)
         self.anchors, self.columns, self.capitals = [], [], []      # see ruins.py
         self.stumps, self.statues, self.drums, self.roots, self.ferns = [], [], [], [], []
+        self.decor, self.bars, self.frozen, self.loose = [], [], [], []     # see decor.py; the last three x0, y0, x1, y1 in blocks
+        self.gates = []                 # sealed doors into the greater part of an area: x, y of the upper left block, sign (decor.gate)
+        self.unseen = {}                # x, y: block type and shape of what stands in the way without being drawn, such as the ship's hull
+        self.holds = []                 # x, y of handholds
         self.care = []                  # x0, y0, x1, y1 in pixels: here the picture matters most
         self.hung = []                  # chains to the ceiling: x in pixels, row
 
@@ -47,6 +63,28 @@ class Room:
     def slope(self, x, y, *kinds):
         for i, k in enumerate(kinds):
             self.t[y, x + i], self.b[y, x + i] = SLOPE, k
+
+    def hill(self, x, y, way, n):
+        """A straight slope of n blocks down from x, y: way 1 falls to the right, -1 to the left."""
+        for i in range(n):
+            a = x + i * way
+            self.slope(a, y + i, DOWN if way > 0 else UP)
+            self.slope(a, y + i + 1, FULL)
+
+    def bomb(self, x0, y0, x1, y1):
+        """Loose rock: a bomb clears it for good."""
+        self.t[y0:y1, x0:x1], self.b[y0:y1, x0:x1] = BOMB, 4
+        self.loose.append((x0, y0, x1, y1))
+
+    def hold(self, *places):
+        """Something to hang from but not to stand on: it carries only the hand."""
+        for x, y in places:
+            self.t[y, x], self.b[y, x] = AIR, HOLD
+            self.holds.append((x, y))
+
+    def grate(self, x0, y0, x1, y1):
+        self.solid(x0, y0, x1, y1)
+        self.bars.append((x0, y0, x1, y1))
 
     def mound(self, x, y):
         """A little hill, one block high, with an item on top. x: its middle, y: the row it takes."""
@@ -74,7 +112,7 @@ class Room:
         m = np.zeros((self.H * 16, self.W * 16), bool)
         for y in range(self.H):
             for x in range(self.W):
-                if self.t[y, x] == SOLID:
+                if self.t[y, x] == SOLID and not any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in self.bars):
                     m[y * 16:y * 16 + 16, x * 16:x * 16 + 16] = True
                 elif self.t[y, x] == GRAPPLE:
                     m[y * 16:y * 16 + 16, x * 16:x * 16 + 16] = True
@@ -83,11 +121,15 @@ class Room:
         return m
 
 
+# height of the plate over the 16 columns of a block
+PADS = {PAD_END: [0, 0, 2, 4] + [6] * 12, PAD: [6] * 16, PAD_END_LOW: [0, 0, 1, 2] + [3] * 12, PAD_LOW: [3] * 16}
+
+
 def heights(bts):
     """Rows of a slope block that are solid, as a 16x16 mask."""
     k = bts & 0x1F
     x = np.arange(16)
-    top = {0x12: 16 - x, 0x16: 16 - x // 2, 0x17: 8 - x // 2, 0x13: x * 0}[k]
+    top = {0x12: 16 - x, 0x16: 16 - x // 2, 0x17: 8 - x // 2, 0x13: x * 0, **{n: 16 - np.array(PADS[n]) for n in PADS}}[k]
     m = np.arange(16)[:, None] >= top[None, :]
     if bts & 0x40:
         m = m[:, ::-1]
@@ -97,11 +139,16 @@ def heights(bts):
 
 
 def ice_cave():
-    r = Room("ice", "ice", 3, 2, (0x1B, 6), (0, 1),
+    r = Room("ice", "ice", 3, 2, (0x1B, 6), (17, 10),
              items=[(43, 9, ENERGY), (36, 27, MISSILE)],
              enemies=[("icicle", x, y + 1) for x, y in ((11.5, 3), (17, 3), (22.5, 3), (37, 3), (24.5, 14), (35, 14), (39, 14))],
-             doors=[("lava", "right", 1, 0, 1), ("den", "right", 0, 0, 0)], slippery=True)
+             doors=[("lava", "right", 1, 0, 1), ("den", "right", 0, 0, 0), ("chute", "left", 1, 1, 2)], slippery=True)
     r.air(2, 3, 46, 29)
+    r.air(0, 22, 2, 26)             # from the chute
+    r.solid(0, 26, 3, 29)
+    r.slope(3, 26, DOWN)
+    r.slope(3, 27, FULL, DOWN)
+    r.slope(3, 28, FULL, FULL, DOWN)
     # the way up: ledges eight blocks apart, one more than a jump reaches
     r.solid(13, 21, 21, 23)
     r.solid(2, 13, 10, 15)
@@ -117,6 +164,7 @@ def ice_cave():
     r.slope(23, 28, G1, G2, G3, G4)
     r.slope(29, 28, UP)
     r.slope(33, 28, DOWN)
+    r.gates.append((0, 9, "bolt"))
     r.mound(43, 10)
     r.mound(36, 28)
     # past the energy tank to the flyer's den
@@ -141,7 +189,7 @@ def lava_cave():
     hangs over the lava, up its column and along the ceiling to the energy tank above the entrance."""
     # each plant is followed by its fireball; parameters: looks left, frames before the first shot
     fire = ("fire", 4, 2)
-    r = Room("lava", "lava", 3, 2, (0x15, 5), (4, 1),
+    r = Room("lava", "lava", 3, 2, (0x15, 5), (21, 10),
              items=[(4, 7, ENERGY), (40, 24, SPIDER), (42, 8, MISSILE)],
              enemies=[("plant", 37, 15.5, 1, 0), fire, ("plant", 21, 26, 1, 60), fire, ("plant", 26, 26, 0, 100), fire],
              doors=[("ice", "left", 1, 2, 1), ("ruins", "right", 0, 0, 1)], lava=456, scroll=(0x81, 0x11))
@@ -176,6 +224,7 @@ def lava_cave():
     r.solid(2, 9, 7, 12)
     r.mound(4, 8)
     r.slope(2, 3, FLIP | DOWN)
+    r.gates.append((46, 22, "flame"))
     r.air(46, 6, 48, 10)             # past the missiles to the ruins
     r.open_doors()
     return r
@@ -184,9 +233,9 @@ def lava_cave():
 def den():
     """The one-eyed flyer's chamber, one screen. The hatch on the left is drawn by build.py."""
     ball = ("orb", 8, 4)
-    r = Room("den", "metal", 1, 1, (0x2A, 5), (3, 1), items=[],
+    r = Room("den", "metal", 1, 1, (0x2A, 5), (20, 10), items=[],
              enemies=[("watcher", 8, 4.5), ball, ball, ball],
-             doors=[("ice", "left", 0, 2, 0)], still=True)
+             doors=[("ice", "left", 0, 2, 0)], still=True, lamps=((136, 152, 3), (192, 136, 9)))
     r.air(3, 3, 14, 13)
     r.air(0, 6, 3, 10)
     r.solid(2, 10, 4, 13)
@@ -203,7 +252,7 @@ def ruins():
     """A temple on a steep bank. Down the great stairs to the Grapple Beam; back up over the capitals, or from lamp to
     lamp; and from the last lamp, once round and let go on the way up, to the slab that hangs on its own.
     The Spider Ball has its own way: up the wall over the entrance."""
-    r = Room("ruins", "ruins", 3, 3, (0x12, 5), (7, 0),
+    r = Room("ruins", "ruins", 3, 3, (0x12, 5), (24, 9),
              items=[(43, 42, GRAPPLE_BEAM), (28, 6, ENERGY), (5, 43, MISSILE), (4, 9, MISSILE)],
              enemies=[("crab", 19, 35), ("crab", 33, 44), ("crab", 41, 23), ("beetle", 6, 10), ("beetle", 28, 44), ("beetle", 38, 44), ("beetle", 36, 23),
                       ("beetle", 10, 44), ("moth", 18, 14, 0, 3), ("moth", 19, 10, 90, 2), ("moth", 38, 17, 30, 2), ("moth", 39, 13, 140, 3),
@@ -233,6 +282,7 @@ def ruins():
                            (9, 25, 11, 26), (43, 22, 46, 23), (44, 21, 46, 22), (2, 12, 4, 13), (45, 26, 46, 28), (44, 26, 45, 27)):
         r.solid(x0, y0, x1, y1)
     r.solid(2, 10, 9, 12)
+    r.gates.append((46, 40, "wheel"))
     # what stands behind it all: x in blocks, the row of the ground
     r.columns += [(5.5, 12, 26)]
     r.stumps += [(12.5, 15, 29), (18.5, 23, 35), (24.5, 34, 41), (43, 13, 22)]
@@ -249,6 +299,25 @@ def ruins():
     return r
 
 
-ROOMS = [ice_cave, lava_cave, den, ruins]
-# room, block Samus stands in: the start of the game, and another one that the page (play/) can choose
-STARTS = [("ice", 5, 28), ("ruins", 4, 25)]
+def trial():
+    """Where the Echo Recall is learned. The plate opens the gate only while something stands on it: leave the echo there,
+    fetch the energy tank behind the gate, and go on to the ruins; or fall back to the echo at any time."""
+    r = Room("trial", "metal", 2, 1, (0x2A, 5), (30, 9), items=[(8, 11, ECHO), (24, 12, ENERGY)], enemies=[],
+             doors=[("ruins", "right", 0, 0, 1)], hatch=(16, 9), plate=(3, 12))
+    r.air(2, 3, 30, 13)
+    r.solid(7, 12, 10, 13)           # the pedestal
+    r.solid(16, 3, 18, 9)
+    r.air(16, 9, 18, 13)
+    r.solid(28, 10, 32, 13)
+    r.air(30, 6, 32, 10)
+    r.slope(3, 12, PAD_END, PAD, PAD_END | 0x40)
+    r.open_doors()
+    return r
+
+
+from opening import OPENING  # noqa: E402  (needs what is above)
+
+ROOMS = [ice_cave, lava_cave, den, ruins, trial] + OPENING
+# room, block Samus stands in, what she carries (4: morph ball, 0x200: ledge grip, 0x1000: bombs, and more of everything; 0x800: ten missiles):
+# the start of the game, and others that the page (play/) can choose: before the mini boss, before the great boss, and the older rooms
+STARTS = [("ship", 27, 24, 4), ("ice", 5, 28, 0x1204), ("ruins", 4, 25, 0x1204), ("trial", 13, 12, 0x1204), ("hub", 37, 41, 0x0804), ("maze", 5, 25, 0x1204)]
