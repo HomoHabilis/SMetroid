@@ -144,18 +144,34 @@ def sheet():
 
 
 def maps():
-    """Assembly source of the sprite maps, looking right and left."""
+    """Assembly source of the pictures, looking right and left. The clots have the game's own kind of sprite map. The head and
+    the joints are drawn by draw_neck in undertow.s, which reads its tables from bank EF: q_, all sprites in blocks of 9, 6 or 4
+    and then a 0, and for the sides of the screen c_, the same by columns. Their sprite maps are empty and followed by where the two are."""
     from art import slices
     cells = dict(zip(PARTS, slices(list(PARTS.values()))[1]))
-    out = []
+    words = lambda s: "".join(f", ${v:04X}" for pair in s for v in pair)
+    near, far = [], []
     for name, parts in FRAMES.items():
-        m = [(x + px + PARTS[part].shape[1] // 2, y + py, t, f) for part, x, y in parts for px, py, t, f in cells[part]]
+        m = [(x + px + PARTS[part].shape[1] // 2, y + py, 0x2100 | t | f) for part, x, y in parts for px, py, t, f in cells[part]]
         if name in HIDDEN:                              # the next joint covers that side: the game can only draw so many sprites
             m = [c for c in m if not HIDDEN[name](*c[:2])]
         for side in "rl":
-            out.append(f"m_{name}_{side}: .word {len(m)}")
-            for x, y, t, f in m:
-                if side == "l":
-                    x, f = -x - 16, f ^ 0x4000
-                out.append(f"        .word ${0x8000 | x & 0x1FF:04X}\n        .byte ${y & 255:02X}\n        .word ${0x2100 | t | f:04X}")
-    return "\n".join(out) + "\n"
+            if side == "l":
+                m = [(-x - 16, y, t ^ 0x4000) for x, y, t in m]
+            if name.startswith("spit"):
+                near.append(f"m_{name}_{side}: .word {len(m)}")
+                near += [f"        .word ${0x8000 | x & 0x1FF:04X}\n        .byte ${y & 255:02X}\n        .word ${t:04X}" for x, y, t in m]
+                continue
+            near.append(f"m_{name}_{side}: .word 0, .loword(q_{name}_{side}), .loword(c_{name}_{side})")
+            c = [((y + 48) << 8 | x + 56, t) for x, y, t in m]
+            columns = {}
+            for a, b in c:
+                columns.setdefault(a & 255, []).append((a, b))
+            far.append(f"q_{name}_{side}:")
+            while c:
+                n = next(n for n in (9, 6, 4) if len(c) - n in (0, 4, 6, 8, 9, 10) or len(c) - n > 11)
+                far.append(f"        .word {n}" + words(c[:n]))
+                c = c[n:]
+            far.append(f"        .word 0\nc_{name}_{side}:")
+            far += [f"        .word {len(col)}, {x}" + words(col) for x, col in columns.items()] + ["        .word 0"]
+    return "\n".join(near + ['.segment "BANKEF"'] + far + ['.segment "BANKAC"']) + "\n"

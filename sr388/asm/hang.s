@@ -65,7 +65,11 @@ after_move:
         lda $09A2               ; not without the Ledge Grip
         bit #$0200
         beq @no
-        lda $0B36               ; 2: moving down
+        jsl ring_near | $EF0000 ; a ring is caught from below as well
+        bcc :+
+        pha
+        jmp @take
+:       lda $0B36               ; 2: moving down
         cmp #2
         bne @no
         lda y_pos
@@ -135,7 +139,7 @@ after_move:
         jsl is_open | $EF0000   ; the block above it
         plx
         bcc @drop
-        txa
+@take:  txa
         sta hang_block
         pla
         sta hang_side
@@ -386,6 +390,107 @@ is_ring:
         rtl
 @no:    clc
         rtl
+
+; Is a ring within reach, before Samus or right over her, and does she want to go that way? Carry set: A = side,
+; X = block, Y = its row; and she is drawn to where the ring is in her hand.
+ring_near:
+        lda facing
+        and #$00FF
+        cmp #8
+        beq :+
+        lda #$0200
+        bra :++
+:       lda #$0100
+:       sta $14
+        and held
+        beq @no
+        lda y_pos
+        sec
+        sbc #HAND
+        bmi @no
+        pha
+        and #$000F
+        cmp #12
+        pla
+        bcs @no
+        lsr a
+        lsr a
+        lsr a
+        lsr a
+        tay
+        sep #$20
+        sta $4202
+        lda room_width
+        sta $4203
+        rep #$20
+        lda x_radius
+        inc a
+        inc a
+        sta $16
+        lda $4216
+        sta $18                 ; the row's first block
+        lda $14                 ; first at arm's length, then overhead
+        cmp #$0100
+        beq :+
+        lda x_pos
+        clc
+        sbc $16
+        bra :++
+:       lda x_pos
+        clc
+        adc $16
+:       jsr @look
+        bcs @found
+        lda x_pos
+        jsr @look
+        bcs @found
+@no:    clc
+        rtl
+@found: lda $1A                 ; its column
+        asl a
+        asl a
+        asl a
+        asl a
+        clc
+        adc #8
+        pha
+        lda $14
+        cmp #$0100
+        beq :+
+        pla
+        sec
+        adc $16
+        bra :++
+:       pla
+        sec
+        sbc $16
+:       sta x_pos
+        sta $0B10
+        lda $14
+        sec
+        rtl
+@look:  lsr a
+        lsr a
+        lsr a
+        lsr a
+        sta $1A
+        clc
+        adc $18
+        tax
+        lda level_bts,x
+        and #$00FF
+        cmp #HOLD
+        bne :+
+        txa
+        asl a
+        tax
+        lda level,x
+        and #$F000
+        bne :+
+        sec
+        rts
+:       clc
+        rts
 
 ; X = block. Carry set if a hand can hold on to it.
 is_solid:

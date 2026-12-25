@@ -49,7 +49,8 @@ def chasm():
     r.solid(45, 10, 64, 32)
     r.solid(61, 0, 64, 6)
     r.solid(41, 22, 46, 32)
-    r.solid(38, 16, 43, 18)
+    r.solid(38, 17, 43, 19)
+    r.solid(43, 13, 46, 16)
     r.solid(26, 24, 32, 28)
     r.slope(25, 27, UP)
     r.slope(32, 27, DOWN)
@@ -63,25 +64,24 @@ def chasm():
 
 def cliffs():
     """Up from ledge to ledge."""
-    r = surface("cliffs", 2, 3, (12, 1), [("ship", "left", 2, 3, 1), ("ridge", "right", 0, 0, 0)], items=[(4, 23, R.ENERGY)])
+    r = surface("cliffs", 2, 3, (12, 1), [("ship", "left", 2, 3, 1), ("ridge", "right", 0, 0, 0)], items=[(4, 27, R.ENERGY)])
     r.air(3, 0, 29, 42)
     r.air(0, 38, 3, 42)
-    r.solid(20, 36, 32, 48)
-    r.solid(8, 30, 17, 32)
-    r.solid(27, 30, 32, 32)
-    r.solid(18, 24, 25, 26)
-    r.solid(5, 18, 14, 20)
-    r.solid(12, 14, 16, 20)
+    r.solid(20, 37, 32, 48)
+    r.solid(8, 32, 17, 34)
+    r.solid(18, 27, 25, 29)
+    r.solid(3, 22, 14, 24)
+    r.solid(3, 18, 10, 22)
+    r.solid(11, 14, 16, 16)
     r.solid(19, 10, 32, 12)
-    r.solid(3, 24, 10, 27)              # a pocket in the wall, closed with loose rock
-    r.solid(3, 18, 8, 23)
-    r.air(3, 23, 7, 24)
-    r.bomb(7, 23, 8, 24)
+    r.solid(3, 24, 8, 27)               # a pocket in the wall, closed with loose rock
+    r.solid(3, 28, 10, 31)
+    r.bomb(7, 27, 8, 28)
     r.solid(3, 0, 6, 9)
     r.air(29, 6, 32, 10)
     r.slope(19, 41, UP)
-    r.decor += [("tree", 11.5, 42), ("reeds", 5, 42), ("small", 16, 42), ("reeds", 28, 36), ("boulder", 23, 36), ("reeds", 11, 30), ("marker", 21, 24), ("tree2", 8.5, 18), ("reeds", 24, 10), ("small", 28, 10)]
-    r.enemies += [("hopper", 23, 36), ("snail", 12, 30), ("snail", 21, 24), ("hopper", 9, 18), ("snail", 24, 10), ("dusk", 14, 26, 0, 2), ("dusk", 25, 17, 80, 3)]
+    r.decor += [("tree", 11.5, 42), ("reeds", 5, 42), ("small", 16, 42), ("reeds", 28, 37), ("boulder", 23, 37), ("reeds", 12, 32), ("marker", 22, 27), ("tree2", 7, 18), ("reeds", 12.5, 22), ("reeds", 24, 10), ("small", 28, 10)]
+    r.enemies += [("hopper", 25, 37), ("snail", 13, 32), ("snail", 22, 27), ("snail", 24, 10), ("dusk", 14, 26, 0, 2), ("dusk", 25, 17, 80, 3)]
     r.open_doors()
     return r
 
@@ -95,6 +95,9 @@ def ridge():
     r.air(0, 6, 2, 10)
     r.solid(9, 16, 13, 32)
     r.solid(13, 22, 17, 32)
+    r.solid(9, 13, 11, 16)
+    r.solid(13, 19, 15, 22)
+    r.solid(17, 25, 19, 32)
     r.solid(16, 11, 21, 14)
     r.solid(18, 14, 20, 18)
     r.solid(25, 0, 36, 1)               # an arch, and two rings on chains under it
@@ -106,7 +109,7 @@ def ridge():
     r.slope(37, 26, UP)
     r.solid(24, 23, 30, 25)
     r.air(46, 22, 48, 26)
-    r.decor += [("tree2", 5, 10), ("reeds", 11, 16), ("small", 15, 22), ("reeds", 18.5, 11), ("stump", 41.5, 9), ("boulder", 21, 28), ("tree", 32.5, 28), ("reeds", 27, 23), ("reeds", 41, 26),
+    r.decor += [("tree2", 5, 10), ("reeds", 12, 16), ("small", 16, 22), ("reeds", 18.5, 11), ("stump", 41.5, 9), ("boulder", 21, 28), ("tree", 32.5, 28), ("reeds", 27, 23), ("reeds", 41, 26),
                 ("small", 45, 26)]
     r.enemies += [("skimmer", 24, 4), ("skimmer", 25, 17), ("hopper", 22, 28), ("hopper", 33, 28), ("snail", 42, 26), ("snail", 26, 23), ("dusk", 30, 5, 0, 2)]
     r.open_doors()
@@ -119,8 +122,9 @@ def mouth():
     r.air(2, 0, 30, 42)
     r.air(0, 22, 2, 26)
     r.solid(0, 26, 12, 48)
-    r.solid(15, 20, 21, 22)
-    r.solid(7, 14, 15, 16)
+    r.solid(15, 21, 21, 23)
+    r.solid(7, 16, 15, 18)
+    r.solid(16, 12, 18, 15)
     r.solid(18, 10, 32, 13)
     r.solid(25, 13, 32, 28)
     r.slope(24, 13, FLIP | UP)
@@ -130,8 +134,8 @@ def mouth():
     r.solid(28, 28, 32, 38)
     r.air(28, 38, 32, 42)
     r.slope(17, 41, DOWN)
-    r.decor += [("marker", 3.5, 26), ("reeds", 9.5, 26), ("reeds", 18, 20), ("tree2", 24.5, 10), ("reeds", 10, 14), ("small", 14, 31), ("reeds", 24.5, 36), ("boulder", 23, 42), ("small", 28, 42)]
-    r.enemies += [("hopper", 19, 20), ("snail", 23, 10), ("hopper", 24, 42), ("skimmer", 18, 27), ("snail", 6, 26), ("snail", 14, 31)]
+    r.decor += [("marker", 3.5, 26), ("reeds", 9.5, 26), ("reeds", 18, 21), ("tree2", 24.5, 10), ("reeds", 10, 16), ("small", 14, 31), ("reeds", 24.5, 36), ("boulder", 23, 42), ("small", 28, 42)]
+    r.enemies += [("hopper", 19, 21), ("snail", 23, 10), ("hopper", 24, 42), ("skimmer", 18, 27), ("snail", 6, 26), ("snail", 14, 31)]
     r.open_doors()
     return r
 
@@ -183,12 +187,14 @@ def shaft():
     r.air(27, 23, 31, 26)
     r.grate(26, 23, 27, 26)
     r.solid(29, 25, 30, 26)
-    r.slope(10, 11, FLIP | DOWN)
+    r.solid(10, 12, 12, 14)             # steps: nowhere more than five blocks up
+    r.solid(10, 23, 12, 25)
+    r.solid(10, 44, 12, 46)
     r.slope(22, 33, FLIP | UP)
     r.slope(3, 57, DOWN)
     r.decor += [("bells", 6.5, 10), ("fangs", 20, 3), ("fangs", 12, 3), ("teeth", 18, 16), ("bells", 5.5, 21), ("bells", 27.5, 32), ("teeth", 15, 37), ("bells", 7.5, 42), ("bells", 17.5, 48),
                 ("teeth", 8.5, 58), ("bells", 13, 58), ("teeth", 20.5, 58), ("fangs", 6, 24), ("fangs", 26, 35), ("fangs", 5, 45), ("fangs", 16, 29)]
-    r.enemies += [("louse", 17, 16), ("toad", 6, 21), ("louse", 15, 27), ("toad", 26, 32), ("louse", 15, 37), ("toad", 12, 58), ("leech", 25, 3), ("leech", 15, 29), ("leech", 17, 18), ("leech", 26, 35)]
+    r.enemies += [("louse", 17, 16), ("louse", 15, 27), ("toad", 26, 32), ("louse", 15, 37), ("toad", 12, 58), ("leech", 25, 3), ("leech", 15, 29), ("leech", 17, 18), ("leech", 26, 35)]
     r.open_doors()
     return r
 
@@ -235,6 +241,7 @@ def hub():
     r.solid(0, 26, 13, 30)
     r.solid(16, 21, 21, 23)
     r.solid(22, 16, 29, 18)
+    r.solid(29, 13, 31, 15)
     r.solid(0, 10, 18, 13)
     r.solid(0, 0, 10, 6)                # the cave behind the ice
     r.solid(5, 10, 6, 11)
@@ -242,19 +249,19 @@ def hub():
     r.solid(8, 6, 10, 10)
     r.solid(31, 10, 48, 13)
     r.air(45, 6, 48, 10)
-    r.solid(16, 31, 27, 33)
-    r.solid(30, 36, 37, 38)
+    r.solid(17, 32, 27, 34)
+    r.solid(13, 29, 16, 31)
+    r.solid(30, 37, 37, 39)
     r.solid(41, 24, 48, 38)
     r.air(45, 38, 48, 42)
     r.solid(0, 30, 7, 38)
     r.air(0, 38, 3, 42)
     r.solid(3, 38, 5, 42)
     r.bomb(3, 40, 5, 42)
-    r.slope(13, 27, FLIP | DOWN)
     r.slope(40, 25, FLIP | UP)
-    r.decor += [("bells", 6, 26), ("bells", 13, 10), ("fangs", 14, 3), ("fangs", 25, 3), ("fangs", 36, 3), ("teeth", 18.5, 21), ("bells", 25, 16), ("teeth", 38, 10), ("bells", 43, 10), ("bells", 21, 31),
-                ("teeth", 33, 36), ("bones", 36, 42), ("bells", 9.5, 42), ("teeth", 16.5, 42), ("teeth", 24, 42), ("fangs", 15, 13), ("fangs", 34, 13), ("fangs", 4.5, 13)]
-    r.enemies += [("toad", 14, 10), ("louse", 18, 21), ("louse", 25, 16), ("louse", 21, 31), ("louse", 33, 36), ("toad", 27, 42), ("toad", 14, 42), ("leech", 20, 3), ("leech", 30, 3), ("leech", 18, 23), ("leech", 36, 13)]
+    r.decor += [("bells", 6, 26), ("bells", 13, 10), ("fangs", 14, 3), ("fangs", 25, 3), ("fangs", 36, 3), ("teeth", 18.5, 21), ("bells", 25, 16), ("teeth", 38, 10), ("bells", 43, 10), ("bells", 21, 32),
+                ("teeth", 33, 37), ("bones", 36, 42), ("bells", 9.5, 42), ("teeth", 16.5, 42), ("teeth", 24, 42), ("fangs", 15, 13), ("fangs", 34, 13), ("fangs", 4.5, 13)]
+    r.enemies += [("toad", 14, 10), ("louse", 22, 32), ("louse", 33, 37), ("toad", 27, 42), ("toad", 14, 42), ("leech", 20, 3), ("leech", 30, 3), ("leech", 18, 23), ("leech", 36, 13)]
     r.open_doors()
     return r
 
@@ -267,13 +274,14 @@ def alcove():
     r.solid(0, 26, 9, 32)
     r.solid(13, 22, 20, 24)
     r.solid(23, 16, 32, 18)
+    r.solid(21, 18, 23, 20)
     r.hold((18, 12), (12, 8))
     r.solid(0, 9, 10, 13)
     r.solid(23, 26, 32, 32)
     r.slope(22, 27, UP)
     r.slope(9, 27, DOWN)
     r.decor += [("bells", 5.5, 26), ("fangs", 20, 3), ("fangs", 8, 3), ("teeth", 16, 22), ("bells", 25, 16), ("teeth", 16, 28), ("bells", 26.5, 26), ("bells", 2.5, 9), ("fangs", 5, 13), ("fangs", 26, 18)]
-    r.enemies += [("louse", 16, 22), ("toad", 27, 16), ("toad", 18, 28), ("leech", 13, 3), ("leech", 24, 3), ("leech", 27, 18)]
+    r.enemies += [("toad", 27, 16), ("toad", 18, 28), ("leech", 13, 3), ("leech", 24, 3), ("leech", 27, 18)]
     r.open_doors()
     return r
 
@@ -335,10 +343,10 @@ def maze():
 
 def cistern():
     """The great boss, see asm/undertow.s: a deep pool between two shores, ledges over them, and rings over the water."""
-    r = rain("cistern", 2, 2, (17, 8), [("maze", "right", 0, 0, 1), ("chute", "left", 1, 1, 0)], items=[(1, 25, R.CHARGE)], lava=424, fx="water", front=27)
+    r = rain("cistern", 2, 2, (17, 8), [("maze", "right", 0, 0, 1), ("chute", "left", 1, 1, 0)], items=[(1, 25, R.CHARGE)], lava=424, fx="water", still_back=True, front=27)
     r.air(3, 3, 29, 30)
     r.air(29, 6, 32, 10)
-    r.solid(23, 10, 32, 13)
+    r.solid(28, 10, 32, 13)
     r.solid(0, 20, 5, 22)
     r.air(0, 22, 5, 26)                 # the way out, shut with rocks
     r.solid(26, 20, 32, 22)
@@ -349,7 +357,7 @@ def cistern():
     r.solid(3, 3, 6, 8)
     r.solid(3, 8, 5, 12)
     r.hold((7, 13), (13, 13), (19, 13), (25, 13))
-    r.decor += [("fangs", 10, 3), ("fangs", 16, 3), ("bells", 28, 10), ("bells", 3, 20), ("teeth", 27.5, 20), ("teeth", 26.5, 26), ("bells", 8.5, 26), ("bones", 16, 30), ("fangs", 27.5, 13), ("small", 23, 26)]
+    r.decor += [("fangs", 10, 3), ("fangs", 16, 3), ("bells", 30, 10), ("bells", 3, 20), ("teeth", 27.5, 20), ("teeth", 26.5, 26), ("bells", 8.5, 26), ("bones", 16, 30), ("fangs", 30, 13), ("small", 23, 26)]
     r.enemies += [("undertow", 16, 37)] + [("clot", 16, 20)] * 3
     r.open_doors()
     return r

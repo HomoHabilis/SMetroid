@@ -33,6 +33,7 @@ class Room:
     hatch: tuple = (0, 6)          # metal rooms: block of the hatch's upper left corner
     lamps: tuple = ()              # small lights on metal: x, y in pixels, half width
     fx: str = ""                   # "rain" or "water"; the height of the water is in lava
+    still_back: bool = False       # the background does not waver under water: that costs 10 of the 262 lines of a frame
     front: int = 0                 # from this row on the rock hides enemies that are behind it
     station: tuple = ()            # block of a save station
     locks: tuple = ()              # red hatches: "left" or "right" (where it faces), block of its upper end

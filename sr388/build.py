@@ -283,7 +283,7 @@ ENEMIES = {
     "louse": (partial(art.dressed_sheet, "beetle", "rain"), art.rain.SLATE, 20, 8, 12, 7, 0x21, 0x2000, "beetle_init", "beetle_main", 0x802D),
     "listener": (art.listener.sheet, art.listener.COLOURS, 10800, 20, 34, 25, 0x2D, 0x2800, "listen_init", "listen_main", "listen_shot", "listen_touch"),
     "stone": (art.listener.stone_sheet, art.listener.COLOURS, 100, 10, 12, 13, 0x21, 0x2800, "stone_init", "stone_main", "stone_shot"),
-    "undertow": (art.undertow.sheet, art.undertow.COLOURS, 11400, 20, 36, 22, 0x2D, 0x2800, "under_init", "under_main", "under_shot", "under_touch"),
+    "undertow": (art.undertow.sheet, art.undertow.COLOURS, 11100, 20, 36, 22, 0x2D, 0x2800, "under_init", "under_main", "under_shot", "under_touch"),
     "clot": (art.undertow.sheet, art.undertow.COLOURS, 20, 12, 5, 5, 0x21, 0x2D00, "clot_init", "clot_main", "clot_shot"),
     "glim": (partial(art.dressed_sheet, "moth", "rain"), art.rain.SLATE, 10, 0, 6, 6, 0x21, 0x2400, "moth_init", "moth_main", 0x804C),
 }
@@ -533,7 +533,7 @@ def build(src):
                        + w(2) + long(0x7E, 0x4800) + w(0x4C00, 0x800) + w(0))
         fx = rom.add(0x83, {"": w(0, -1, -1, 0) + bytes([0, 0, 2, 2, 0, 0, 0, 0]),
                             "lava": w(0, r.lava or 0, -1, 0) + bytes([0, 2, 2, 0x1E, 0x0B, 0, 0, 2]),
-                            "water": w(0, r.lava or 0, -1, 0) + bytes([0, 6, 2, 0x18, 3, 0, 0, 0x48]),
+                            "water": w(0, r.lava or 0, -1, 0) + bytes([0, 6, 2, 0x18, 1 if r.still_back else 3, 0, 0, 0x48]),
                             "rain": w(0, -1, -1, 0) + bytes([0, 0x0A, 2, 0x0E, 0, 0, 0, 0x22])}[r.fx or ("lava" if r.lava else "")])
         head = bytes([n, 0, *r.map, r.w, r.h, 0x70, 0xA0, 0]) + w(r.door_list, 0xE5E6)
         state = data[r.name]["level"] + bytes([data[r.name]["tileset"], *r.music]) + w(fx, enemies, enemy_set) \

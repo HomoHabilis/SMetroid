@@ -40,6 +40,10 @@ m_x     = state + 19 * NEXT      ; where the bow begins, and the straight lower 
 m_y     = state + 19 * NEXT + 2
 old_x   = state + 19 * NEXT + 4
 old_y   = state + 19 * NEXT + 6
+aim_x   = state + 19 * NEXT + 8 ; where it strikes
+aim_y   = state + 19 * NEXT + 10
+low_x   = state + 19 * NEXT + 12 ; where the lower part begins, in sixteenths
+low_y   = state + 19 * NEXT + 14
 ; a clot's
 flying  = $0FA8
 
@@ -54,7 +58,7 @@ water_v = $197C
 water_t = $1980
 
 LIFE    = 10000                 ; the game must not see its health run out: it is beaten below this
-HALF    = 10700
+HALF    = 10550
 JOINTS  = 12
 FIRST   = 4 * NEXT              ; the first joint, and what comes after the last one
 AFTER   = FIRST + JOINTS * NEXT
@@ -141,6 +145,9 @@ under_init:
         sta water
         rtl
 :       jsl shut_exit | $820000
+        lda e_props             ; the head is drawn there too
+        ora #$0100
+        sta e_props
         lda #.loword(draw_neck)
         sta $178C
         lda #$00AC
@@ -382,15 +389,24 @@ spitting:
         rts
 @one:   jmp throw
 
-; it aims where she will not be if she keeps going
+; it strikes where she was a moment before: whoever moves when the jaws open wide gets away
 rearing:
-        dec count
+        lda count
+        cmp #14
+        bne :+
+        lda s_x
+        sta aim_x
+        lda s_y
+        sta aim_y
+        show l_wide
+        noise $002D
+:       dec count
         bne @end
         lda #STRIKING
         sta state
         lda #16
         sta count
-        lda s_x
+        lda aim_x
         cmp #64
         bcs :+
         lda #64
@@ -401,7 +417,7 @@ rearing:
         sbc e_x                 ; there in 16 frames
         jsr times16
         sta vx
-        lda s_y
+        lda aim_y
         cmp #240
         bcs :+
         lda #240
@@ -412,8 +428,6 @@ rearing:
         sbc e_y
         jsr times16
         sta vy
-        show l_wide
-        noise $002D
 @end:   rts
 times16:
         asl a
@@ -725,7 +739,11 @@ neck:   lda e_x
         lda snake
         beq @bow
         jmp follow
-@bow:   lda #NECK               ; its end changes sides when the head turns
+@bow:   lda clock               ; the upper and the lower half take turns: together they would slow the game down
+        lsr a
+        bcc @high
+        jmp @low
+@high:  lda #NECK               ; its end changes sides when the head turns
         ldy face
         beq :+
         lda #.loword(-NECK)
@@ -828,6 +846,20 @@ neck:   lda e_x
         tax
         cpx #THICK
         bne @upper
+        lda $30
+        sta low_x
+        lda $32
+        sta low_y
+        rts
+@low:   lda e_x + THICK - NEXT
+        sta old_x
+        lda e_y + THICK - NEXT
+        sta old_y
+        lda low_x
+        sta $30
+        lda low_y
+        sta $32
+        ldx #THICK
         lda #ROOT_X             ; and straight down to the root, six steps again
         sec
         sbc m_x
@@ -1029,43 +1061,11 @@ under_shot:
         jsl $8090CB
         rtl
 
-; the game calls this when all enemies and Samus are drawn, so the neck is behind them
+; the game calls this when all enemies and Samus are drawn, so it is behind them. The game's own way to draw takes too long for
+; ninety sprites: that costs a third of a frame, and the game would slow down
 draw_neck:
-        lda state
-        cmp #GONE
-        bcs @end
-        ldx #FIRST
-@joint: lda e_x,x
-        sec
-        sbc $0911
-        sta $14
-        clc
-        adc #24
-        cmp #256 + 48
-        bcs @next
-        lda e_y,x
-        sec
-        sbc $0915
-        sta $12
-        clc
-        adc #8
-        cmp #256
-        bcs @next
-        lda e_colour
-        sta $03
-        lda e_tiles
-        sta $00
-        ldy e_map,x
-        phx
-        jsl $818AB8
-        plx
-@next:  txa
-        clc
-        adc #NEXT
-        tax
-        cpx #AFTER
-        bne @joint
-@end:   rtl
+        jsl draw_all | $EF0000
+        rtl
 
 ; ---- the clots
 clot_init:
@@ -1239,3 +1239,340 @@ open_both:
         .byte 30, 6
         .word ROCKS_OPEN
         rtl
+
+; see draw_neck. Y is the place of the next sprite, X where the tables are read, which lie in this bank: see undertow.py
+.segment "BANKEF"
+SPRITES = $0590                 ; where the next sprite goes, 4 bytes each
+start   = $22
+at_x    = $26                   ; its upper left corner on the screen, 56 and 48 pixels from the middle
+at_y    = $28
+.macro one_sprite n
+        clc
+        lda f:$EF0002 + 4 * n,x
+        adc $18
+        sta $0370 + 4 * n,y
+        clc
+        lda f:$EF0004 + 4 * n,x
+        adc $1A
+        sta $0372 + 4 * n,y
+.endmacro
+draw_all:
+        lda state
+        cmp #GONE
+        bcc :+
+        rtl
+:       lda SPRITES
+        sta start
+        lda e_colour
+        ldy $0F9C               ; it flashes when it is hurt
+        beq :+
+        ldy clock
+        sty $16
+        lsr $16
+        lsr $16
+        bcc :+
+        lda #0
+:       clc
+        adc e_tiles
+        sta $1A
+        jsr head
+        ldx #FIRST
+@joint: lda e_x,x               ; 24 pixels to each side
+        sec
+        sbc $0911
+        sta $14
+        clc
+        adc #24
+        cmp #256 + 48
+        bcs @next
+        lda e_y,x
+        sec
+        sbc $0915
+        cmp #.loword(-24)       ; (above or below it does no harm, but the game shows no lines from 256 on)
+        bcs :+
+        cmp #248
+        bcs @next
+:       xba
+        and #$FF00
+        clc
+        adc $14
+        sec
+        sbc #$3038              ; the tables count from 56 pixels to the left and 48 above
+        sta $18
+        phx
+        ldy e_map,x             ; the empty map, and then where the tables are
+        lda $14
+        sec
+        sbc #24
+        cmp #256 - 48 + 1
+        bcs @side
+        lda a:$0002,y
+        tax
+        ldy SPRITES
+        cpy #$0200 - 4 * 9      ; (no more than fit)
+        bcs @full
+        lda f:$EF0000,x
+        jsr block
+        bra @drawn
+@side:  lda $14
+        sec
+        sbc #56
+        sta at_x
+        lda a:$0004,y
+        tax
+        ldy SPRITES
+        cpy #$0200 - 4 * 9
+        bcs @full
+        jsr by_columns
+@drawn: sty SPRITES
+@full:  plx
+@next:  txa
+        clc
+        adc #NEXT
+        tax
+        cpx #AFTER
+        beq :+
+        jmp @joint
+:       ldx start               ; and all of them are large
+@size:  cpx SPRITES
+        bcs @end                ; (also when all places were taken and begun again)
+        lda f:$81859F,x
+        sta $16
+        txa
+        and #$001F
+        bne @one
+        txa
+        clc
+        adc #$0020
+        cmp SPRITES
+        beq @eight
+        bcs @one
+@eight: tax
+        lda ($16)
+        ora #$AAAA
+        sta ($16)
+        bra @size
+@one:   lda ($16)
+        ora f:$8183A1,x
+        sta ($16)
+        inx
+        inx
+        inx
+        inx
+        bra @size
+@end:   rtl
+
+; the head, 48 pixels to each side
+head:   lda e_x
+        sec
+        sbc $0911
+        sta $14
+        sec
+        sbc #56
+        sta at_x
+        clc
+        adc #56 + 48
+        cmp #256 + 96
+        bcs @out
+        lda e_y
+        sec
+        sbc $0915
+        sta $12
+        sec
+        sbc #48
+        sta at_y
+        clc
+        adc #96
+        cmp #240 + 96
+        bcs @out
+        ldy SPRITES             ; (no more than fit)
+        cpy #$0200 - 4 * 25
+        bcs @out
+        lda at_y
+        xba
+        and #$FF00
+        clc
+        adc at_x
+        sta $18
+        ldx e_map
+        lda $12                 ; (up to 32 lines above or below the screen nothing is shown)
+        sec
+        sbc #6
+        cmp #233
+        bcs @edge
+        lda $14
+        sec
+        sbc #48
+        cmp #256 - 96 + 1
+        bcs @side
+        lda f:$AC0002,x
+        tax
+        jsr quick
+        bra @done
+@side:  lda f:$AC0004,x
+        tax
+        jsr by_columns
+        bra @done
+@edge:  lda f:$AC0002,x
+        tax
+        jsr slow
+@done:  sty SPRITES
+@out:   rts
+
+; at the left or right side of the screen: whole columns are left out
+by_columns:
+        lda f:$EF0000,x
+        bne :+
+        rts
+:       sta $16
+        lda $18
+        sta $1C
+        lda f:$EF0002,x
+        clc
+        adc at_x
+        cmp #256
+        bcc @on
+        cmp #.loword(-15)
+        bcs @part
+        lda $16                 ; not to be seen
+        asl a
+        asl a
+        sta $16
+        txa
+        clc
+        adc $16
+        clc
+        adc #4
+        tax
+        bra by_columns
+@part:  lda $18                 ; (what the place lacks on the left has been taken from the height)
+        clc
+        adc #$0100
+        sta $1C
+        phx
+        tyx
+        lda $16
+        sta $1E
+@bits:  lda f:$81859F,x
+        sta $12
+        lda ($12)
+        ora f:$81839F,x
+        sta ($12)
+        inx
+        inx
+        inx
+        inx
+        dec $1E
+        bne @bits
+        plx
+@on:    inx
+        inx
+@sprite:
+        clc
+        lda f:$EF0002,x
+        adc $1C
+        sta $0370,y
+        clc
+        lda f:$EF0004,x
+        adc $1A
+        sta $0372,y
+        inx
+        inx
+        inx
+        inx
+        iny
+        iny
+        iny
+        iny
+        dec $16
+        bne @sprite
+        inx
+        inx
+        bra by_columns
+
+; all blocks of a table
+quick:  lda f:$EF0000,x
+        bne :+
+        rts
+:       jsr block
+        txa
+        clc
+        adc $16
+        tax
+        inx
+        inx
+        bra quick
+; one block of A sprites. Place and picture are one addition each; written out, as counting would take as long as drawing
+block:  sta $16
+        cmp #6
+        bcc @four
+        beq @six
+        one_sprite 8
+        one_sprite 7
+        one_sprite 6
+@six:   one_sprite 5
+        one_sprite 4
+@four:  one_sprite 3
+        one_sprite 2
+        one_sprite 1
+        one_sprite 0
+        tya
+        asl $16
+        asl $16
+        adc $16
+        tay
+        rts
+
+; at the upper or lower edge, one by one
+slow:   lda f:$EF0000,x
+        bne :+
+        rts
+:       sta $16
+@sprite:
+        lda f:$EF0003,x
+        and #$00FF
+        clc
+        adc at_y
+        cmp #240
+        bcc :+
+        cmp #.loword(-15)
+        bcc @next
+:       sta $12
+        lda f:$EF0002,x
+        and #$00FF
+        clc
+        adc at_x
+        cmp #256
+        bcc @on
+        cmp #.loword(-15)
+        bcc @next
+        sta $0370,y
+        phx                     ; partly beyond the left side
+        tyx
+        lda f:$81859F,x
+        sta $18
+        lda ($18)
+        ora f:$81839F,x
+        sta ($18)
+        plx
+        bra :+
+@on:    sta $0370,y
+:       lda $12
+        sta $0371,y
+        clc
+        lda f:$EF0004,x
+        adc $1A
+        sta $0372,y
+        iny
+        iny
+        iny
+        iny
+@next:  inx
+        inx
+        inx
+        inx
+        dec $16
+        bne @sprite
+        inx
+        inx
+        bra slow
