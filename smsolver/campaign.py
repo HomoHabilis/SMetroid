@@ -1173,7 +1173,8 @@ class Campaign:
             return False
         gear, arms, had = self.gear(), self.arms(), [g.u16(at) or it["kind"] != k for k, at in (("missile", 0x9C8), ("super", 0x9CC), ("pb", 0x9D0))]
         r = g.attempts("event" if it["kind"] == "trigger" else "item", it["id"] + 640 * (it["kind"] == "trigger"), targets=[i], bombs=self.needs_bombs(near), seconds=seconds,
-                       tries=3 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
+                       tries=5 + self.hopeless.get(it["id"], 0) // 1500 if VALUE.get(it["kind"], 0) >= 4000
+                       else 3 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
         self.say(f"  ITEM {it['kind']} #{it['id']} in {room.ptr:04X}", describe(r))
         if r.found:
             g.settle()
@@ -1189,7 +1190,9 @@ class Campaign:
                                   ("boss", w.rom.door(k[2][1]).dest) not in lost}
             self.save(f"{it['kind']}{it['id']}")
         else:
-            self.give_up(it, near, max(4000, self.item_value(it)))
+            # New ways depend on the best items: try those again soon, for longer each time.
+            best = VALUE.get(it["kind"], 0) >= 4000
+            self.give_up(it, near, 1500 if best else max(4000, self.item_value(it)))
         return bool(r.found)
 
     def run(self, until, seconds=30):
