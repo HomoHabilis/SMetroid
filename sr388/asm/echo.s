@@ -28,6 +28,12 @@ flying          = $7FFE88       ; frames left before she gives up
 gate            = $7FFE8A       ; 0 not looked at yet, 1 shut, 2 open
 gate_wait       = $7FFE8C
 gate_room       = $7FFE8E
+plate           = $7FFE90       ; 0 up, 1 half way, 2 down
+plate_wait      = $7FFE92
+echo_radius     = $7FFE94
+move_type       = $0A1F
+level           = $7F0002
+level_bts       = $7F6402
 trail           = $7FFEA0       ; eight places: x and y
 
 FASTEST         = 14
@@ -63,6 +69,8 @@ echo_frame:
         sta flying
         sta gate
         sta gate_wait
+        sta plate
+        sta plate_wait
 :       jsr gate_check
         lda flying
         beq :+
@@ -113,6 +121,7 @@ leave:  lda $079B
         sta echo_y
         ldx #6                  ; how much room there is for her
         lda y_radius
+        sta echo_radius
         cmp #9
         bcc :+
         ldx #4
@@ -373,22 +382,15 @@ gate_check:
         cmp #TRIAL
         beq :+
         rts
-:       lda gate_wait           ; the gate is still moving
+:       jsr plate_move
+        lda gate_wait           ; the gate is still moving
         beq :+
         dec a
         sta gate_wait
         rts
-:       lda x_pos
-        ldx y_pos
-        jsr on_plate
-        bcs @down
-        lda echo_room
-        beq @up
-        lda echo_y
-        tax
-        lda echo_x
-        jsr on_plate
-        bcs @down
+:       lda plate
+        cmp #2
+        beq @down
 @up:    lda gate
         cmp #1
         beq @done
@@ -417,19 +419,164 @@ gate_check:
 @done:  rts
 
 ; Carry set if something at A, X stands on the plate
+; Once it is down its whole width counts, before that only the middle: she steps up on it before it gives way
 on_plate:
         sec
-        sbc #PLATE_X
-        cmp #PLATE_W
+        sbc #PLATE_X * 16
+        cmp #48
         bcs @no
-        cpx #PLATE_Y - 26
+        pha
+        lda plate
+        cmp #1
+        pla
+        bcs :+
+        cmp #10
         bcc @no
-        cpx #PLATE_Y
+        cmp #38
+        bcs @no
+:
+        cpx #PLATE_Y * 16 - 16
+        bcc @no
+        cpx #PLATE_Y * 16 + 16
         bcs @no
         sec
         rts
 @no:    clc
         rts
+
+; The plate goes down in two steps under a weight, and takes what stands on it along; up again without one.
+; The game stands Samus on slope blocks by their shape, so each step has a shape of its own.
+plate_move:
+        lda plate_wait
+        beq :+
+        dec a
+        sta plate_wait
+        rts
+:       lda x_pos
+        ldx y_pos
+        jsr on_plate
+        bcs @down
+        lda echo_room
+        beq @up
+        lda echo_y
+        tax
+        lda echo_x
+        jsr on_plate
+        bcs @down
+@up:    lda plate
+        beq :+
+        dec a
+        jmp @set
+:       rts
+@down:  lda plate
+        cmp #2
+        bne :+
+        rts
+:       lda x_pos
+        ldx y_pos
+        jsr on_plate
+        bcc :+
+        lda move_type           ; not in the middle of a jump over it
+        and #$00FF
+        cmp #2
+        beq @fly
+        cmp #3
+        beq @fly
+        lda y_pos
+        clc
+        adc #3
+        ldx y_radius
+        jsr above_floor
+        sta y_pos
+        sta $0B14
+        bra :+
+@fly:   lda echo_room
+        bne :+
+        rts
+:       lda echo_room
+        beq :+
+        lda echo_y
+        tax
+        lda echo_x
+        jsr on_plate
+        bcc :+
+        lda echo_y
+        clc
+        adc #3
+        pha
+        lda echo_radius
+        tax
+        pla
+        jsr above_floor
+        sta echo_y
+:       lda plate
+        inc a
+@set:   sta plate
+        asl a
+        asl a
+        asl a
+        tax
+        ldy #0
+@block: lda f:shapes + $EF0000,x          ; shape and kind of its three blocks
+        sta $20
+        phx
+        tyx
+        sep #$20
+        sta level_bts + (PLATE_Y * ROOM_W + PLATE_X),x
+        rep #$20
+        tya
+        asl a
+        tax
+        lda level + 2 * (PLATE_Y * ROOM_W + PLATE_X),x
+        and #$0FFF
+        sta $22
+        plx
+        phx
+        txa
+        and #$FFF8
+        tax
+        lda f:shapes + $EF0006,x
+        ora $22
+        sta $22
+        tya
+        asl a
+        tax
+        lda $22
+        sta level + 2 * (PLATE_Y * ROOM_W + PLATE_X),x
+        plx
+        inx
+        inx
+        iny
+        cpy #3
+        bne @block
+        lda plate
+        bne :+
+        jsl plate_0 | $820000
+        bra @wait
+:       dec a
+        bne :+
+        jsl plate_1 | $820000
+        bra @wait
+:       jsl plate_2 | $820000
+@wait:  lda #4
+        sta plate_wait
+@done:  rts
+; A = height of something's middle, X = its radius: not into the floor (near the plate's ends it is thinner)
+above_floor:
+        stx $20
+        sta $22
+        clc
+        adc $20
+        cmp #PLATE_Y * 16 + 17
+        lda $22
+        bcc :+
+        lda #PLATE_Y * 16 + 16
+        sec
+        sbc $20
+:       rts
+shapes: .word $08, $09, $48, $1000
+        .word $0A, $0B, $4A, $1000
+        .word 0, 0, 0, 0
 
 ; The game reads what follows this call through the caller's bank, which has to be one that shows the hardware too:
 ; not one of the extension.
@@ -444,3 +591,10 @@ gate_open:
         .byte GATE_X, GATE_Y
         .word GATE_OPEN
         rtl
+.repeat 3, N
+.ident(.sprintf("plate_%d", N)):
+        jsl $8483D7
+        .byte PLATE_X, PLATE_Y
+        .word .ident(.sprintf("PLATE_%d", N))
+        rtl
+.endrepeat

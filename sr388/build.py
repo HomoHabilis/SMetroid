@@ -25,7 +25,7 @@ SWING_PUSH = 0x10                                       # force of a push on the
 EQUIPMENT = 0x1004                                      # morph ball, bombs
 FG_PAL, BG_PAL = 4, 5
 TILES = 0x280                                           # room for the area's own 8x8 tiles
-FG_TILES = {"ice": 370, "lava": 390, "metal": 340, "ruins": 480}        # as many as that for the foreground
+FG_TILES = {"ice": 370, "lava": 390, "metal": 440, "ruins": 480}        # as many as that for the foreground
 
 # name: (bank, address, room for bytes)
 SEGMENTS = {
@@ -157,9 +157,14 @@ def assemble(rom, symbols):
 def draw_room(r):
     draw_fg, fg_pal, draw_bg, bg_pal = art.LOOKS[r.look]
     fg, bg = draw_fg(r), draw_bg()
-    extra = art.metal.hatch() if r.look == "metal" else []
-    if extra:                                           # further pictures, drawn by a block that changes
-        fg = np.vstack([fg, np.pad(np.hstack(extra), ((0, 0), (0, fg.shape[1] - 256)))])
+    if r.look == "metal":                               # further pictures, drawn by blocks that change
+        extra = [np.hstack(art.metal.hatch())]
+        if r.plate:
+            steps = [art.metal.plate(n) for n in range(3)]
+            x, y = r.plate[0] * 16, r.plate[1] * 16
+            fg[y:y + 32, x:x + 48] = steps[0]
+            extra.append(np.hstack(steps))
+        fg = np.vstack([fg] + [np.pad(e, ((0, 0), (0, fg.shape[1] - e.shape[1]))) for e in extra])
     care = np.zeros(fg.shape, bool)
     for x0, y0, x1, y1 in r.care:
         care[y0:y1, x0:x1] = True
@@ -283,6 +288,17 @@ def add_hatch(rom, blocks):
     return out
 
 
+def add_plate(rom, blocks):
+    """The plate's three steps down: objects that draw 3 x 2 blocks once. The upper ones are slopes until it is down."""
+    out = []
+    for n in range(3):
+        b = blocks[:, n * 3:n * 3 + 3]
+        kind = 0x1000 if n < 2 else 0
+        draw = rom.add(0x84, w(3, *(int(v) | kind for v in b[0])) + bytes([0, 1]) + w(3, *(int(v) | 0x8000 for v in b[1])) + w(0))
+        out.append(rom.add(0x84, w(rts(rom), rom.add(0x84, w(1, draw, 0x86BC)))))
+    return out
+
+
 def rts(rom):
     return rom.add(0x84, b"\x60")
 
@@ -340,11 +356,13 @@ def build(src):
     grey = sum(k * (suit >> s & 31) for k, s in ((.35, 0), (.5, 5), (.15, 10))) / 31
     ghost = [tuple(int(255 * min(1, g * k + c)) for k, c in ((.9, 0), (1.25, .08), (1.3, .26))) for g in grey]
     light_at = rom.far(art.bgr15(np.array(ghost)))
+    for n, high in room.PADS.items():                   # unused shapes of slope blocks
+        rom.put(0x94, 0x8B2B + 16 * n, bytes(16 - h for h in high))
     # the X-Ray Scope becomes the Echo Recall, see asm/echo.s
-    rom.put(0x85, 0x8BD9, w(*(0x28E0 + ord(c) - 65 if c != " " else 0x284E for c in "ECHO RECALL")))
+    rom.put(0x85, 0x8BD5, w(*(0x28E0 + ord(c) - 65 if c != " " else 0x284E for c in "ECHO RECALL")))
     t = rooms["trial"]
     labels = assemble(rom, dict(LIGHT_AT=int.from_bytes(light_at, "little"), TRIAL=list(rooms).index("trial"), GATE_SHUT=gate_shut, GATE_OPEN=gate_opened, GATE_X=t.hatch[0], GATE_Y=t.hatch[1],
-                                PLATE_X=t.plate[0] * 16, PLATE_W=t.plate[2] * 16, PLATE_Y=t.plate[1] * 16, OUR_TILESETS=rom.add(0x8F, w(*tilesets)), START_STATION=STATION, EQUIPMENT=EQUIPMENT,
+                                PLATE_X=t.plate[0], PLATE_Y=t.plate[1], ROOM_W=t.W, **{f"PLATE_{n}": v for n, v in enumerate(add_plate(rom, t.extra[4:]))}, OUR_TILESETS=rom.add(0x8F, w(*tilesets)), START_STATION=STATION, EQUIPMENT=EQUIPMENT,
                                 HATCH_SHUT=shut, HATCH_OPEN=opened, ICE_ROOMS=sum(1 << n for n, r in enumerate(rooms.values()) if r.slippery), **add_moves(rom)))
     rom.put(0x9B, 0xC11A, w(SWING_PUSH))
     for a in (0xEBC2, 0xEBD9, 0xEBED):                  # was the drawing of the beam

@@ -81,6 +81,9 @@ def panels(h, w):
 
 def chamber(room):
     m = room.mask()
+    if room.plate:                                      # drawn on its own, see plate()
+        x, y = room.plate
+        m[y * 16:y * 16 + 16, x * 16:x * 16 + 48] = False
     h, w = m.shape
     d = depth_map(m, 30)
     y, x = np.mgrid[:h, :w]
@@ -180,6 +183,50 @@ def hatch():
         a[:e], a[64 - e:] = shut[32 - e:32], shut[32:32 + e]
         steps.append(a)
     return steps + [shut, leaf(.35, False), leaf(.7, True), leaf(np.pi / 3, True)]
+
+
+def plate(step):
+    """The plate that Samus or her echo can hold down, 48 x 32: a ribbed pad that sinks in a housing in the floor
+    (step 0: up, 2: down). Its three lamps go from a dull red to a bright light."""
+    r = Relief(48, 32)
+    x, y = r.x, r.y
+    e = np.minimum(x, 48 - x)                           # how far from the nearer end
+    top = 10 + (0, 3, 5)[step]
+    # the pad: a bright edge, ribs across it, a brass skirt that vanishes in the housing
+    on = (y > top + np.clip(4 - e, 0, 4) * (1 - step / 3)) & (y < 17) & (e > 1.5)
+    r.put(np.where(on, 6 - .5 * (y - top), OFF), STEEL, .22)
+    r.put(np.where(on & (y > top + 2), 5.6, OFF), BRASS, .12)
+    r.groove(on & (y > top + 2) & (x % 6 < 1.4), 1.4, .30)
+    # the housing: a heavy steel frame, bolted down at both ends
+    body = (y >= 16) & (y < 31)
+    r.put(np.where(body, 7 + 1.5 * np.sqrt(np.clip(1 - ((y - 23.5) / 8) ** 2, 0, 1)), OFF), STEEL, -.12)
+    r.groove(body & (np.abs(y - 18.5) < .5), 1.2, .28)
+    r.groove(body & (np.abs(y - 28.5) < .5), 1.2, .28)
+    r.groove(body & (np.abs(e - 9.5) < .5), 1.4, .3)
+    for cx in (5, 43):
+        r.ball(cx, 23.5, 8, 2.9, 2.9, 3, BRASS)
+        r.groove((np.abs(y - 23.5) < .5) & (np.abs(x - cx) < 2), .8, .3)
+    # the lamps
+    for cx in (15.5, 24, 32.5):
+        q = np.maximum(np.abs(x - cx) - 1.6, 0) ** 2 + (y - 23.5) ** 2
+        r.put(np.where(q < 3.3 ** 2, 9, OFF), HOLE, .05)
+    v, kind, edge, cover = r.light()
+    v = np.where(edge > .45, .05, v)
+    out = np.where(cover > .4, np.maximum(colours(np.clip(v, 0, 1), kind), 1), 0).astype(np.uint8)
+    # outline, darkest colour of the room, so that the pad stands out from what is behind it
+    solid = out > 0
+    ring = np.zeros_like(solid)
+    ring[:-1] |= solid[1:]
+    out[ring & ~solid] = 1
+    py, px = np.mgrid[:32, :48]
+    glow = ((12, 15, 15), (15, 14, 14), (14, 11, 11))[step]
+    for cx in (15.5, 24, 32.5):
+        q = np.maximum(np.abs(px + .5 - cx) - 1.6, 0) ** 2 + (py + .5 - 23.5) ** 2
+        out[q < 2.5 ** 2] = glow[0]
+        out[q < 1.5 ** 2] = glow[1]
+        if step:
+            out[(q < 1) & (py < 24)] = 11
+    return out
 
 
 def machine():

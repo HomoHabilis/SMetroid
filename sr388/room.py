@@ -7,6 +7,7 @@ AIR, SLOPE, SOLID, DOOR, GRAPPLE = 0, 1, 8, 9, 14
 UP, DOWN = 0x12, 0x52              # 45 degree floor rising to the right / falling to the right
 G1, G2, G3, G4 = 0x16, 0x17, 0x57, 0x56  # gentle floor: rising over two blocks, then falling
 FULL = 0x13                        # full block next to a slope: a plain solid one there stops Samus
+PAD_END, PAD, PAD_END_LOW, PAD_LOW = 8, 9, 10, 11     # our own shapes: a plate, raised and half way down, see build.py
 FLIP = 0x80                        # the same on the ceiling
 ENERGY, MISSILE, SPIDER, ECHO, GRAPPLE_BEAM = 0xEED7, 0xEEDB, 0xEF03, 0xEF0F, 0xEF17
 
@@ -28,7 +29,7 @@ class Room:
     slippery: bool = False         # Samus slides, see asm/slide.s
     hatch: tuple = (0, 6)          # metal rooms: block of the hatch's upper left corner
     lamps: tuple = ()              # small lights on metal: x, y in pixels, half width
-    plate: tuple = ()              # a plate in the floor that holds the hatch open: block x, row, width. See asm/echo.s
+    plate: tuple = ()              # a plate that holds the hatch open: block x and row, three wide. See asm/echo.s
 
     def __post_init__(self):
         self.W, self.H = self.w * 16, self.h * 16
@@ -86,11 +87,15 @@ class Room:
         return m
 
 
+# height of the plate over the 16 columns of a block
+PADS = {PAD_END: [0, 0, 2, 4] + [6] * 12, PAD: [6] * 16, PAD_END_LOW: [0, 0, 1, 2] + [3] * 12, PAD_LOW: [3] * 16}
+
+
 def heights(bts):
     """Rows of a slope block that are solid, as a 16x16 mask."""
     k = bts & 0x1F
     x = np.arange(16)
-    top = {0x12: 16 - x, 0x16: 16 - x // 2, 0x17: 8 - x // 2, 0x13: x * 0}[k]
+    top = {0x12: 16 - x, 0x16: 16 - x // 2, 0x17: 8 - x // 2, 0x13: x * 0, **{n: 16 - np.array(PADS[n]) for n in PADS}}[k]
     m = np.arange(16)[:, None] >= top[None, :]
     if bts & 0x40:
         m = m[:, ::-1]
@@ -256,13 +261,14 @@ def trial():
     """Where the Echo Recall is learned. The plate opens the gate only while something stands on it: leave the echo there,
     fetch the energy tank behind the gate, and go on to the ruins; or fall back to the echo at any time."""
     r = Room("trial", "metal", 2, 1, (0x2A, 5), (12, 0), items=[(8, 11, ECHO), (24, 12, ENERGY)], enemies=[],
-             doors=[("ruins", "right", 0, 0, 1)], hatch=(16, 9), plate=(2, 13, 3), lamps=((58, 212, 18),))
+             doors=[("ruins", "right", 0, 0, 1)], hatch=(16, 9), plate=(3, 12))
     r.air(2, 3, 30, 13)
     r.solid(7, 12, 10, 13)           # the pedestal
     r.solid(16, 3, 18, 9)
     r.air(16, 9, 18, 13)
     r.solid(28, 10, 32, 13)
     r.air(30, 6, 32, 10)
+    r.slope(3, 12, PAD_END, PAD, PAD_END | 0x40)
     r.open_doors()
     return r
 
