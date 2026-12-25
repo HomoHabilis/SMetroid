@@ -38,3 +38,9 @@ describes: `terrain.py` ice and rock, `metal.py` the chamber and its hatch, `fly
 
 `play/` is a web page with touch buttons that patches and runs the player's own ROM. After `engine/build.sh` and
 `player/build.sh`, `play/pack.sh sr388/sr388.ips OUTDIR` collects its files.
+
+## Design of the full game
+
+`design/world.py` holds the planned game as data: areas, places, locks, powers, bosses. `python3 sr388/design/check.py`
+proves that it can always be finished, whatever the order, also when a player gets past any one lock by a trick;
+`python3 sr388/design/worldmap.py OUT.svg` draws the map. No ROM is needed for either.
