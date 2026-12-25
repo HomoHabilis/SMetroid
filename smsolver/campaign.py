@@ -749,10 +749,12 @@ class Campaign:
         g, room = self.g, self.g.room
         start, n = g.save(), len(g.inputs)
         g.goto_door(node[1], by=g.run_search, seconds=5, partial=True, **kw)
-        way, hp = 0x200 if xs.min() < g.x else 0x100, g.hp
+        way, hp, x = 0x200 if xs.min() < g.x else 0x100, g.hp, None
         for _ in range(limit):
             if g.alive() and g.room == room and 0 < g.hp < 2000:
-                g.play(way, 50)
+                held, x = x is not None and abs(g.x - x) < 8, g.x
+                g.play(way | 0x80 * held, 35)  # nothing but a step on the floor may hold her back, too
+                g.play(way, 15)
         if g.gs == 8 and g.room == room and 0 < g.hp < 2000:
             r = g.goto_door(node[1], seconds=10, tries=2, **dict(kw, w_hurt=0.1))
             if r.found:
@@ -996,8 +998,16 @@ class Campaign:
                             lambda: g.goto_door(node[1], by=g.by_ledges, seconds=seconds / 2, most=1, **kw), walk]
         start, n = g.save(), len(g.inputs)
         r, began = None, time.time()
+        twins = [e for k, d in enumerate(room.doors) if d.dest == room.doors[idx].dest and k != idx and len(e := w.exit_tiles(room, k))]
+        if twins and fails < 12 and not g.items & 0x200 and g.ledges(w.exit_tiles(room, idx)) is None and any(map(g.ledges, twins)):
+            self.say(f"  no way on foot to this door of {room.ptr:04X}, but to another one into the same room")
+            for k in alike:
+                w.penalty[k] = 2 * w.penalty.get(k, 0) + 4000
+            return False
+        twin = bool(twins)
+        patience = 2 if twin and not fails else 16 if 2 <= fails <= 4 else 8  # another door into the same room may be easier
         for way in ways:
-            if r and time.time() - began > (16 if 2 <= fails <= 4 else 8) * seconds:
+            if r and time.time() - began > patience * seconds:
                 break  # other goals first, there is more patience the next time
             q = way()
             if q.found or not r:
@@ -1029,7 +1039,7 @@ class Campaign:
         k = (room.ptr, prev, node)
         if not r.found:
             for k in alike:
-                w.penalty[k] = 2 * w.penalty.get(k, 0) + 2000  # after a few long tries anything else is better
+                w.penalty[k] = 2 * w.penalty.get(k, 0) + (4000 if twin else 2000)  # after a few long tries anything else is better
             k = room.ptr, None, node  # it may well be easier from another side of the room
             w.penalty[k] = 2 * w.penalty.get(k, 0) + 600
         else:
