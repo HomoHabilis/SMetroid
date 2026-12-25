@@ -419,7 +419,7 @@ class Campaign:
         total = 480 if push else left()
         hp0 = g.hp
         trail, fails, weak, lowest, slow = [(g.save(), len(g.inputs))], 0, (0, 0, 0), left(), False
-        redone = 0
+        redone = bursts = 0
         while left() and not g.boss_bits(bit >> 8) & bit & 0xFF:
             losing = retreat and hp0 and not push and g.hp / hp0 < left() / total - 0.3
             if losing and redone < 3 and len(trail) > 1:  # perhaps that was one unlucky stretch
@@ -443,6 +443,12 @@ class Campaign:
                              stage=max(0, hp - max(1, bite)), w_boss=80 / max(total, 1), weapons=self.weapons(True), enemy_slot=slot, push=push,
                              w_frame=-0.01, w_ammo=60.0 if scarce and not fails else 20.0, w_damage=40.0, weak=weak, acts=dict(fight=6, shoot=3, morph=0.1, elevator=0))
             self.say(f"  BOSS in {g.room:04X} hp {hp} -> {left()}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)} sup={g.u16(0x9CA)}")
+            if r.found and not left() and bursts < 5 and self.burst():  # keep more of a distance
+                bursts += 1
+                del trail[max(1, len(trail) - bursts):]
+                g.load(trail[-1][0])
+                del g.inputs[trail[-1][1]:]
+                continue
             if r.found:
                 seen = g.weak_spot(*trail[-1], slot)
                 if seen[2] and (weak[2] in (0, 1, seen[2]) or fails):  # do not swap a part that works for another
@@ -458,6 +464,15 @@ class Campaign:
                 g.load(trail[-1][0])
                 del g.inputs[trail[-1][1]:]
         return True
+
+    def burst(self):
+        """Whether something that has just died is about to hurt Samus badly."""
+        g = self.g
+        state, hp = g.save(), g.hp
+        g.step(0, 30)
+        hurt = hp - g.hp > 0.2 * g.u16(0x9C4) or g.gs == 0x1B
+        g.load(state)
+        return hurt
 
     def approach(self, slot, seconds=10):
         """Get within easy range of an enemy without wasting ammunition on the way."""
