@@ -4,7 +4,7 @@ import heapq
 
 import numpy as np
 
-from .rooms import Statue
+from .rooms import Statue, decompress
 
 ITEMS = ["energy", "missile", "super", "pb", "bombs", "charge", "ice", "hijump", "speed", "wave", "spazer",
          "springball", "varia", "gravity", "xray", "plasma", "grapple", "spacejump", "screw", "morph", "reserve"]
@@ -17,40 +17,6 @@ TRIGGER = 0xF180  # Ascent: a tile that sets an event
 STATUES = 0xFCE0, 0xF8F0  # Ascent: statues and force fields
 EXTRA_ITEM = 0xEE64  # what sets up an item, also those a hack adds
 DOOR_BITS = 0x480  # the bits of opened doors, counted from the first event
-
-
-def decompress(d, o):
-    """Super Metroid's LZ format."""
-    out = bytearray()
-    while d[o] != 0xFF:
-        c, n = d[o] >> 5, (d[o] & 31) + 1
-        if c == 7:
-            c, n = d[o] >> 2 & 7, ((d[o] & 3) << 8 | d[o + 1]) + 1
-            o += 1
-        o += 1
-        if c == 0:
-            out += d[o:o + n]
-            o += n
-        elif c == 1:
-            out += d[o:o + 1] * n
-            o += 1
-        elif c == 2:
-            out += (d[o:o + 2] * (n // 2 + 1))[:n]
-            o += 2
-        elif c == 3:
-            out += bytes((d[o] + i) & 255 for i in range(n))
-            o += 1
-        else:
-            if c in (4, 5):
-                s = d[o] | d[o + 1] << 8
-                o += 2
-            else:
-                s = len(out) - d[o]
-                o += 1
-            inv = 255 if c in (5, 7) else 0
-            for i in range(n):
-                out.append(out[s + i] ^ inv)
-    return bytes(out)
 
 
 class World:
@@ -129,7 +95,7 @@ class World:
 
     def free_hand(self, state):
         """Where Ascent's statue holds out its hand once the block there is gone, or None. Unlike the original's it wants no Space Jump."""
-        there = any(e == 0xF0FF and self.rom.u16(0xA1, state.enemies + 16 * k + 14) for k, (e, _, _) in enumerate(self.rom.enemies(state)))
+        there = any(e[0] == 0xF0FF and e[7] for e in self.rom.enemies(state, True))
         return (self.rom.u8(0x84, 0xD16B), self.rom.u8(0x84, 0xD160)) if there and self.rom.u16(0x84, 0xD192) == 0xEAEA else None
 
     @staticmethod
@@ -171,7 +137,7 @@ class World:
         out = []
         for slot, (e, x, y) in enumerate(self.rom.enemies(state)):
             if e in STATUES:
-                hp, flags, _, heals, event = (self.rom.u16(0xA1, state.enemies + 16 * slot + k) for k in (6, 8, 10, 12, 14))
+                hp, flags, _, heals, event = self.rom.enemies(state, True)[slot][3:]
                 rx, ry = (31, 8) if flags & 1 else (8, 31)
                 tiles = [r * wide + c for r in range(y - ry >> 4, (y + ry - 1 >> 4) + 1) for c in range(x - rx >> 4, (x + rx - 1 >> 4) + 1)]
                 out.append((Statue(e, x >> 4, y >> 4, 0, hp, heals & 0xFF, event - 1, slot), tiles))
@@ -346,11 +312,7 @@ class World:
         return 0xC842 <= p.id < 0xC85A or p.id == 0xBAF4
 
     def enemy_hp(self, state):
-        out, a = [], state.enemies
-        while (e := self.rom.u16(0xA1, a)) != 0xFFFF and len(out) < 32:
-            out.append(self.rom.u16(0xA0, e + 4))
-            a += 16
-        return out
+        return [self.rom.u16(0xA0, e[0] + 4) for e in self.rom.enemies(state)]
 
     def vulnerable(self, species):
         """Whether Samus's beam or bombs hurt this kind of enemy."""
@@ -359,20 +321,16 @@ class World:
         return any(self.rom.u8(0xB4, table + k) & 0x7F not in (0, 0x7F) for k in weapons)
 
     def boss_needs_ammo(self, room):
-        species, a = [], self.state(room).enemies
-        while (e := self.rom.u16(0xA1, a)) != 0xFFFF and len(species) < 32:
-            species.append(e)
-            a += 16
+        species = [e[0] for e in self.rom.enemies(self.state(room))]
         return not self.vulnerable(max(species, key=lambda e: self.rom.u16(0xA0, e + 4)))
 
     def drops(self, room):
         """Expected drops from the enemies of a room: [small energy, big energy, missile, nothing, super, power bomb]."""
-        out, a, n = [0.0] * 6, self.state(room).enemies, 0
-        while (e := self.rom.u16(0xA1, a)) != 0xFFFF and n < 32:
+        out = [0.0] * 6
+        for e, *_ in self.rom.enemies(self.state(room)):
             table = self.rom.u16(0xA0, e + 0x3A)
             if table >= 0x8000 and self.rom.u16(0xA0, e + 4) < 400 and self.vulnerable(e):
                 out = [v + self.rom.u8(0xB4, table + i) / 255 for i, v in enumerate(out)]
-            a, n = a + 16, n + 1
         return out
 
     def lock_cost(self, room, idx):

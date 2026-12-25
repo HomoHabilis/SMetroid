@@ -9,6 +9,40 @@ DEFAULT, EVENT, BOSS, DOOR = 0xE5E6, 0xE612, 0xE629, 0xE5EB
 COND_ARGS = {0xE612: 1, 0xE629: 1, 0xE5EB: 2, 0xE5FF: 0, 0xE640: 0, 0xE652: 0, 0xE669: 0, 0xE678: 0}
 
 
+def decompress(d, o):
+    """Super Metroid's LZ format."""
+    out = bytearray()
+    while d[o] != 0xFF:
+        c, n = d[o] >> 5, (d[o] & 31) + 1
+        if c == 7:
+            c, n = d[o] >> 2 & 7, ((d[o] & 3) << 8 | d[o + 1]) + 1
+            o += 1
+        o += 1
+        if c == 0:
+            out += d[o:o + n]
+            o += n
+        elif c == 1:
+            out += d[o:o + 1] * n
+            o += 1
+        elif c == 2:
+            out += (d[o:o + 2] * (n // 2 + 1))[:n]
+            o += 2
+        elif c == 3:
+            out += bytes((d[o] + i) & 255 for i in range(n))
+            o += 1
+        else:
+            if c in (4, 5):
+                s = d[o] | d[o + 1] << 8
+                o += 2
+            else:
+                s = len(out) - d[o]
+                o += 1
+            inv = 255 if c in (5, 7) else 0
+            for i in range(n):
+                out.append(out[s + i] ^ inv)
+    return bytes(out)
+
+
 @D.dataclass
 class Door:
     ptr: int
@@ -140,13 +174,21 @@ class Rom:
     def plms(self, state):
         return self._plms(state.plms)
 
-    def enemies(self, state):
-        """[(species, x, y)] in pixels."""
-        out, a = [], state.enemies
-        while (e := self.u16(0xA1, a)) != 0xFFFF and len(out) < 32:
-            out.append((e, self.u16(0xA1, a + 2), self.u16(0xA1, a + 4)))
+    @functools.lru_cache(None)
+    def _enemies(self, a, level):
+        bank = 0xA1
+        if self.u8(0xA0, 0x8A8C) == 0x22:  # Ascent reads the list by a routine of its own: the first tile's parameter tells which bank
+            d = decompress(self.d, self.off(level >> 16, level & 0xFFFF))
+            bank = 0xA1 if d[2 + (d[0] | d[1] << 8)] in (0, 0xA1) else 0xEF
+        out = []
+        while (e := self.u16(bank, a)) != 0xFFFF and len(out) < 32:
+            out.append((e, *(self.u16(bank, a + k) for k in range(2, 16, 2))))
             a += 16
-        return out
+        return tuple(out)
+
+    def enemies(self, state, full=False):
+        """[(species, x, y)] in pixels; full: with the other five words of each entry (tiles, two of flags, two of parameters)."""
+        return [e if full else e[:3] for e in self._enemies(state.enemies, state.level)]
 
     def all_rooms(self, start=(0x91F8, 0xDF45)):
         seen, todo = {}, list(start)
