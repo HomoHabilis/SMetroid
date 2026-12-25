@@ -11,7 +11,7 @@ import numpy as np
 from .emu import A, DOWN, LEFT, R, RIGHT, START
 from .game import Game, describe
 from .rooms import Statue
-from .world import CHAIN, DOOR_BITS, World
+from .world import CHAIN, CLOCK, DOOR_BITS, World
 
 # How much detour (in tiles) an item is worth. Anything not listed is only taken when close by.
 VALUE = dict(morph=20000, missile=600, bombs=12000, super=1000, pb=1000, charge=4000, ice=6000, hijump=3000, speed=7000,
@@ -948,6 +948,9 @@ class Campaign:
         if g.items & 0x4200 == 0x4000 and len(g.swings(w.exit_tiles(room, idx))) > 2:  # a gap to cross with the grapple beam, not yet in flight
             brief = lambda: g.goto_door(node[1], seconds=seconds / 2, tries=1, **kw)
             ways = [brief, lambda: g.goto_door(node[1], by=g.by_swings, seconds=1.5 * seconds, **kw), *ways]
+        clocks = sorted({(p.x, p.y) for p in w.rom.plms(w.state(room)) if p.id == CLOCK})
+        if clocks and g.hops(w.exit_tiles(room, idx), clocks):
+            ways.insert(0, lambda: g.goto_door(node[1], by=g.by_hops, blocks=clocks, seconds=seconds, **kw))
         first = ways[0]
         if not room.doors[idx].elevator and len(g.ledges(w.exit_tiles(room, idx)) or ()) > 1:
             ways.append(lambda: g.goto_door(node[1], by=g.by_ledges, seconds=seconds / 2, **kw))

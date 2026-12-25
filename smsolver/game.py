@@ -337,6 +337,66 @@ class Game(Emu):
         r.found = 0
         return r
 
+    def hops(self, targets, blocks, high=6, wide=11):
+        """The blocks that come and go on the way up to the targets, in order; none if there is no such way or no need for one."""
+        w = self.u16(0x7A5)
+        x, y, feet = self.x >> 4, self.y >> 4, self.s16(0xAFA) + self.u16(0xB00) >> 4
+        u, v = min(((int(t) % w, int(t) // w) for t in targets), key=lambda p: abs(p[0] - x) + abs(p[1] - y))
+        while not self.tiles()[0][v, u] in (1, 8) and v < self.u16(0x7A7) - 1:
+            v += 1
+        t, way = self.tiles()[0], 1 if x > u else -1
+        while 0 < u + way < w - 1 and u != x and t[v, u + way] in (1, 8) and t[v - 1, u + way] not in (1, 8):
+            u += way  # the near end of the floor there
+        if feet - v <= high:
+            return []
+        best, todo = {}, [(abs(bx - x) // 4 + 2 * (feet - by), (bx, by), None) for bx, by in blocks if 0 < feet - by <= high]
+        while todo:  # the start can be walked up to
+            todo.sort(key=lambda o: o[0])
+            c, at, prev = todo.pop(0)
+            if at in best:
+                continue
+            best[at] = prev
+            if at == (u, v):
+                out = []
+                while prev:
+                    out.append(prev)
+                    prev = best[prev]
+                return out[::-1]
+            for to in [*blocks, (u, v)]:
+                if to not in best and at[1] - to[1] <= high and abs(to[0] - at[0]) + max(0, at[1] - to[1]) <= wide:
+                    todo.append((c + 6 + abs(to[0] - at[0]) + 2 * max(0, at[1] - to[1]), to, at))
+        return []
+
+    def by_hops(self, goal, *a, blocks=(), seconds=20, tries=0, **kw):
+        """Up by blocks that come and go: one at a time, and back to the one before when the next hop fails."""
+        start, n, began = self.save(), len(self.inputs), time.time()
+        stops, w = self.hops(kw["targets"], blocks), self.u16(0x7A5)
+        acts = dict(kw.pop("acts", {}), idle=2.0)
+        trail, r = [(start, n)], Result()
+        while stops and time.time() - began < 2 * seconds:
+            i = len(trail) - 1
+            if i < len(stops):
+                x, y = stops[i]
+                r = self.run_search("region", 1, rect=[16 * x - 12, 16 * y - 40, 16 * x + 28, 16 * y + 2], seconds=5, solutions=4, extra=0.5, acts=acts,
+                                    **dict(kw, targets=[(y - 1) * w + x]))
+            else:
+                r = self.run_search(goal, *a, seconds=6, acts=acts, **kw)
+            if self.verbose:
+                print("      hop", i, "of", len(stops), stops[i] if i < len(stops) else goal, describe(r), "now at", self.x, self.y, flush=True)
+            if r.found and i == len(stops):
+                return r
+            if r.found:
+                trail.append((self.save(), len(self.inputs)))
+            else:
+                if len(trail) > 1:
+                    trail.pop()
+                self.load(trail[-1][0])
+                del self.inputs[trail[-1][1]:]
+        self.load(start)
+        del self.inputs[n:]
+        r.found = 0
+        return r
+
     def break_block(self, x, y, seconds=20, **kw):
         """Change the block at (x, y), whatever it takes. Several short tries, for halfway she often hangs in the air."""
         t, _ = self.tiles()

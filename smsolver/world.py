@@ -12,6 +12,7 @@ EYE_DOORS = (0xDB4E, 0xDB5C, 0xDB48, 0xDB56)  # European, US ROM
 ITEM_BASE_PAL = 0xEEDD  # US ROM: 0xEED7
 SHIPS = 0xD09F, 0xD07F  # European, US ROM
 CHAIN = 0xF060  # Ascent: once the block in its place breaks, a whole row of them follows
+CLOCK = 0xF2C0  # Ascent: a block that comes and goes all the time
 TRIGGER = 0xF180  # Ascent: a tile that sets an event
 STATUES = 0xFCE0, 0xF8F0  # Ascent: statues and force fields
 EXTRA_ITEM = 0xEE64  # what sets up an item, also those a hack adds
