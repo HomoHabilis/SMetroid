@@ -10,4 +10,5 @@ which is not in this repository. The European release does not work.
 | `hyper_metroid/` | Hyper Metroid UH 1.00 | new maps, controls, moves and beams |
 | `redesign/` | Redesign 2.1, by Drewseph | new maps, faster falling, wall jumps only on some walls, new items |
 
-The solver has not been run on any of them yet.
+The solver has reached the ending of Ascent, in stages with code fixes in between (2026-12-25). Hyper Metroid and
+Redesign have not been tried yet.

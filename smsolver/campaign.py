@@ -180,7 +180,7 @@ class Campaign:
             elif n[0] == "boss":
                 v = boss_value(n)
             elif n[0] == "secret" and self.g.u16(0x9CE) > 1:
-                v = 5000 - self.hopeless.get(n, 0)
+                v = 5000 - self.hopeless.get(self.as_now(n), 0)
             else:
                 continue
             if not safe(n):
@@ -753,11 +753,17 @@ class Campaign:
         del g.inputs[n:]
         return False
 
+    def as_now(self, node):
+        """A room together with the state it is in: what failed before some event may work after it."""
+        s = self.w.state(self.w.rooms[node[1]])
+        return node, s.cond, s.arg
+
     def step_secret(self, node, prev, seconds):
         """See whether a power bomb brings about what this room is waiting for."""
         g, event = self.g, self.w.secrets()[node[1]]
         g.settle(mash=False)
-        self.hopeless[node] = self.hopeless.get(node, 0) + 9000
+        key = self.as_now(node)
+        self.hopeless[key] = self.hopeless.get(key, 0) + 9000
         start, n = g.save(), len(g.inputs)
         for _ in range(6):
             if g.u16(0x9D2) == 3:
@@ -1205,7 +1211,7 @@ class Campaign:
                 if len(g.inputs) != n:
                     came = ("at",)
                     continue
-            burnt = dict(self.w.burnt)
+            burnt, calm = dict(self.w.burnt), not g.countdown
             for i, node in enumerate(path):
                 if i and not self.w.hot(self.w.rooms[g.room]):
                     chain = itertools.takewhile(lambda n: burnt.get(n, 0) > 0, path[i + 1:])  # the burning rooms behind this door
@@ -1221,6 +1227,8 @@ class Campaign:
                 if g.won:
                     return
                 came = node
+                if calm and g.countdown:
+                    break  # nothing but the way out matters now
                 if self.g.room not in self.seen:
                     self.seen.add(self.g.room)
                     self.save(f"room{self.g.room:04X}")
