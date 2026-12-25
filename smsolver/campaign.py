@@ -208,7 +208,10 @@ class Campaign:
         if self.g.countdown:
             return False
         g = self.g
-        return g.hp < min(300, 0.45 * g.u16(0x9C4)) or g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8))
+        if g.hp < min(300, 0.45 * g.u16(0x9C4)):
+            return True
+        # Nobody turns back for a few missiles in the middle of burning rooms.
+        return g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8)) and not self.w.hot(self.w.rooms[g.room])
 
     def close(self, cost, steps):
         """Whether a goal is so close that turning back for health would cost more than it saves."""
@@ -410,8 +413,16 @@ class Campaign:
         total = 480 if push else left()
         hp0 = g.hp
         trail, fails, weak, lowest, slow = [(g.save(), len(g.inputs))], 0, (0, 0, 0), left(), False
+        redone = 0
         while left() and not g.boss_bits(bit >> 8) & bit & 0xFF:
             losing = retreat and hp0 and not push and g.hp / hp0 < left() / total - 0.3
+            if losing and redone < 3 and len(trail) > 1:  # perhaps that was one unlucky stretch
+                redone += 1
+                trail.pop()
+                g.load(trail[-1][0])
+                del g.inputs[trail[-1][1]:]
+                lowest = left()
+                continue
             if time.time() - t > limit or losing:
                 g.load(trail[0][0])
                 del g.inputs[trail[0][1]:]
@@ -595,7 +606,7 @@ class Campaign:
                 _, door, state, n = way_back
                 g.load(state)
                 del g.inputs[n:]
-                self.hopeless[node] += 8000  # forgotten once she has found new equipment
+                self.hopeless[node] += 3000  # no worse than an item out of reach; forgotten once she has found new equipment
                 self.w.penalty[g.room, None, door] = self.w.penalty.get((g.room, None, door), 0) + 5000
                 self.outside = None
                 self.lost.add((room.ptr, *self.arms()))
@@ -986,7 +997,7 @@ class Campaign:
         start, n = g.save(), len(g.inputs)
         r, began = None, time.time()
         for way in ways:
-            if r and time.time() - began > (8 if fails < 2 else 16) * seconds:
+            if r and time.time() - began > (16 if 2 <= fails <= 4 else 8) * seconds:
                 break  # other goals first, there is more patience the next time
             q = way()
             if q.found or not r:
@@ -1020,7 +1031,7 @@ class Campaign:
             for k in alike:
                 w.penalty[k] = 2 * w.penalty.get(k, 0) + 2000  # after a few long tries anything else is better
             k = room.ptr, None, node  # it may well be easier from another side of the room
-            w.penalty[k] = 2 * w.penalty.get(k, 0) + 300
+            w.penalty[k] = 2 * w.penalty.get(k, 0) + 600
         else:
             for k in (*alike, (room.ptr, None, node)):  # it can be done after all
                 w.penalty[k] = min(w.penalty.get(k, 0), 300)
