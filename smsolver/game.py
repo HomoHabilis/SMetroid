@@ -1,4 +1,5 @@
 """Super Metroid on top of Emu: RAM meanings, input recording, and room-level searches."""
+import re
 import ctypes as C
 import json
 import os
@@ -41,6 +42,8 @@ class Game(Emu):
         self.lib.set_shut.argtypes = self.lib.set_way.argtypes = [C.c_void_p, C.c_int]
         self.lib.set_air.argtypes = [C.c_void_p]
         self.air = {}  # what special air does, once tried
+        burnt = re.search(rb"\xad\xc2\x09\xc9(..)\x30\x07\xad\xd0\x0d\xd0", self.rom[0x80000:0x88000].tobytes(), re.S)
+        self.spark_end = int.from_bytes(burnt[1], "little") if burnt else 30  # health at which a shinespark ends
         self.lib.search_init.argtypes = [C.c_int64, C.c_int]
         self.max_nodes = max_nodes
         if self.lib.search_init(arena_mb, max_nodes):
@@ -493,6 +496,86 @@ class Game(Emu):
             del self.inputs[n:]
         return False
 
+    def lifts(self, dist, hp=None):
+        """Where a shinespark from the end of a runway gets her far up on the way: (what is left of the way, tile where
+        it ends, column, runway up to there, blocks to shoot first). It costs 6 health per tile.
+        dist: tile distances to where she wants to go."""
+        t, bts = self.tiles()
+        h, w = t.shape
+        dist, out = np.asarray(dist).astype(int), {}
+        here = dist[self.y // 16 * w + self.x // 16]
+        for _, way, path, solid in self.runways(20):
+            for k, (x, floor) in enumerate(path):
+                if k < 16 or any(u in [p[0] for p in path[max(0, k - 40):k + 1]] for u, _ in solid):
+                    continue
+                y, shoot = floor - 3, []
+                while y > 0:
+                    v, u = y, x
+                    for _ in range(4):  # the other parts of a larger block refer to its first tile
+                        off = int(bts[v, u]) - 256 * (bts[v, u] > 127)
+                        if t[v, u] not in (5, 0xD) or not off:
+                            break
+                        v, u = (v, u + off) if t[v, u] == 5 else (v + off, u)
+                        if not (0 <= v < h and 0 <= u < w):
+                            break
+                    else:
+                        break
+                    if not (0 <= v < h and 0 <= u < w):
+                        break
+                    if t[v, u] == 0xC and 4 <= bts[v, u] < 8:  # stays open once shot
+                        shoot.append((u, v)) if (u, v) not in shoot else None
+                    elif not (t[v, u] in (0, 2, 3, 4, 6, 7) or t[v, u] == 0xF or t[v, u] == 0xB and bts[v, u] & 0xF >= 0xE):
+                        break
+                    y -= 1
+                top = y + 2
+                if floor - top < 14 or (hp or self.hp) < 6 * (floor - top) + self.spark_end or dist[top * w + x] + 10 >= here:
+                    continue
+                lift = int(dist[top * w + x]) + 4 * len(shoot), top, x, way, path[max(0, k - 40):k + 1], shoot
+                if x // 2 not in out or lift[0] < out[x // 2][0]:
+                    out[x // 2] = lift
+        return sorted(out.values(), key=lambda o: o[0])
+
+    def by_lift(self, goal, *a, dist=(), seconds=20, weapons=0, **kw):
+        """Shinespark straight up a high shaft inside the room and go on from its top."""
+        start, n, room, w, r = self.save(), len(self.inputs), self.room, self.u16(0x7A5), Result()
+        there = {k: v for k, v in kw.items() if k != "targets"}
+        for left, top, x, way, path, shoot in self.lifts(dist)[:2]:
+            floor, ok = path[-1][1], True
+            for u, v in shoot:
+                ok = ok and (self.tiles()[0][v, u] != 0xC or self.break_block(u, v, seconds=seconds / 2, weapons=weapons, **there).found)
+            if ok and shoot and dist[self.y // 16 * w + self.x // 16] < left + 20:  # already up there
+                r = self.attempts(goal, *a, seconds=seconds / 2, tries=2, weapons=weapons, **kw)
+                if r.found:
+                    return r
+            if ok and shoot:
+                now = [o for o in self.lifts(dist) if not o[5]]  # that may have cost health she needs to get up all the way
+                ok = bool(now)
+                if ok:
+                    left, top, x, way, path, _ = now[0]
+                    floor = path[-1][1]
+            if ok:
+                u, v = path[0]
+                r = self.attempts("region", 1, rect=[16 * q for q in (u - 1, v - 2, u + 2, v + 1)], targets=[v * w + u], seconds=seconds / 2, tries=2, weapons=weapons, **there)
+                ok = r.found
+            if self.verbose:
+                print("      lift at", x, "from", floor, "to", top, "ready" if ok else "not reached", flush=True)
+            if ok:
+                ready, m = self.save(), len(self.inputs)
+                for brake in (20, 45, 0, 70):
+                    self._spark(way, 16 * x + 8, brake, room)
+                    if self.verbose:
+                        print("      spark ends at", self.x >> 4, self.y >> 4, flush=True)
+                    if self.room == room and self.alive() and self.y >> 4 < top + 6:
+                        r = self.attempts(goal, *a, seconds=seconds, tries=2, weapons=weapons, **kw)
+                        if r.found:
+                            return r
+                    self.load(ready)
+                    del self.inputs[m:]
+            self.load(start)
+            del self.inputs[n:]
+        r.found = 0
+        return r
+
     def _spark(self, way, middle, brake, room):
         run = RIGHT if way > 0 else LEFT
         still = lambda: (self.x, self.y)
@@ -513,9 +596,12 @@ class Game(Emu):
             self.play(RIGHT if self.x < middle else LEFT)
         self.play(0, 6)
         self.play(A, 4)
-        waits = 0
+        waits, up = 0, False
         for _ in range(900):
             self.play(A | UP)
+            if self.gs == 8 and up and self.u8(0xA1F) != 0x1B:
+                break  # against a ceiling
+            up = self.u8(0xA1F) == 0x1B
             waits, at = waits + 1 if still() == at and self.gs == 8 else 0, still()
             if waits > 40:
                 break

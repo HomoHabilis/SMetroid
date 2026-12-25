@@ -488,6 +488,19 @@ float refill_left() {
 int rom8(int bank, int a) { static const uint8_t *rom = sm_rom(); return rom[(bank & 0x7f) << 15 | (a & 0x7fff)]; }
 int rom16(int bank, int a) { return rom8(bank, a) | rom8(bank, a + 1) << 8; }
 
+// The health at which a shinespark ends.
+int spark_end() {
+  static const int at = [] {
+    const int code[] = {0xad, 0xc2, 0x09, 0xc9, -1, -1, 0x30, 0x07, 0xad, 0xd0, 0x0d, 0xd0};
+    for (int a = 0x8000, k; a < 0xfff0; a++) {
+      for (k = 0; k < 12 && (code[k] < 0 || rom8(0x90, a + k) == code[k]); k++) {}
+      if (k == 12) return rom16(0x90, a + 4);
+    }
+    return 30;
+  }();
+  return at;
+}
+
 // Whether the boss's weak part, known by the routine a shot at it runs, is exposed right now.
 bool weak_exposed() {
   int e = 0xf78 + 64 * P.enemy_slot, bank = u8(e + 0x2e), parts = u16(e + 0x16);
@@ -1120,7 +1133,7 @@ void make_plan(Plan &p) {
     return;
   }
   if (!P.fight && (u16(0x9a2) & 4) && !balled_up() && !u16(0xb36) && rng.chance(0.4f) && crumbling(ex, ey)) { p.add(ROLL, 1); return; }
-  if ((u16(0x9a2) & 0x2000) && !P.fight && !balled_up() && !u16(0xb36) && u16(0x9c2) > 80 && rng.chance(0.08f)) { p.add(ROCKET, 1); return; }
+  if ((u16(0x9a2) & 0x2000) && !P.fight && !balled_up() && !u16(0xb36) && u16(0x9c2) > spark_end() + 50 && rng.chance(0.08f)) { p.add(ROCKET, 1); return; }
   if (hint.hard && !P.fight && u16(0x9ca) && !u16(0xb36) && rng.chance(0.15f)) { p.add(CRACK, 1); return; }
   if (P.fight && P.weak[2] && foe && !balled_up() && rng.chance(0.15f)) { p.add(SNIPE, 1); return; }
   if ((P.weapon_mask & 8) && !P.fight && u16(0x9ce) && (u16(0x9a2) & 4) && !u16(0x592) && rng.chance(P.lock_arg >= 0 ? 0.12f : 0.06f) && (P.goal == G_KILLS ? foe : blast_helps())) {

@@ -30,6 +30,7 @@ class Campaign:
         self.far = {}  # how far off she was when she gave up on an item
         self.airs = self.w.air_kinds()  # still to be tried
         self.stocking = False
+        self.strained = {}  # doors with a shinespark on the way there: how often she went for health first
         self.seen = set()
         self.far_stock = None
         self.refills = {}  # (room, goal): how often the way there was left for health
@@ -946,7 +947,18 @@ class Campaign:
             brief = lambda: g.goto_door(node[1], seconds=seconds / 2, tries=2, **kw)  # they may not be in the way at all
             below = self.from_below(room, idx)
             spark = lambda: self.spark_through(*below, node, seconds, kw)
-            ways = [brief, run, *[spark] * bool(below), walk] if g.race() or ((t == 0xB) & ((bts & 0xF) >= 0xE)).any() else [walk, run]
+            dist = w.flood(room, w.exit_tiles(room, idx), True)
+            lifts = g.lifts(dist, 9999) if not g.items & 0x200 else []
+            if lifts and not g.race() and not self.stocking and self.strained.get(node, 0) < 2:  # shinesparks cost health
+                left, top, _, _, path, shoot = lifts[0]
+                need = min(6 * (path[-1][1] - top) * (1 + bool(shoot)) + g.spark_end, int(0.9 * g.u16(0x9C4)))
+                if g.hp < need:
+                    self.strained[node], n = self.strained.get(node, 0) + 1, len(g.inputs)
+                    self.stock((need, 0, 0, 0))
+                    if len(g.inputs) != n:
+                        return False  # plan again from here
+            lift = [lambda: g.goto_door(node[1], by=g.by_lift, dist=dist, seconds=seconds, **kw)] if lifts and g.lifts(dist) else []
+            ways = [brief, run, *[spark] * bool(below), walk] if g.race() or ((t == 0xB) & ((bts & 0xF) >= 0xE)).any() else [*[brief] * bool(lift), *lift, walk, run]
         if g.items & 0x4200 == 0x4000 and len(g.swings(w.exit_tiles(room, idx))) > 2:  # a gap to cross with the grapple beam, not yet in flight
             brief = lambda: g.goto_door(node[1], seconds=seconds / 2, tries=1, **kw)
             ways = [brief, lambda: g.goto_door(node[1], by=g.by_swings, seconds=1.5 * seconds, **kw), *ways]
