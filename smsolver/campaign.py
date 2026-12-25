@@ -320,14 +320,19 @@ class Campaign:
         before, n_in, hp0 = g.save(), len(g.inputs), g.hp
         best, scenes = None, self.scenes
         for _ in range(3):
+            began = time.time()
             ok = step(node, prev, seconds)
             if g.won or ok and self.scenes > scenes:  # a scene costs what it costs
                 return True
             dead = g.hp == 0 or not g.alive() and g.gs != 0xC
+            if best and not ok:  # an earlier try got through
+                break
             if not dead and (not ok or self.w.burnt.get(node) or g.hp > 0.25 * g.u16(0x9C4) or g.hp > 0.6 * hp0):
                 return ok
             if ok and not dead and node[0] == "boss" and g.hp > 60:
                 return ok  # health is found again faster than a boss is beaten again
+            if ok and not dead and g.hp > 60 and time.time() - began > 40:
+                return ok  # and faster than this way is found again
             if dead:
                 self.say("  died, rewinding", g.info())
             elif best is None or g.hp > best[0]:
@@ -1015,7 +1020,7 @@ class Campaign:
                 w.penalty[k] = 2 * w.penalty.get(k, 0) + 4000
             return False
         twin = bool(twins)
-        patience = 2 if twin and not fails else 16 if 2 <= fails <= 4 else 8  # another door into the same room may be easier
+        patience = (2 if twin else 5) if not fails else 16 if 2 <= fails <= 4 else 8  # another door into the same room may be easier
         for way in ways:
             if r and time.time() - began > patience * seconds:
                 break  # other goals first, there is more patience the next time
