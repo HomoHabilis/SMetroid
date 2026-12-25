@@ -564,7 +564,7 @@ Status status() {
     if (P.goal_arg == 4 && !(u16(0x9d2) == 4 && u8(0xa1f) == 0x16)) return RUNNING;
     int x = s16(P.goal_arg == 4 ? 0xd08 : 0xaf6), y = s16(P.goal_arg == 4 ? 0xd0c : 0xafa);
     if (x >= P.rect[0] && x < P.rect[2] && y >= P.rect[1] && y < P.rect[3] &&
-        (P.goal_arg == 0 || P.goal_arg == 4 || (P.goal_arg == 3 && u8(0xa1f) == 4 && !u16(0xb2e)) || (P.goal_arg == 1 && u8(0xa1f) == 0 && !u16(0xb42) && !u16(0xb2e)) ||
+        (P.goal_arg == 0 || P.goal_arg == 4 || (P.goal_arg == 3 && (u8(0xa1f) == 4 || u8(0xa1f) == 0x11) && !u16(0xb2e)) || (P.goal_arg == 1 && u8(0xa1f) == 0 && !u16(0xb42) && !u16(0xb2e)) ||
          (P.goal_arg == 2 && (u16(0xa1c) == 0x89 || u16(0xa1c) == 0x8a)))) return WON;  // 1: standing still, 2: pushing a wall, 3: rolled up on the floor, 4: grappled to it
   }
   return RUNNING;

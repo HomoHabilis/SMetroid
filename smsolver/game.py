@@ -337,11 +337,15 @@ class Game(Emu):
         r.found = 0
         return r
 
-    def break_block(self, x, y, **kw):
-        """Change the block at (x, y), whatever it takes."""
+    def break_block(self, x, y, seconds=20, **kw):
+        """Change the block at (x, y), whatever it takes. Several short tries, for halfway she often hangs in the air."""
         t, _ = self.tiles()
         at = y * t.shape[1] + x
-        return self.attempts("break", at, targets=[at], stage=int(t[y, x]), **kw)
+        for _ in range(6):
+            r = self.run_search("break", at, targets=[at], stage=int(t[y, x]), **dict(kw, seconds=seconds / 4))
+            if r.found:
+                return r
+        return self.attempts("break", at, targets=[at], stage=int(t[y, x]), seconds=seconds, **kw)
 
     def run_up(self, goal, *a, seconds=20, tries=3, weapons=0, **kw):
         """Like attempts(), but first clear a runway that leads towards the targets and go to its start."""

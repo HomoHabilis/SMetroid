@@ -790,12 +790,14 @@ class Campaign:
         hands = np.argwhere((t == 0xB) & (bts == kind))
         free = self.w.free_hand(self.w.state(self.w.rooms[g.room]))
         if free and not len(hands) and g.items & 4 and t[free[1], free[0]]:
-            r = g.break_block(*free, seconds=seconds, weapons=self.weapons())
+            r = g.break_block(*free, seconds=seconds, weapons=self.weapons(), acts=dict(morph=2, bomb=3, run=1, shoot=0.3, aim=0.2, walljump=0.3, fight=0.1))
             self.say(f"  UNCOVER the hand in {g.room:04X} at {free}", describe(r))
             if r.found:
-                g.play(0, 30)
+                for _ in range(12):
+                    if g.u16(0xA42) == normal:
+                        g.play(0, 10)
                 t, bts = g.tiles()
-                if not t[free[1], free[0]]:  # she fell right into it
+                if not t[free[1], free[0]] or g.u16(0xA42) != normal:  # she fell right into it
                     self.let_go(normal)
                     self.save("carried")
                     return True
@@ -831,7 +833,7 @@ class Campaign:
             if p.id != CHAIN or p.x >= room.w * 16 or p.y >= room.h * 16 or not g.tiles()[0][p.y, p.x] or self.barren.get(key, 0) > 2:
                 continue
             at = [p.y * room.w * 16 + p.x]
-            if self.shut_off(at):
+            if g.tiles()[0][p.y, p.x] == 0xB or self.shut_off(at):  # nothing here can bring the speed boost to a given block
                 continue
             ok = g.break_block(p.x, p.y, seconds=seconds, weapons=self.weapons()).found
             self.say(f"  CHAIN at {p.x},{p.y} in {room.ptr:04X}", "broken" if ok else "stays", g.info())
