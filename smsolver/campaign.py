@@ -793,7 +793,7 @@ class Campaign:
         hands = np.argwhere((t == 0xB) & (bts == kind))
         free = self.w.free_hand(self.w.state(self.w.rooms[g.room]))
         if free and not len(hands) and g.items & 4 and t[free[1], free[0]]:
-            r = g.break_block(*free, seconds=seconds, weapons=self.weapons(), acts=dict(morph=2, bomb=3, run=1, shoot=0.3, aim=0.2, walljump=0.3, fight=0.1))
+            r = g.break_block(*free, seconds=seconds, weapons=self.weapons(), acts=g.BALL)
             self.say(f"  UNCOVER the hand in {g.room:04X} at {free}", describe(r))
             if r.found:
                 for _ in range(12):
@@ -936,7 +936,8 @@ class Campaign:
         if fails or g.u16(0x9CE) > 1 and (g.tiles()[0] == 0xF).any():
             # the way that needs no ammunition may be too hard, and bombs only reach so far
             kw = dict(kw, weapons=kw["weapons"] | self.weapons(True, True), w_ammo=min(kw["w_ammo"], 10.0))
-        walk = lambda: g.goto_door(node[1], seconds=seconds, tries=3 + (fails > 0), first=3 * (fails > 0), **kw)
+        blasts = self.needs_bombs(w.exit_tiles(room, idx))
+        walk = lambda: g.goto_door(node[1], bombs=blasts, seconds=seconds, tries=3 + (fails > 0), first=3 * (fails > 0), **kw)
         run = lambda: g.goto_door(node[1], by=g.run_up, seconds=seconds, **dict(kw, weapons=kw["weapons"] | self.weapons(False, True)))
         ways = [walk]
         if g.items & 0x2000 and not room.doors[idx].elevator:
@@ -1036,9 +1037,12 @@ class Campaign:
         self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + cost
         self.far[it["id"]] = self.way_to(near)
 
-    def way_to(self, tiles):
+    def way_to(self, tiles, **kw):
         room = self.w.rooms[self.g.room]
-        return int(self.w.flood(room, self.w.here(room), True)[tiles].min())
+        return int(self.w.flood(room, self.w.here(room), True, **kw)[tiles].min())
+
+    def needs_bombs(self, tiles):
+        return bool(self.g.items & 0x1000) and self.way_to(tiles, without=0x1000, pbs=0) > self.way_to(tiles) + 30
 
     def step_item(self, node, prev, seconds):
         g, w = self.g, self.w
@@ -1059,7 +1063,7 @@ class Campaign:
             self.give_up(it, near, 1000)
             return False
         gear, arms, had = self.gear(), self.arms(), [g.u16(at) or it["kind"] != k for k, at in (("missile", 0x9C8), ("super", 0x9CC), ("pb", 0x9D0))]
-        r = g.attempts("event" if it["kind"] == "trigger" else "item", it["id"] + 640 * (it["kind"] == "trigger"), targets=[i], seconds=seconds,
+        r = g.attempts("event" if it["kind"] == "trigger" else "item", it["id"] + 640 * (it["kind"] == "trigger"), targets=[i], bombs=self.needs_bombs(near), seconds=seconds,
                        tries=2 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
         self.say(f"  ITEM {it['kind']} #{it['id']} in {room.ptr:04X}", describe(r))
         if r.found:

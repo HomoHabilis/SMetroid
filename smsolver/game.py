@@ -97,6 +97,8 @@ class Game(Emu):
 
         if ok:
             loss, fx, fy, fall = feel(None)
+            ok = loss <= 0  # not where the room itself heals her
+        if ok:
             table = np.zeros(256, np.uint8)
             for k in kinds:
                 hp, dx, dy, soon = feel(k)
@@ -726,11 +728,13 @@ class Game(Emu):
         self.load(now)
         return hits[-1] if hits else (0, 0, 0)
 
-    def attempts(self, *a, seconds=20, tries=3, first=0, **kw):
+    BALL = dict(morph=2, bomb=3, run=1, shoot=0.3, aim=0.2, walljump=0.3, fight=0.1)  # what gets her through a wall of bomb blocks
+
+    def attempts(self, *a, seconds=20, tries=3, first=0, bombs=False, **kw):
         """Restart the search a few times: run times vary a lot, so short tries beat one long one.
 
         A try that ends well on the way is kept and the next ones go on from there; if they all fail,
-        Samus is back where she started. first: skip that many of the shorter ones."""
+        Samus is back where she started. first: skip that many of the shorter ones; bombs: they have to open the way."""
         start, n, total, i = self.save(), len(self.inputs), 0.0, first
         key = self.room, a[1] if a[0] == "door" else None
         known = shut = self.shut.get(key, ())  # what came down in front of her on the way there before
@@ -738,7 +742,8 @@ class Game(Emu):
         while True:
             before, n_before = self.save(), len(self.inputs)
             closed = shut if i % 2 != bool(known) else ()
-            boost = dict(dict(longrun=2.0), **kw.get("acts", {})) if i % 2 and self.items & 0x2000 else kw.get("acts")
+            boost = dict(self.BALL, **kw.get("acts", {})) if bombs and (i - first) % 2 == 0 else \
+                dict(dict(longrun=2.0), **kw.get("acts", {})) if i % 2 and self.items & 0x2000 else kw.get("acts")
             more = {}
             if closed and kw.get("weapons"):  # the way round may want any weapon she has
                 more = dict(weapons=kw["weapons"] | 4 * (self.u16(0x9CA) > 0) | 8 * (self.u16(0x9CE) > 0), w_ammo=min(10.0, kw.get("w_ammo", 4.0)))
