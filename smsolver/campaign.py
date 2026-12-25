@@ -27,6 +27,7 @@ class Campaign:
         self.t0 = time.time()
         self.n = 0
         self.hopeless = {}
+        self.far = {}  # how far off she was when she gave up on an item
         self.airs = self.w.air_kinds()  # still to be tried
         self.stocking = False
         self.seen = set()
@@ -63,7 +64,7 @@ class Campaign:
         path = os.path.join(self.out, f"{self.n:03d}_{tag}")
         self.g.checkpoint(path + ".npz")
         with open(path + ".learned", "w") as f:  # what failed or hurt so far
-            f.write(repr((self.w.penalty, self.hopeless, self.w.opened, (sorted(self.w.burning), self.w.burn_rate))))
+            f.write(repr((self.w.penalty, self.hopeless, self.w.opened, (sorted(self.w.burning), self.w.burn_rate), self.far)))
         self.path.append((path, self.progress()))
 
     def progress(self):
@@ -123,6 +124,8 @@ class Campaign:
         cap = dict(missile=0x9C8, super=0x9CC, pb=0x9D0).get(k)
         if cap and not g.u16(cap):
             v += FIRST[k]
+        if it["id"] in self.far and it["room"] == g.room and self.way_to([it["y"] * self.w.rooms[g.room].w * 16 + it["x"]]) < 0.3 * self.far[it["id"]]:
+            return v
         return v - self.hopeless.get(it["id"], 0)
 
     def gear(self):
@@ -1025,6 +1028,15 @@ class Campaign:
             g.load(start)
             del g.inputs[n:]
 
+    def give_up(self, it, near, cost):
+        """Leave an item alone for some time, unless she gets much closer to it by another way in."""
+        self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + cost
+        self.far[it["id"]] = self.way_to(near)
+
+    def way_to(self, tiles):
+        room = self.w.rooms[self.g.room]
+        return int(self.w.flood(room, self.w.here(room), True)[tiles].min())
+
     def step_item(self, node, prev, seconds):
         g, w = self.g, self.w
         it, room = w.items[node[1]], w.rooms[g.room]
@@ -1036,12 +1048,12 @@ class Campaign:
         if kw is None:
             if self.stock((0, 0) + w.ammo_needed(near)):
                 return False
-            self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + 1000
+            self.give_up(it, near, 1000)
             return False
         if self.shut_off(near) and (self.sit_in_hand(seconds) or self.set_off(seconds)):
             return False
         if not self.unlock(near, seconds):
-            self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + 1000
+            self.give_up(it, near, 1000)
             return False
         gear, arms, had = self.gear(), self.arms(), [g.u16(at) or it["kind"] != k for k, at in (("missile", 0x9C8), ("super", 0x9CC), ("pb", 0x9D0))]
         r = g.attempts("event" if it["kind"] == "trigger" else "item", it["id"] + 640 * (it["kind"] == "trigger"), targets=[i], seconds=seconds,
@@ -1061,7 +1073,7 @@ class Campaign:
                                   ("boss", w.rom.door(k[2][1]).dest) not in lost}
             self.save(f"{it['kind']}{it['id']}")
         else:
-            self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + max(4000, self.item_value(it))
+            self.give_up(it, near, max(4000, self.item_value(it)))
         return bool(r.found)
 
     def run(self, until, seconds=30):
@@ -1224,6 +1236,8 @@ def main():
         c.w.penalty, c.hopeless, c.w.opened = (*known, {})[:3]
         if len(known) > 3:
             c.w.burning, c.w.burn_rate = {tuple(k) for k in known[3][0]}, known[3][1]
+        if len(known) > 4:
+            c.far = known[4]
     c.run(a.time)
     c.save("end")
 
