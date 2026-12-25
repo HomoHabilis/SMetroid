@@ -23,7 +23,7 @@ class Params(C.Structure):
                 ("extra_seconds", C.c_float), ("hurt_seconds", C.c_float), ("seed", C.c_uint64), ("w_hurt", C.c_float), ("w_dist", C.c_float), ("w_visit", C.c_float),
                 ("w_damage", C.c_float), ("w_ammo", C.c_float), ("w_frame", C.c_float), ("w_noise", C.c_float),
                 ("w_boss", C.c_float), ("w_region", C.c_float), ("w_kill", C.c_float), ("cell_px", C.c_int32), ("fight", C.c_int32), ("weapon_mask", C.c_int32),
-                ("act", C.c_float * len(ACTS)), ("enemy_slot", C.c_int32), ("kill", C.c_int32), ("lock_arg", C.c_int32), ("stage", C.c_int32), ("weak", C.c_int32 * 3), ("via", C.c_int32), ("n_via", C.c_int32), ("push", C.c_int32), ("resume", C.c_int32), ("elev", C.c_int32 * 3)]
+                ("act", C.c_float * len(ACTS)), ("enemy_slot", C.c_int32), ("kill", C.c_int32), ("lock_arg", C.c_int32), ("stage", C.c_int32), ("weak", C.c_int32 * 3), ("via", C.c_int32), ("n_via", C.c_int32), ("push", C.c_int32), ("resume", C.c_int32), ("elev", C.c_int32 * 3), ("rush", C.c_int32)]
 
 
 class Result(C.Structure):
@@ -746,7 +746,7 @@ class Game(Emu):
     def run_search(self, goal, arg=0, rect=(0, 0, 0, 0), targets=(), seconds=60, solutions=6, extra=2.0, acts=None,
                    workers=None, w_dist=1.0, w_visit=1.0, w_damage=6.0, w_ammo=4.0, w_frame=0.01, w_noise=2.0,
                    w_boss=0.05, w_region=0.03, w_kill=0.02, cell_px=16, fight=0, weapons=0, enemy_slot=0, elev=(0, 0, 0), kill=0, lock_arg=-1, stage=0, weak=(0, 0, 0), w_hurt=0.5, hurt_seconds=8.0, commit=True, partial=False, via=0, n_via=0, push=0,
-                   resume=False, way=(), shut=()):
+                   resume=False, way=(), shut=(), rush=0):
         p = Params()
         p.goal, p.goal_arg = GOAL[goal], arg
         p.rect[:] = rect
@@ -761,7 +761,7 @@ class Game(Emu):
         p.w_kill = w_kill
         p.elev[:] = elev
         p.weak[:] = weak
-        p.via, p.n_via, p.push, p.resume = via, n_via, push, int(resume)
+        p.via, p.n_via, p.push, p.resume, p.rush = via, n_via, push, int(resume), rush
         p.kill, p.lock_arg, p.w_hurt, p.stage = kill, lock_arg, w_hurt, stage
         a = dict(DEFAULT_ACTS, **(acts or {}))
         p.act[:] = [a[k] for k in ACTS]

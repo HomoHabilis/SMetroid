@@ -38,6 +38,7 @@ class Campaign:
         self.deep = None  # the boss at the end of a long way that Samus has come
         self.last = 0
         self.scenes = 0
+        self.rushed = {}  # tries to go through a door at full speed
         self.endured = set()  # doors where a scene has been looked for already
         self.stands = 0
         self.barren = {}  # rooms where hunting for drops gave nothing: how often in a row
@@ -997,6 +998,15 @@ class Campaign:
                 ways[:1] = [lambda: g.goto_door(node[1], seconds=seconds / 2, tries=1, **kw),
                             lambda: g.goto_door(node[1], by=g.by_ledges, seconds=seconds / 2, most=1, **kw), walk]
         start, n = g.save(), len(g.inputs)
+        d = room.doors[idx]
+        beyond, into = w.rooms[d.dest], w.entry_tiles(d)
+        if g.items & 0x2000 and self.rushed.get(node, 0) < 2 and w.boost_lock(beyond, into, w.flood(beyond, into)):
+            self.rushed[node] = self.rushed.get(node, 0) + 1
+            # Blocks for the Speed Booster right behind the door: come in at full speed.
+            r = g.goto_door(node[1], seconds=seconds, tries=4, rush=1, **kw)
+            self.say(f"  {room.ptr:04X} -> {d.dest:04X} at full speed", describe(r), f"hp={g.hp}")
+            if r.found:
+                return True
         r, began = None, time.time()
         twins = [e for k, d in enumerate(room.doors) if d.dest == room.doors[idx].dest and k != idx and len(e := w.exit_tiles(room, k))]
         if twins and fails < 12 and not g.items & 0x200 and g.ledges(w.exit_tiles(room, idx)) is None and any(map(g.ledges, twins)):

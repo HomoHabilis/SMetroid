@@ -65,6 +65,7 @@ extern "C" struct Params {
   int32_t push;                 // the boss cannot be hurt, only driven back from this x position (negative: to the left, 0: normal)
   int32_t resume;               // start with what the last search learned about hard places
   int32_t elev[3];              // elevator platform x, y in pixels and button to ride it (0: none)
+  int32_t rush;                 // go through the door at full speed or not at all
 };
 
 extern "C" struct Result {
@@ -606,7 +607,7 @@ Status status() {
   if (P.elev[2] && gs == 8 && u16(0xe18) == 1) return WON;  // riding
   g_passing = P.via && u16(0x78d) == P.via && (gs != 8 || u16(0x797)) && gs <= 0xb;
   if (g_passing) return RUNNING;
-  if (gs >= 9 && gs <= 0xb) return P.goal == G_DOOR && u16(0x78d) == P.goal_arg ? WON : LOST;
+  if (gs >= 9 && gs <= 0xb) return P.goal == G_DOOR && u16(0x78d) == P.goal_arg && (!P.rush || (W[0xb3f] & 7) >= 4) ? WON : LOST;
   if (gs != 8) return LOST;
   if (P.fight && P.goal != G_RISE && enemy_hp() <= P.stage && u16(0x9c2) && u16(0x9c2) < 0x8000) return WON;
   if (u16(0x9c2) == 0 || u16(0x9c2) > 0x7fff) return LOST;
