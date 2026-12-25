@@ -341,7 +341,7 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
     for (size_t j = 0; j < b.size(); j++) {
       int i = b[j];
       left--;
-      if (m.d[i] != d) continue;
+      if (m.d[i] != d || (forward && d > 0 && ty[2 * i + 1] >> 4 == 9)) continue;  // a door leads out of the room, not to what lies behind it here
       int x = i % m.w, y = i / m.w;
       const int nb[4] = {x > 0 ? i - 1 : -1, x < m.w - 1 ? i + 1 : -1, y > 0 ? i - m.w : -1, y < m.h - 1 ? i + m.w : -1};
       int nd = d == 0 ? 1 : d + c2[i];  // cost of crossing tile i on the way to the goal
