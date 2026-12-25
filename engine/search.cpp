@@ -175,7 +175,13 @@ struct Caps { int items, supers, pbs; };
 // What the kinds of special air (block type 2) do to Samus, found out by trying: see set_air.
 enum Air { AIR_ODD, AIR_UP, AIR_DOWN, AIR_LEFT, AIR_RIGHT, AIR_HEALS, AIR_HURTS, AIR_KILLS, AIR_HARMLESS };
 uint8_t g_air[256];
-inline int air(const uint8_t *ty, const uint8_t *bt, int i) { return ty[2 * i + 1] >> 4 == 2 ? g_air[bt[i]] : 0; }
+bool g_sand;  // whether quicksand pulls Samus down
+inline int air(const uint8_t *ty, const uint8_t *bt, int i) {
+  int type = ty[2 * i + 1] >> 4;
+  return type == 2 ? g_air[bt[i]] : type == 3 && g_sand && bt[i] >> 2 == 0x20 ? AIR_DOWN : 0;
+}
+// It does so in the water area (the live room's), unless she wears the Gravity Suit.
+inline void feel_sand() { g_sand = W[0x79f] == 4 && !(W[0x9a2] & 0x20); }
 // Whether special air keeps Samus from going from tile a to b; way: 0 left, 1 right, 2 up, 3 down.
 inline bool blown_back(const uint8_t *ty, const uint8_t *bt, int a, int b, int way) {
   static const int against[4] = {AIR_RIGHT, AIR_LEFT, AIR_DOWN, AIR_UP};
@@ -2030,6 +2036,7 @@ int search_init(int64_t arena_mb, int nodes_max) {
 void flood_static(int w, int h, const uint8_t *ty, const uint8_t *bt, int items, int supers, int pbs,
                   const int32_t *tgt, int n_tgt, int strict, uint16_t *out) {
   DistMap m{w, h, {}};
+  g_sand = items & 0x40000;
   flood(m, ty, bt, Caps{items, supers, pbs}, tgt, n_tgt, strict, false, true);
   memcpy(out, m.d.data(), 2 * (size_t)w * h);
 }
@@ -2039,6 +2046,7 @@ void flood_static(int w, int h, const uint8_t *ty, const uint8_t *bt, int items,
 // goal, with 0x10000 added where Samus stands and 0x20000 where she kicks off a wall; returns how many, 0 if none.
 int ledge_path(int src, const int32_t *tgt, int n_tgt, int items, int supers, int pbs, int32_t *out, int cap) {
   W = sm_wram();
+  feel_sand();
   const int w = u16(0x7a5), h = u16(0x7a7), n = w * h, K = 4, wet = liquid_row();
   const uint8_t *ty = W + 0x10002, *bt = W + 0x16402;
   const int floor_jump = items & 0x100 ? 10 : 5, wall_jump = items & 0x100 ? 7 : 4, B = 3 * floor_jump + 1;
@@ -2122,6 +2130,7 @@ void set_shut(const int32_t *tiles, int n) { g_shut.assign(tiles, tiles + n); di
 int search_run(const Params *params, const int32_t *tgt, int n_tgt, uint16_t *out, int out_cap, Result *res) {
   P = *params;
   W = sm_wram();
+  feel_sand();
   g_root_room = u16(0x79b);
   targets.assign(tgt, tgt + n_tgt);
   dist_cache.clear();

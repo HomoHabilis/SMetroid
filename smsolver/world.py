@@ -500,7 +500,7 @@ class World:
         tg = np.asarray(targets, np.int32)
         steps = 0x10000 * (g.beams & 2 > 0 and len(self.enemy_hp(self.state(room))) > 2)  # enemies to freeze and stand on
         out = np.empty(w * h, np.uint16)
-        g.lib.flood_static(w, h, ty.ctypes.data, bt.ctypes.data, (g.items | steps | 0x20000 * self.loose) & ~without, supers, pbs,
+        g.lib.flood_static(w, h, ty.ctypes.data, bt.ctypes.data, (g.items | steps | 0x20000 * self.loose | 0x40000 * (room.area == 4 and not g.items & 0x20)) & ~without, supers, pbs,
                            tg.ctypes.data, tg.size, int(strict), out.ctypes.data)
         return out
 

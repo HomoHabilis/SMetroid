@@ -1039,7 +1039,7 @@ class Campaign:
                 return True
         r, began = None, time.time()
         twins = [e for k, d in enumerate(room.doors) if d.dest == room.doors[idx].dest and k != idx and len(e := w.exit_tiles(room, k))]
-        if twins and fails < 12 and not g.items & 0x200 and g.ledges(w.exit_tiles(room, idx)) is None and any(map(g.ledges, twins)):
+        if twins and fails < 12 and not g.items & 0x200 and g.ledges(w.exit_tiles(room, idx)) is None and any(g.ledges(e) is not None for e in twins):
             self.say(f"  no way on foot to this door of {room.ptr:04X}, but to another one into the same room")
             for k in alike:
                 w.penalty[k] = 2 * w.penalty.get(k, 0) + 4000
