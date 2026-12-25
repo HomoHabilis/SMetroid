@@ -310,8 +310,8 @@ class Game(Emu):
         start, n, began = self.save(), len(self.inputs), time.time()
         stops, w = self.swings(kw["targets"]), self.u16(0x7A5)
         acts = dict(kw.pop("acts", {}), weapon=2.0)
-        trail, r = [(start, n)], Result()
-        while stops and time.time() - began < 2 * seconds:
+        trail, r, misses = [(start, n)], Result(), 0
+        while stops and misses < 3 and time.time() - began < 2 * seconds:
             i = len(trail) - 1
             if i < len(stops):
                 x, y = stops[i]
@@ -328,6 +328,8 @@ class Game(Emu):
             else:
                 if len(trail) > 1:
                     trail.pop()
+                else:  # not even the first one
+                    misses += 1
                 self.load(trail[-1][0])
                 del self.inputs[trail[-1][1]:]
         self.load(start)
