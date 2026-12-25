@@ -50,11 +50,6 @@ class Room:
     doors: list
     states: list
 
-    @property
-    def platform(self):
-        """Index of the pseudo-door that marks an elevator platform, or None."""
-        return next((k for k, d in enumerate(self.doors) if not d.dest), None)
-
 
 @D.dataclass
 class Plm:

@@ -868,8 +868,9 @@ class Game(Emu):
         room = self.map.room(self.room)
         idx = [d.ptr for d in room.doors].index(door)
         targets = self.door_targets(idx)
-        if room.doors[idx].elevator:
-            pad = self.door_targets(room.platform)
+        pads = [t for k, d in enumerate(room.doors) if not d.dest and len(t := self.door_targets(k))]
+        if room.doors[idx].elevator and pads:
+            pad = pads[0]
             w = room.w * 16
             kw["elev"] = (int(pad[0]) % w * 16 + 16, int(pad[0]) // w * 16 - 24, UP if room.doors[idx].direction & 3 == 3 else DOWN)
             targets = pad - w

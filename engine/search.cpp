@@ -181,6 +181,9 @@ inline bool blown_back(const uint8_t *ty, const uint8_t *bt, int a, int b, int w
   return air(ty, bt, a) == against[way] || air(ty, bt, b) == against[way];
 }
 
+// A block of type 0xb with one of these numbers looks solid, but the game lets Samus walk and fall through it.
+inline bool sham(int type, int bts) { return type == 0xb && bts >= 9 && bts <= 0xd; }
+
 // ty: 2 bytes per tile (block type in the top 4 bits of the second byte), bt: 1 byte per tile.
 int tile_cost(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const Caps &cap) {
   int type = 0, bts = 0;
@@ -201,6 +204,7 @@ int tile_cost(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const C
     }
     case 5: case 0xd: return 1;
     case 0xb:
+      if (sham(type, bts)) return 1;
       if (bts == 0x45) return 2;  // an item: gone at a touch
       return bts >= 0xe && bts <= 0xf ? (speed ? 20 : 200) : bts < 8 ? 3 : 200;
     case 0xc:
@@ -384,7 +388,7 @@ bool wall_near(int x, int y) {
     int t = (x + dx) >> 4;
     if (t < 0 || t >= w) continue;
     int ty = W[0x10002 + 2 * (row + t) + 1] >> 4;
-    if (ty == 8 || ty >= 0xb) return true;
+    if (ty == 8 || (ty >= 0xb && !sham(ty, W[0x16402 + row + t]))) return true;
   }
   return false;
 }
@@ -875,7 +879,7 @@ int wall_side() {
     int t = px >> 4;
     if (t < 0 || t >= w) return false;
     int ty = W[0x10002 + 2 * (y * w + t) + 1] >> 4;
-    return ty == 8 || ty >= 0xb;
+    return ty == 8 || (ty >= 0xb && !sham(ty, W[0x16402 + y * w + t]));
   };
   bool l = solid(x - 14), r = solid(x + 14);
   return l && r ? (rng.chance(0.5f) ? LT : RT) : l ? LT : r ? RT : 0;
@@ -2010,7 +2014,7 @@ int ledge_path(int src, const int32_t *tgt, int n_tgt, int items, int supers, in
   for (int j = 0; j < n_tgt; j++) if (tgt[j] >= 0 && tgt[j] < n) goal[tgt[j]] = 1;
   auto open = [&](int i) { return c[i] < 60; };
   auto type = [&](int i) { return ty[2 * i + 1] >> 4; };
-  auto floor = [&](int i) { return i + w >= n || !open(i + w) || type(i + w) == 0xc || type(i + w) == 0xf || type(i + w) == 0xb || (type(i) == 1 && !(bt[i] & 0x80)); };
+  auto floor = [&](int i) { return i + w >= n || !open(i + w) || type(i + w) == 0xc || type(i + w) == 0xf || (type(i + w) == 0xb && !sham(0xb, bt[i + w])) || (type(i) == 1 && !(bt[i] & 0x80)); };
   auto low = [&](int i) { return i < w || !open(i - w); };  // no room to stand
   // A state is a tile, how much further up she can still get (in thirds of a tile), and wall jumps so far.
   auto id = [&](int i, int up, int k) { return (i * B + up) * K + k; };

@@ -251,18 +251,23 @@ class World:
             i = np.nonzero((t.ravel() == 9) & ((bts.ravel() & 0x7F) == idx))[0]
         return i
 
+    def platform(self, room):
+        """Tiles of the pseudo-door that marks the elevator platform of a room, if it has one."""
+        found = (self.door_tiles(room, k) for k, d in enumerate(room.doors) if not d.dest)
+        return next((t for t in found if len(t)), np.empty(0, np.int64))
+
     def exit_tiles(self, room, idx):
         """Where Samus must be to use a door (standing on the platform, for elevators)."""
-        if room.doors[idx].elevator and room.platform is not None:
-            return self.door_tiles(room, room.platform) - room.w * 16
+        if room.doors[idx].elevator and len(p := self.platform(room)):
+            return p - room.w * 16
         return self.door_tiles(room, idx)
 
     def entry_tiles(self, door):
         """Tiles in door.dest where Samus arrives."""
         room = self.rooms[door.dest]
         w = room.w * 16
-        if door.elevator and room.platform is not None:
-            return [int(t) - w for t in self.door_tiles(room, room.platform)]
+        if door.elevator and len(p := self.platform(room)):
+            return [int(t) - w for t in p]
         best = []
         for k, d in enumerate(room.doors):
             if not d.dest:
