@@ -183,6 +183,15 @@ def main():
         print("  ", "yes" if met else "NO ", go, "-", sight)
     per = {a: sum(p[2] for p in w.PLACES.values() if p[0] == a) + w.UTILITY[a] for a in w.AREAS}
     print("\nrooms:", per, "together", sum(per.values()))
+    size = sum(per.values())
+    if size < 261:                                      # as many as the original
+        bad = True
+        print("   too small")
+    for a in w.AREAS:
+        here = {f[0] for f in w.FIGHTS if w.PLACES[f[1]][0] == a}
+        if len(here & w.MINI) != 1 or len(here - w.MINI) != 1:
+            bad = True
+            print("   ", a, "needs one mini boss and one great boss, has", here)
     sys.exit(bad)
 
 
