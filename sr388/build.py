@@ -30,7 +30,7 @@ FG_TILES = {"ice": 370, "lava": 390, "metal": 440, "ruins": 480, "surface": 440,
 # name: (bank, address, room for bytes)
 SEGMENTS = {
     "HOOK_MOVE": (0x90, 0xA347, 3), "HOOK_NEW": (0x82, 0xEED9, 6), "HOOK_TILESET": (0x82, 0xDF02, 3),
-    "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA2": (0xA2, 0xF498, 0xA80), "BANKA3": (0xA3, 0xF311, 0xCC0), "BANKA4": (0xA4, 0xF6C0, 0x900), "BANKAF": (0xAF, 0xEC00, 0x13C0), "BANKB3": (0xB3, 0xED77, 0x11C0), "BANKEF": (0xEF, 0x8000, 0x8000), "HOOK_DRAW": (0x90, 0xEB3E, 4),
+    "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA2": (0xA2, 0xF498, 0xA80), "BANKA3": (0xA3, 0xF311, 0xCC0), "BANKA4": (0xA4, 0xF6C0, 0x900), "BANKAC": (0xAC, 0xEE00, 0x11C0), "BANKAF": (0xAF, 0xEC00, 0x13C0), "BANKB3": (0xB3, 0xED77, 0x11C0), "BANKEF": (0xEF, 0x8000, 0x8000), "HOOK_DRAW": (0x90, 0xEB3E, 4),
     "HOOK_LETGO": (0x9B, 0xCB92, 3), "BANK9B": (0x9B, 0xCBFB, 0x100),
 }
 # where data tables go
@@ -156,9 +156,10 @@ def assemble(rom, symbols):
         open(f"{tmp}/plant.inc", "w").write(art.plant_maps())
         open(f"{tmp}/creatures.inc", "w").write(art.creature_maps())
         open(f"{tmp}/listener.inc", "w").write(art.listener.maps())
+        open(f"{tmp}/undertow.inc", "w").write(art.undertow.maps())
         open(f"{tmp}/wild.inc", "w").write(art.creature_maps(art.wild.KINDS))
         objs = []
-        for src in ("hang", "spider", "slide", "swing", "echo", "start", "icicle", "plant", "creatures", "wild", "listener", "watcher"):
+        for src in ("hang", "spider", "slide", "swing", "echo", "start", "icicle", "plant", "creatures", "wild", "listener", "undertow", "watcher"):
             objs.append(f"{tmp}/{src}.o")
             subprocess.run(["ca65", "-g", "--cpu", "65816", "-I", tmp, "--bin-include-dir", tmp, "-o", objs[-1],
                             *(x for k, v in symbols.items() for x in ("-D", f"{k}={v}")),
@@ -227,12 +228,13 @@ def draw_look(rooms):
                 if not a.any():
                     n = 0xFF
                 else:
-                    k = a.tobytes()
+                    before = 0x2000 if r.front and r.front <= y < r.H else 0        # hides what is behind it
+                    k = a.tobytes(), before
                     if k not in blocks:
                         blocks[k] = 0x100 + len(blocks)
                         for q in (0, 8):
                             for c in (0, 8):
-                                table += w(tiles.get(a[q:q + 8, c:c + 8]) | FG_PAL << 10)
+                                table += w(tiles.get(a[q:q + 8, c:c + 8]) | FG_PAL << 10 | before)
                     n = blocks[k]
                 if y < r.H:
                     level += w(n | int(r.t[y, x]) << 12)
@@ -261,7 +263,7 @@ def draw_look(rooms):
     return b"".join(map(art.to_4bpp, tiles.list)), bytes(table), bytes(maps[0] + maps[1]), levels, views, extras
 
 
-BANKS = {"watch_init": 0xB3, "orb_init": 0xB3, "crab_init": 0xA2, "beetle_init": 0xA2, "moth_init": 0xA2, "hopper_init": 0xA4, "toad_init": 0xA4, "skimmer_init": 0xA4, "leech_init": 0xA4, "listen_init": 0xAF, "stone_init": 0xAF}      # the code of the others is in bank $A3
+BANKS = {"watch_init": 0xB3, "orb_init": 0xB3, "crab_init": 0xA2, "beetle_init": 0xA2, "moth_init": 0xA2, "hopper_init": 0xA4, "toad_init": 0xA4, "skimmer_init": 0xA4, "leech_init": 0xA4, "listen_init": 0xAF, "stone_init": 0xAF, "under_init": 0xAC, "clot_init": 0xAC}      # the code of the others is in bank $A3
 # kind: picture, colours, health, damage, half width, half height, sound when hurt, properties, header entries for the code
 ENEMIES = {
     "icicle": (art.icicle, art.ICE, 10, 15, 5, 14, 0x21, 0x2800, "icicle_init", "icicle_main", 0x802D),
@@ -281,22 +283,30 @@ ENEMIES = {
     "louse": (partial(art.dressed_sheet, "beetle", "rain"), art.rain.SLATE, 20, 8, 12, 7, 0x21, 0x2000, "beetle_init", "beetle_main", 0x802D),
     "listener": (art.listener.sheet, art.listener.COLOURS, 10800, 20, 34, 25, 0x2D, 0x2800, "listen_init", "listen_main", "listen_shot", "listen_touch"),
     "stone": (art.listener.stone_sheet, art.listener.COLOURS, 100, 10, 12, 13, 0x21, 0x2800, "stone_init", "stone_main", "stone_shot"),
+    "undertow": (art.undertow.sheet, art.undertow.COLOURS, 11400, 20, 36, 22, 0x2D, 0x2800, "under_init", "under_main", "under_shot", "under_touch"),
+    "clot": (art.undertow.sheet, art.undertow.COLOURS, 20, 12, 5, 5, 0x21, 0x2D00, "clot_init", "clot_main", "clot_shot"),
     "glim": (partial(art.dressed_sheet, "moth", "rain"), art.rain.SLATE, 10, 0, 6, 6, 0x21, 0x2400, "moth_init", "moth_main", 0x804C),
 }
 
 
+BORROW = {"clot": "undertow"}      # it uses another enemy's pictures and colours
+
+
 def add_enemies(rom, labels):
     ids, known = {}, {}
-    rom.put(0xAF, labels["af_common"], bytes(rom.d[pc(0xA2, 0x8000):pc(0xA2, 0x8050)]))
+    common = {0xAF: labels["af_common"], 0xAC: labels["ac_common"]}         # these banks have none of their own
+    for bank, a in common.items():
+        rom.put(bank, a, bytes(rom.d[pc(0xA2, 0x8000):pc(0xA2, 0x8050)]))
     tough = bytearray(rom.d[pc(0xB4, 0xEC1C):pc(0xB4, 0xEC1C) + 22])
     tough[12] = 1                                       # missiles do half as much to the flyer
     tough = rom.add(0xB4, tough)
-    at_end = {0xA2: 0xFFFF & ~31, 0xA3: 0xFFD0, 0xA4: 0xFFFF & ~31, 0xAF: 0xFFFF & ~31, 0xB3: 0xFFFF & ~31}         # colours go behind the code, they have to be in its bank
+    at_end = {0xA2: 0xFFFF & ~31, 0xA3: 0xFFD0, 0xA4: 0xFFFF & ~31, 0xAC: 0xFFFF & ~31, 0xAF: 0xFFFF & ~31, 0xB3: 0xFFFF & ~31}         # colours go behind the code, they have to be in its bank
     rom.free[0xA0] = (rom.free[0xA0] + 63) // 64 * 64
     for kind, (pic, pal, health, damage, wide, high, cry, _, init, main, shot, *touch) in ENEMIES.items():
         sheet = art.sheet_4bpp(pic())
         shelf = next(b for b in (0xB8, 0x85, 0x89) if rom.free[b] + len(sheet) <= 0x10000)      # the loader needs a bank that shows the RAM too
-        at = long(shelf, rom.add(shelf, sheet))
+        at = ids[BORROW[kind], "sheet"] if kind in BORROW else long(shelf, rom.add(shelf, sheet))
+        ids[kind, "sheet"] = at
         bank = BANKS.get(init, 0xA3)
         colours = art.bgr15(pal)
         if (bank, colours) not in known:
@@ -307,8 +317,8 @@ def add_enemies(rom, labels):
         for o, v in {0: len(sheet), 2: known[bank, colours], 4: health, 6: damage, 8: wide, 10: high, 12: bank, 14: cry,
                      0x12: labels[init], 0x14: 1, 0x18: labels[main], 0x1A: 0x800A, 0x1C: 0x804C,
                      0x1E: 0x8041, 0x30: labels[touch[0]] if touch else 0x8023, 0x32: labels.get(shot, shot), 0x3A: 0xF206, 0x3C: tough if kind == "watcher" else 0xEC1C}.items():
-            if bank == 0xAF and v < 0x8050 and v >= 0x8000 and o in (0x1A, 0x1C, 0x1E, 0x30, 0x32):
-                v += labels["af_common"] - 0x8000       # this bank has none of its own
+            if bank in common and 0x8000 <= v < 0x8050 and o in (0x1A, 0x1C, 0x1E, 0x30, 0x32):
+                v += common[bank] - 0x8000
             head[o:o + 2] = w(v)
         head[0x36:0x3A] = at + bytes([5])
         ids[kind] = rom.add(0xA0, head)
@@ -511,7 +521,7 @@ def build(src):
         spots = [s for s in spots if s[0] != "ship"]
         mobs = [w(*m) for m in ship_parts(r)] + [w(*m) for m in [(kinds[k], x, y, 0, ENEMIES[k][7], 0, *(tuple(p) + (0, 0))[:2]) for k, x, y, *p in spots]]
         enemies = rom.add(0xA1, b"".join(mobs) + b"\xff\xff\x00")
-        used = list(dict.fromkeys(k for k, *_ in r.enemies if k != "ship"))
+        used = list(dict.fromkeys(k for k, *_ in r.enemies if k != "ship" and k not in BORROW))
         assert sum(len(art.sheet_4bpp(ENEMIES[k][0]())) for k in used) <= 0x2000, "too many pictures of enemies"
         enemy_set = rom.add(0xB4, b"".join(w(kinds[k], i + 1) for i, k in enumerate(used)) + (w(0xD07F, 2, 0xD0BF, 7) if ship_parts(r) else b"") + b"\xff\xff")
         plms = rom.add(0x8F, b"".join(w(p, x | y << 8, first_item + i) for i, (x, y, p) in enumerate(r.items))

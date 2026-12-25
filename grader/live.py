@@ -13,15 +13,16 @@ FULL = 21                                               # half of Samus's height
 
 
 def start_in(data, art, rooms, ptr, first):
-    """The ROM with its first load station moved to room ptr. first: the room it is in now."""
+    """The ROM with its load stations in room `first` moved to room ptr. first: the room it is in now."""
     d, r = bytearray(data), art.rom
-    at = next(a for area in range(8) for k in range(24)
-              if r.u16(0x80, a := r.u16(0x80, 0xC4B5 + 2 * area) + 14 * k) == first)
+    stations = [a for area in range(8) for k in range(24) if r.u16(0x80, a := r.u16(0x80, 0xC4B5 + 2 * area) + 14 * k) == first]
     door = next(x for q in rooms.values() for x in q.doors if x.dest == ptr)
     sx, sy = door.screen
-    o = r.off(0x80, at)
-    for i, v in enumerate((ptr, door.ptr, 0, sx * 256, sy * 256, 100, 0)):
-        d[o + 2 * i], d[o + 2 * i + 1] = v & 255, v >> 8
+    carries = max(r.u16(0x80, a + 4) for a in stations)  # our hack keeps there what Samus starts with (sr388/room.py)
+    for a in stations:
+        o = r.off(0x80, a)
+        for i, v in enumerate((ptr, door.ptr, carries, sx * 256, sy * 256, 100, 0)):
+            d[o + 2 * i], d[o + 2 * i + 1] = v & 255, v >> 8
     return bytes(d)
 
 

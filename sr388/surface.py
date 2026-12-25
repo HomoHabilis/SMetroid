@@ -3,14 +3,14 @@ import numpy as np
 
 from metal import depth_map
 from noise import dither, fractal, noise, rgb, run_length, tiled
-from terrain import cells, outline
+from terrain import lay, outline
 
 # colour 0 is transparent                              rock from shade to light ...
 CLIFF = rgb("000000", "080608", "130f12", "20191a", "2f2625", "413530", "55463d", "6c5a4c", "86725e", "a28c72", "c0aa8a",
             "142416", "27431f", "47702c", "7fa03c", "c6d468")
 SKY = rgb("000000", "0a1a18", "102823", "17382f", "21493a", "2f5d46", "407353", "578a60", "73a06c", "93b67a", "b5cb8c", "d6dfa4",
           "0c1f1f", "13302c", "1b3f38", "264f45")
-P = 64
+P, DEEP = 64, 48
 MOSS = np.array([1, 11, 11, 12, 12, 13, 13, 14])
 
 
@@ -83,19 +83,62 @@ def moss(out, m, seed, thick=1.):
 
 
 
+def crag_strip(kind):
+    """Broken beds of rock: every block bulges out of the wall, lit from the upper left, with splits and chips.
+    The beds lie level on walls too, so there the picture is turned. Row 0 is the surface."""
+    seed = {"floor": 205, "ceiling": 217, "wall": 229}[kind]
+    rng = np.random.default_rng(seed)
+    y, x = (a + .5 for a in np.mgrid[:P, :P])
+    fine, rough = fractal(P, P, 22, 22, seed, 2) - .5, fractal(P, P, 8, 9, seed + 1, 3) - .5
+    wave = 2.6 * (noise(P, 1, 5, 1, seed + 2)[0] - .5)[None]
+    yy = (y + wave) % P
+    beds = {"floor": [0, 11, 17, 30, 41, 47, 64], "ceiling": [0, 9, 21, 27, 38, 52, 64], "wall": [0, 12, 18, 31, 37, 50, 64]}[kind]
+    val = np.full((P, P), .05)
+    for n, (a, b) in enumerate(zip(beds, beds[1:])):
+        tall = b - a
+        count = 3 if tall > 9 else 5
+        cuts = (np.arange(count) + rng.uniform(-.24, .24, count) + n * .37) * P / count
+        for i in range(count):
+            wide = ((cuts[(i + 1) % count] - cuts[i]) % P)
+            lean = rng.uniform(-.25, .25)
+            dx = (x - cuts[i] - wide / 2 + lean * (yy - (a + b) / 2) + P / 2) % P - P / 2
+            dy = yy - (a + b) / 2
+            hw, hh = wide / 2 - .4, tall / 2 - .3
+            round_ = rng.uniform(1.5, 3.5)
+            q = np.maximum(np.abs(dx) - hw + round_, 0) ** 2 + np.maximum(np.abs(dy) - hh + round_, 0) ** 2
+            edge = round_ - np.sqrt(q)                      # how far from the block's rim
+            edge = np.minimum(edge, np.minimum(hw - np.abs(dx), hh - np.abs(dy)))
+            on = edge > 0
+            nx, ny = dx / hw, dy / hh
+            face = rng.uniform(.46, .66) - .20 * ny - .13 * nx + rough * .55 + fine * .34
+            face += np.where((edge < 2.2) & (dy < 0) & (ny < -.35), .26, 0) + np.where((edge < 1.8) & (dx < 0), .12, 0)
+            face -= np.where((edge < 2.6) & (ny > .35), .24, 0) + np.where((edge < 1.8) & (dx > 0), .16, 0)
+            split = np.abs(dx - rng.uniform(-.5, .5) * hw + 2.2 * np.sin(yy * .7 + i) - rng.uniform(-.6, .6) * dy)
+            if tall > 9:                                    # a split halfway, with a lit lip
+                deep = dy < rng.uniform(-.1, .7) * hh
+                face = np.where((split < .8) & deep, .12, np.where((split < 1.9) & deep & (dx > 0), face + .12, face))
+            val = np.where(on, face, val)
+    for _ in range(9):                                      # chips that broke off
+        cx, cy, r = rng.uniform(0, P), rng.uniform(0, P), rng.uniform(1.6, 3)
+        dx, dy = (x - cx + P / 2) % P - P / 2, (y - cy + P / 2) % P - P / 2
+        q = np.hypot(dx, dy * 1.4)
+        val = np.where(q < r, .16 + .10 * (dy > 0) + fine * .2, np.where((q < r + 1.1) & (dy > 0), val + .16, val))
+    if kind == "wall":
+        val = val.T
+    val = (val[::-1] if kind == "ceiling" else val)[:DEEP]
+    v = np.arange(DEEP)[:, None]
+    val = val * np.interp(v, [0, 10, 24, 36, 47], [1.14, 1., .66, .30, .10])
+    return np.clip(np.where(v < 1, np.maximum(val, .5), val), .03, 1)
+
+
 def cliff(room):
     from decor import standing
     mask = room.mask()
-    h, w = mask.shape
     m = outline(mask, .55, 205, 3.2)
     m |= mask & ~np.roll(mask, 3, 0) & np.roll(mask, 5, 1) & np.roll(mask, -5, 1)
-    v = tiled(strata(P * 2, P, 205), h, w)
-    d = depth_map(m, 62).astype(float)
-    top, under = run_length(m, 60), run_length(m[::-1], 60)[::-1]
-    left, right = run_length(m.T, 60).T, run_length(m.T[::-1], 60)[::-1].T
-    v = v * np.interp(d, [1, 5, 22, 44, 62], [1.25, 1.12, .74, .34, .16])
-    v = np.where((left > 0) & (left < 3), v + .16, np.where((right > 0) & (right < 3), v * .66, v))
-    v = np.where((under > 0) & (under < 8) & (top > 6), v * (.40 + under * .07), v)
+    (v,), _, k, (_, _, left, right) = lay(m, {n: (crag_strip(n),) for n in ("floor", "ceiling", "wall")}, 0)
+    v = np.where((k == 2) & (right < left), v * .82, v)     # the light comes from the left
+    v = np.where(depth_map(m, 46) > 42, .04, v)
     out = np.where(m, dither(np.clip(v, 0, 1), 1, 10, .5), 0).astype(int)
     out = moss(out, m, 211)
     return standing(out, m, room)

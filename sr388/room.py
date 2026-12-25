@@ -11,6 +11,7 @@ FULL = 0x13                        # full block next to a slope: a plain solid o
 PAD_END, PAD, PAD_END_LOW, PAD_LOW = 8, 9, 10, 11     # our own shapes: a plate, raised and half way down, see build.py
 FLIP = 0x80                        # the same on the ceiling
 ENERGY, MISSILE, SPIDER, ECHO, GRAPPLE_BEAM = 0xEED7, 0xEEDB, 0xEF03, 0xEF0F, 0xEF17
+CHARGE = 0xEEFB
 BOMBS, ICE_BEAM, HIJUMP, FLASH, VARIA, GRIP = 0xEEE7, 0xEEEF, 0xEEF3, 0xEEF7, 0xEF07, 0xEF1B
 
 
@@ -32,6 +33,7 @@ class Room:
     hatch: tuple = (0, 6)          # metal rooms: block of the hatch's upper left corner
     lamps: tuple = ()              # small lights on metal: x, y in pixels, half width
     fx: str = ""                   # "rain" or "water"; the height of the water is in lava
+    front: int = 0                 # from this row on the rock hides enemies that are behind it
     station: tuple = ()            # block of a save station
     locks: tuple = ()              # red hatches: "left" or "right" (where it faces), block of its upper end
     plate: tuple = ()              # a plate that holds the hatch open: block x and row, three wide. See asm/echo.s
@@ -135,7 +137,7 @@ def heights(bts):
 
 
 def ice_cave():
-    r = Room("ice", "ice", 3, 2, (0x1B, 6), (19, 9),
+    r = Room("ice", "ice", 3, 2, (0x1B, 6), (17, 10),
              items=[(43, 9, ENERGY), (36, 27, MISSILE)],
              enemies=[("icicle", x, y + 1) for x, y in ((11.5, 3), (17, 3), (22.5, 3), (37, 3), (24.5, 14), (35, 14), (39, 14))],
              doors=[("lava", "right", 1, 0, 1), ("den", "right", 0, 0, 0), ("chute", "left", 1, 1, 2)], slippery=True)
@@ -185,7 +187,7 @@ def lava_cave():
     hangs over the lava, up its column and along the ceiling to the energy tank above the entrance."""
     # each plant is followed by its fireball; parameters: looks left, frames before the first shot
     fire = ("fire", 4, 2)
-    r = Room("lava", "lava", 3, 2, (0x15, 5), (23, 9),
+    r = Room("lava", "lava", 3, 2, (0x15, 5), (21, 10),
              items=[(4, 7, ENERGY), (40, 24, SPIDER), (42, 8, MISSILE)],
              enemies=[("plant", 37, 15.5, 1, 0), fire, ("plant", 21, 26, 1, 60), fire, ("plant", 26, 26, 0, 100), fire],
              doors=[("ice", "left", 1, 2, 1), ("ruins", "right", 0, 0, 1)], lava=456, scroll=(0x81, 0x11))
@@ -229,7 +231,7 @@ def lava_cave():
 def den():
     """The one-eyed flyer's chamber, one screen. The hatch on the left is drawn by build.py."""
     ball = ("orb", 8, 4)
-    r = Room("den", "metal", 1, 1, (0x2A, 5), (22, 9), items=[],
+    r = Room("den", "metal", 1, 1, (0x2A, 5), (20, 10), items=[],
              enemies=[("watcher", 8, 4.5), ball, ball, ball],
              doors=[("ice", "left", 0, 2, 0)], still=True, lamps=((136, 152, 3), (192, 136, 9)))
     r.air(3, 3, 14, 13)
@@ -248,7 +250,7 @@ def ruins():
     """A temple on a steep bank. Down the great stairs to the Grapple Beam; back up over the capitals, or from lamp to
     lamp; and from the last lamp, once round and let go on the way up, to the slab that hangs on its own.
     The Spider Ball has its own way: up the wall over the entrance."""
-    r = Room("ruins", "ruins", 3, 3, (0x12, 5), (26, 8),
+    r = Room("ruins", "ruins", 3, 3, (0x12, 5), (24, 9),
              items=[(43, 42, GRAPPLE_BEAM), (28, 6, ENERGY), (5, 43, MISSILE), (4, 9, MISSILE)],
              enemies=[("crab", 19, 35), ("crab", 33, 44), ("crab", 41, 23), ("beetle", 6, 10), ("beetle", 28, 44), ("beetle", 38, 44), ("beetle", 36, 23),
                       ("beetle", 10, 44), ("moth", 18, 14, 0, 3), ("moth", 19, 10, 90, 2), ("moth", 38, 17, 30, 2), ("moth", 39, 13, 140, 3),
