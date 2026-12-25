@@ -190,7 +190,7 @@ class World:
         for r in self.rooms.values():
             for s in r.states:
                 for p in self.rom.plms(s):
-                    if 0xC842 <= p.id < 0xC8A2:
+                    if 0xC842 <= p.id < 0xC8A2 and p.x < r.w * 16 and p.y < r.h * 16:
                         rooms.setdefault(p.arg & 0xFF, []).append((r.ptr, p))
         for bit, doors in rooms.items():
             if any(self.grey(p) and p.arg >> 10 & 31 == self.LINKED for _, p in doors):
@@ -588,6 +588,8 @@ class World:
             burns = self.lava(room, node[1] if node[0] == "door" else None)
 
             def push(n, tiles, extra):  # uses dist as it is at the time of the call
+                tiles = np.asarray(tiles)
+                tiles = tiles[(tiles >= 0) & (tiles < dist.size)]
                 if not len(tiles):
                     return
                 v = int(dist[tiles].min())
