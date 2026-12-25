@@ -1224,6 +1224,8 @@ class Campaign:
                     continue
             burnt, calm = dict(self.w.burnt), not g.countdown
             for i, node in enumerate(path):
+                if i and node[0] != "boss" and self.w.boss(self.w.rooms[g.room]) and self.boss_awake():
+                    break  # it stands in the way: beat it first
                 if i and not self.w.hot(self.w.rooms[g.room]):
                     chain = itertools.takewhile(lambda n: burnt.get(n, 0) > 0, path[i + 1:])  # the burning rooms behind this door
                     if g.hp < min(max((burnt.get(n, 0) for n in chain), default=0) + 50, 0.95 * g.u16(0x9C4)):
