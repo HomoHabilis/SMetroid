@@ -299,12 +299,10 @@ def listener():
     r = rain("listener", 2, 1, (27, 7), [("hub", "left", 0, 2, 2)], fx="", still=True)
     r.air(3, 3, 29, 13)
     r.air(0, 6, 3, 10)
-    r.solid(0, 10, 4, 13)
-    r.slope(4, 10, DOWN)
-    r.slope(4, 11, FULL, DOWN)
-    r.slope(4, 12, FULL, FULL, DOWN)
-    r.decor += [("bones", 27, 13), ("teeth", 13, 13), ("fangs", 20, 3), ("fangs", 6, 3), ("teeth", 21, 13)]
-    r.enemies += [("listener", 21, 11.4375), ("stone", 9.5, 3.875), ("stone", 16.5, 3.875), ("stone", 23.5, 3.875)]
+    r.solid(3, 3, 8, 6)                 # a passage and a drop, no ledge: once the rocks shut it, nothing here is out of its reach
+    r.solid(0, 10, 8, 13)
+    r.decor += [("bones", 27, 13), ("teeth", 14, 13), ("fangs", 20, 3), ("fangs", 10, 3), ("teeth", 21, 13)]
+    r.enemies += [("listener", 21, 11.4375), ("stone", 12.5, 3.875), ("stone", 18.5, 3.875), ("stone", 24.5, 3.875)]
     r.open_doors()
     return r
 

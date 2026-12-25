@@ -511,6 +511,9 @@ def build(src):
         where[r.name] = rom.add(0x8F, bytes(9 + 2 + 2 + 26))
     first_item = 0x50
     hatches = [(r.name, x, y) for r in rooms.values() for _, x, y in r.locks]
+    for r in rooms.values():
+        for _, x, y in r.locks:
+            assert (r.t[y:y + 4, x] == room.AIR).all(), (r.name, "hatch")
     for n, r in enumerate(rooms.values()):
         doors = [rom.add(0x83, w(where[to]) + bytes([0, side == "left", 0x2E if side == "left" else 1, ty * 16 + 6, tx, ty])
                          + w(0x8000, 0)) for to, side, _, tx, ty in r.doors]

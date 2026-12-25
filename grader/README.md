@@ -56,3 +56,7 @@ it may stop asking once 9 of its last 10 guesses were right, and still asks one 
 Samus carries the least she can have in that room, and wall jumps do not count in the first two. Run it after every change to a room.
 A miss with few `--seconds` is not proof: try the floor again with 30 or 40. The search does not roll with the Spider Ball,
 so the way back up the chute is not found; it was tried by hand.
+
+    python3 grader/walk.py HACK.sfc labels.txt [ROOM ...]                # does Samus walk over every slope, or does an unseen step stop her?
+
+The chamber of the flyer (den) always reports one stop: its hatch is shut while the flyer lives.

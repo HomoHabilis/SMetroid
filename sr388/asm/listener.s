@@ -28,7 +28,7 @@ heard   = $7FFEA0               ; a noise reported by something that was hit, 0 
 LIFE    = 10000                 ; the game must not see its health run out: it is beaten below this
 HALF    = 10400                 ; from here on it is faster
 FLOOR   = 208
-LEFT_END = 100
+LEFT_END = 184
 RIGHT_END = 408
 HANG_Y  = 62                    ; of the stones
 NEXT    = $40
@@ -118,7 +118,7 @@ table:  .word .loword(asleep), .loword(waking), .loword(listening), .loword(alar
 
 asleep: ldx index
         lda s_x
-        cmp #112
+        cmp #152                ; clear of the passage
         bcc empty
         inc state,x
         lda #100
@@ -675,12 +675,12 @@ small:  .word $0040, .loword(m_stone1), .loword(i_stay)
 .segment "BANK82"
 shut_way:
         jsl $8483D7
-        .byte 0, 6
+        .byte 6, 6
         .word ROCKS_SHUT
         rtl
 open_way:
         jsl $8483D7
-        .byte 0, 6
+        .byte 6, 6
         .word ROCKS_OPEN
         rtl
 leave_bombs:
