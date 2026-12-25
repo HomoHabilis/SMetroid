@@ -260,7 +260,7 @@ class Campaign:
         enough: what will do if nothing is close by. reach: how far to go for it.
         done: whether part of it is as good as all."""
         g, w, t = self.g, self.w, time.time()
-        if self.stocking:
+        if self.stocking or g.countdown:  # the clock does not wait
             return False
         self.stocking, fails = True, {}
         state, n_in, seen, opened, scenes = g.save(), len(g.inputs), set(self.seen), copy.deepcopy(w.opened), self.scenes
@@ -1262,7 +1262,7 @@ class Campaign:
                     continue
             ahead = fights[0].ptr if fights and len(path) >= 8 else g.room if c[1][0] == "door" and c[0] < -2500 else None
             short = g.hp < 0.6 * g.u16(0x9C4) or fights and (g.hp < 0.75 * g.u16(0x9C4) or g.u16(0x9C6) < 0.15 * g.u16(0x9C8) or g.u16(0x9CE) < 2 < g.u16(0x9D0))
-            if ahead and short and self.far_stock != (ahead if fights else c[1]):
+            if ahead and short and not g.countdown and self.far_stock != (ahead if fights else c[1]):
                 self.far_stock = ahead if fights else c[1]  # supplies are easier to find before the last stretch
                 self.stock((int(0.85 * g.u16(0x9C4)), min(40, g.u16(0x9C8) // 2) if fights else 0, 0, 3 if fights else 0))
                 came = ("at",)
