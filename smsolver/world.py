@@ -451,6 +451,23 @@ class World:
         return any(t[y, x] == 2 for y in range(max(0, g.y - 20 >> 4), min(t.shape[0], (g.y + 20 >> 4) + 1)))
 
     # -- planning ----------------------------------------------------------------------------
+    @staticmethod
+    def detach(ty, bt, tiles, w):
+        """Give the tiles that repeat others what those are by themselves, if any of these tiles is among them."""
+        inside = set(tiles)
+        for i in np.nonzero(((ty[1::2] >> 4 == 5) | (ty[1::2] >> 4 == 0xD)) & (bt != 0))[0]:
+            k, met = int(i), False
+            for _ in range(8):
+                kind = ty[2 * k + 1] >> 4
+                if kind not in (5, 0xD) or not bt[k]:
+                    break
+                j = k + (int(bt[k]) - 256 * (bt[k] > 127)) * (1 if kind == 5 else w)
+                if not 0 <= j < len(bt):
+                    break
+                k, met = j, met or j in inside
+            if met and i not in inside:
+                ty[2 * i + 1], bt[i] = ty[2 * k + 1] & 0xF0, bt[k]
+
     def flood(self, room, targets, live=False, strict=True, supers=None, pbs=None, now=False, shut=False, without=0):
         """Tile distances from targets, assuming ammunition is full unless told otherwise.
 
@@ -474,6 +491,8 @@ class World:
         if doors := self.inner(room):
             ty, bt = ty.copy(), bt.copy()
             for p, tiles in doors:
+                if isinstance(p, Statue):
+                    self.detach(ty.ravel(), bt.ravel(), tiles, room.w * 16)
                 ty.ravel()[2 * np.array(tiles) + 1] = 0xC0 if self.key(p, now) and not shut else 0x80
                 bt.ravel()[tiles] = 0
         w, h = room.w * 16, room.h * 16
@@ -553,6 +572,8 @@ class World:
             hot, wet, w = self.hot(room), self.water(room), room.w * 16
             plain = self.flood(room, src, live, strict, now=unlocked, without=0x2000) if hot and g.items & 0x2000 else None
             burns = self.lava(room, node[1] if node[0] == "door" else None)
+            # She has to come in at full speed if blocks that only a boosted run breaks close off the way in.
+            rush = 1000 * (node[0] == "door" and g.items & 0x2000 > 0 and self.boost_lock(room, src, dist))
 
             def push(n, tiles, extra):  # uses dist as it is at the time of the call
                 tiles = np.asarray(tiles)
@@ -577,7 +598,7 @@ class World:
                     if unlocked:
                         return
                     v += 500
-                v += c + extra + self.penalty.get((room.ptr, node, n), 0) + self.penalty.get((room.ptr, None, n), 0)
+                v += c + rush + extra + self.penalty.get((room.ptr, node, n), 0) + self.penalty.get((room.ptr, None, n), 0)
                 if n not in best or v < best[n][0]:
                     best[n], burnt[n] = (v, node), loss
                     heapq.heappush(pq, (v, n))
@@ -611,6 +632,15 @@ class World:
                     push(("item", n), np.array([(it["y"] + b) * w + it["x"] + a for a, b in
                                                        ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1))]), 5)
         return best
+
+    def boost_lock(self, room, src, dist):
+        """Whether blocks for the Speed Booster leave no room for a run-up between them and the way in."""
+        ty, bt = self.level(room, self.state(room))
+        fast = np.nonzero((ty[1::2] >> 4 == 0xB) & (bt & 0xF >= 0xE) & (dist < 20))[0] if len(src) else ()
+        if not len(fast):
+            return False
+        slow = self.flood(room, src, without=0x2000)
+        return (slow < 59000).sum() < 40 < (dist < 59000).sum()
 
     def frontiers(self, best):
         """Doors into rooms next to a part of the world no way leads to yet: {node: number of rooms beyond}."""

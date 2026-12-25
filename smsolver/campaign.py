@@ -461,7 +461,10 @@ class Campaign:
         if not spots or min(spots)[0] >= 59000 or min(spots)[0] < 2:
             return
         _, r, c = min(spots)
-        r = g.attempts("region", 0, rect=(c * 16 - 8, r * 16 - 16, c * 16 + 24, r * 16 + 24), targets=[r * w + c], seconds=seconds, tries=2, weapons=1)
+        kw = dict(rect=(c * 16 - 8, r * 16 - 16, c * 16 + 24, r * 16 + 24), targets=[r * w + c])
+        r = g.attempts("region", 0, **kw, seconds=seconds, tries=2, weapons=1)
+        if not r.found and dist[at[0]] < 59000:
+            r = g.run_up("region", 0, **kw, weapons=1)
         self.say(f"  approached {x},{y}", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)}")
 
     def guards(self, main):

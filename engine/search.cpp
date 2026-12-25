@@ -219,6 +219,36 @@ int tile_cost(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const C
   }
 }
 
+// Walls of blocks for the Speed Booster open only from a side with enough floor to gather speed. Bars those with
+// no such side and notes the way through the others like gate_side() does.
+void run_ups(const uint8_t *ty, const uint8_t *bt, int w, int n, uint8_t *c, uint8_t *gate) {
+  const int NEEDED = 13;
+  auto fast = [&](int i) { return ty[2 * i + 1] >> 4 == 0xb && (bt[i] & 15) >= 0xe; };
+  auto floor_length = [&](int i, int way) {  // tiles to walk from here, over steps of one tile
+    int k = 0;
+    for (; k < NEEDED; k++, i += way) {
+      if (c[i] >= 60) i -= w;
+      if (i < 2 * w || c[i] >= 60) break;
+      if (i + 2 * w < n && c[i + w] < 60) i += w;
+      if (i + w >= n || (c[i + w] < 60 && ty[2 * i + 1] >> 4 != 1)) break;
+      if (ty[2 * i + 1] >> 4 == 9 || i % w == 0 || i % w == w - 1) return NEEDED;  // she may come running through the door
+    }
+    return k;
+  };
+  std::vector<std::pair<int, int>> walls;
+  for (int i = w; i + w < n; i++) {
+    if (!fast(i) || fast(i + w) || c[i + w] < 60 || i % w == 0 || fast(i - 1)) continue;  // starts at the foot of the wall
+    int end = i;
+    while (end % w < w - 1 && fast(end + 1)) end++;
+    if (end % w == w - 1 || c[i - 1] >= 60 || c[end + 1] >= 60) continue;
+    bool right = floor_length(i - 1, -1) >= NEEDED, left = floor_length(end + 1, 1) >= NEEDED;
+    if (left && right) continue;
+    for (int k = i; k <= end; k++)
+      for (int j = k; j >= 0 && fast(j); j -= w) walls.push_back({j, left ? 1 : right ? 2 : 3});
+  }
+  for (auto [i, side] : walls) side == 3 ? void(c[i] = 200) : void(gate[i] = side);
+}
+
 // A shutter gate opens when its trigger, on one side of its top, is shot. Returns 0 if this tile
 // is no gate, 1 or 2 if Samus can pass going left or right, 3 if she cannot open it.
 int gate_side(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const Caps &cap) {
@@ -286,6 +316,7 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
   m.gate.assign(n, 0);
   for (int i = 0; i < n; i++)
     if ((m.gate[i] = gate_side(ty, bt, i, m.w, n, cap))) c[i] = m.gate[i] == 3 ? 200 : 10;
+  run_ups(ty, bt, m.w, n, c.data(), &m.gate[0]);
   c2 = c;
   m.tight.assign(n, 0);
   m.crumble.assign(n, 0);
@@ -349,8 +380,11 @@ void flood(DistMap &m, const uint8_t *ty, const uint8_t *bt, const Caps &cap, co
       int x = i % m.w, y = i / m.w;
       const int nb[4] = {x > 0 ? i - 1 : -1, x < m.w - 1 ? i + 1 : -1, y > 0 ? i - m.w : -1, y < m.h - 1 ? i + m.w : -1};
       int nd = d == 0 ? 1 : d + c2[i];  // cost of crossing tile i on the way to the goal
+      // Who comes in by a door goes into the room, not along what lies behind its walls.
+      const int inward = !forward || d || ty[2 * i + 1] >> 4 != 9 ? -1 : x % 16 == 15 ? 0 : x % 16 == 0 ? 1 : y % 16 == 15 ? 2 : y % 16 == 0 ? 3 : -1;
       for (int j2 = 0; j2 < 4; j2++) {
         int k = nb[j2];
+        if (inward >= 0 && j2 != inward) continue;
         // Crumbling blocks only give way under Samus's feet: enter them from above.
         if (k >= 0 && (forward ? m.crumble[k] && j2 != 3 : m.crumble[i] && j2 != 2)) continue;
         if (k >= 0 && (forward ? blown_back(ty, bt, i, k, j2) : blown_back(ty, bt, k, i, j2 ^ 1))) continue;
@@ -2013,6 +2047,7 @@ int ledge_path(int src, const int32_t *tgt, int n_tgt, int items, int supers, in
   for (int i = 0; i < n; i++) c[i] = tile_cost(ty, bt, i, w, n, caps);
   for (int i = 0; i < n; i++)
     if ((gate[i] = gate_side(ty, bt, i, w, n, caps))) c[i] = gate[i] == 3 ? 200 : 10;
+  run_ups(ty, bt, w, n, c.data(), gate.data());
   for (int j = 0; j < n_tgt; j++) if (tgt[j] >= 0 && tgt[j] < n) goal[tgt[j]] = 1;
   auto open = [&](int i) { return c[i] < 60; };
   auto type = [&](int i) { return ty[2 * i + 1] >> 4; };
