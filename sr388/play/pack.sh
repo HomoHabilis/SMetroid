@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Collect the page that plays the room: pack.sh sr388.ips OUTDIR [START, 2 = echo room]. Needs player/build/core.wasm (player/build.sh).
+# Collect the page that plays the room: pack.sh sr388.ips OUTDIR [START, a number of STARTS in room.py]. Needs player/build/core.wasm (player/build.sh).
 # The core and the patch go in as base64 text, because the page's host refuses binary files.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
