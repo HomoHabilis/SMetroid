@@ -38,6 +38,7 @@ class Campaign:
         self.deep = None  # the boss at the end of a long way that Samus has come
         self.last = 0
         self.scenes = 0
+        self.losses = []  # of health, room by room
         self.rushed = {}  # tries to go through a door at full speed
         self.endured = set()  # doors where a scene has been looked for already
         self.stands = 0
@@ -209,14 +210,15 @@ class Campaign:
         if self.g.countdown:
             return False
         g = self.g
-        if g.hp < min(300, 0.45 * g.u16(0x9C4)):
+        if g.hp < max(min(300, 0.45 * g.u16(0x9C4)), min(0.5 * g.u16(0x9C4), 2 * sum(self.losses[-5:]))):  # some regions take much in every room
             return True
         # Nobody turns back for a few missiles in the middle of burning rooms.
         return g.u16(0x9C6) + 5 * g.u16(0x9CA) < min(5, g.u16(0x9C8)) and not self.w.hot(self.w.rooms[g.room])
 
     def close(self, cost, steps):
         """Whether a goal is so close that turning back for health would cost more than it saves."""
-        return self.g.hp > 60 and cost < 100 or self.g.hp > 90 and steps <= 3
+        toll = sum(self.losses[-5:]) / max(1, len(self.losses[-5:]))  # of a room, to be paid there and back
+        return self.g.hp > 60 and cost < 100 or self.g.hp > max(90, 2 * steps * toll) and steps <= 3
 
     def lacking(self, want):
         """The part of want = (health, missiles, supers, power bombs) that Samus could carry but does not have."""
@@ -1066,6 +1068,8 @@ class Campaign:
             return True
         if r.found and g.room not in self.seen:
             self.crossed.append((len(self.path), room.ptr, node))
+        if r.found:
+            self.losses.append(max(0, hp - g.hp))
         k = (room.ptr, prev, node)
         if not r.found:
             for k in alike:
@@ -1191,7 +1195,7 @@ class Campaign:
             if self.low() and not self.brave and not (c and self.close(best[c[1]][0], len(self.w.path(best, c[1])))):  # unless the goal is close
                 if c:
                     self.refills[g.room, c[1]] = self.refills.get((g.room, c[1]), 0) + 1
-                want = min(500, int(0.7 * g.u16(0x9C4))), 10, 1, 0
+                want = min(max(500, int(2.5 * sum(self.losses[-5:]))), int(0.7 * g.u16(0x9C4))), 10, 1, 0
                 if not self.stock(want, enough=lambda: not self.low()) and self.low():
                     self.stock(want)  # further away, then
                 self.brave = self.low()  # nothing to be had: go on without
