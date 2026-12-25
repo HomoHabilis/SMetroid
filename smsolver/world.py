@@ -258,9 +258,10 @@ class World:
 
     def exit_tiles(self, room, idx):
         """Where Samus must be to use a door (standing on the platform, for elevators)."""
-        if room.doors[idx].elevator and len(p := self.platform(room)):
+        way = self.door_tiles(room, idx)  # none: the list runs on into the doors of other rooms
+        if len(way) and room.doors[idx].elevator and len(p := self.platform(room)):
             return p - room.w * 16
-        return self.door_tiles(room, idx)
+        return way
 
     def entry_tiles(self, door):
         """Tiles in door.dest where Samus arrives."""

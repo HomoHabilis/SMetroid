@@ -154,6 +154,14 @@ class Game(Emu):
         t = self.ram[0x10002:0x10002 + 2 * n].view(np.uint16).reshape(h, w)
         return t >> 12, self.ram[0x16402:0x16402 + n].reshape(h, w)
 
+    def health(self, slot):
+        """What is left of an enemy. A Bang does not lose health but bursts at the ninth hit."""
+        hp = self.u16(0xF8C + 64 * slot)
+        return 100 * max(1, 10 - self.u16(0x8000 + 64 * slot)) if self.bang(slot) and hp else hp
+
+    def bang(self, slot):
+        return self.u16(0xF78 + 64 * slot) in (0xDB3F, 0xDB5F) and self.u16(0x8000 + 64 * slot) < 10  # its other parts count from 10 and 20
+
     def race(self):
         """Whether there are shutters in this room that close in front of Samus."""
         return any(self.u16(0xF78 + 64 * k) == 0xD51F for k in range(32))

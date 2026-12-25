@@ -543,9 +543,11 @@ float drop_chance(int i) {
   return p;
 }
 
-// What is left of the boss: its health, or 2000 less the pixels it was driven back.
+// What is left of the boss: its health, or 2000 less the pixels it was driven back. A Bang (Japanese and American, then
+// European number of its kind) loses no health: it swells with every hit and bursts at the ninth.
 int enemy_hp() {
   int e = 0xf78 + 0x40 * P.enemy_slot;
+  if (u16(e) == 0xdb3f || u16(e) == 0xdb5f) return u16(e + 0x14) ? 100 * std::max(1, 10 - u16(0x8000 + 0x40 * P.enemy_slot)) : 0;
   return P.push ? std::clamp(2000 - (P.push > 0 ? s16(e + 2) - P.push : -s16(e + 2) - P.push), 0, 9999) : u16(e + 0x14);
 }
 

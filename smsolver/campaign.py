@@ -404,7 +404,7 @@ class Campaign:
         away = 1 if x > g.x else -1
         push = away * x if g.u16(at) == 0x7FFF else 0  # cannot be killed by shots, only driven back
         left = lambda: (2000 - away * g.s16(at - 0x12) + push if push else
-                        0 if guard and g.s16(at - 0x12) != x else g.u16(at))
+                        0 if guard and g.s16(at - 0x12) != x else g.health(slot))
         if guard:
             self.approach(slot)
         total = 480 if push else left()
@@ -473,12 +473,15 @@ class Campaign:
     def clear(self, seconds=6):
         """Kill the room's enemies one at a time, as far as its doors ask for it."""
         g, fails = self.g, 0
-        while (left := g.u16(0xE52) - g.u16(0xE50)) > 0 and fails < 6 and any(
-                400 <= g.u16(0xF8C + 64 * k) < 900 for k in range(32) if g.u16(0xF78 + 64 * k)):
+        strong = lambda: [k for k in range(32) if g.u16(0xF78 + 64 * k) and 400 <= g.health(k) <= 1000 and not g.u16(0xF86 + 64 * k) & 0x4000]  # others come back
+        while (left := g.u16(0xE52) - g.u16(0xE50)) > 0 and fails < 6 and strong():
             r = g.run_search("kills", g.u16(0xE50) + 1, kill=1, seconds=seconds * (1 + fails), solutions=3, extra=1, hurt_seconds=4, w_ammo=10.0,
                              weapons=self.weapons(True, fails > 0), acts=dict(fight=3, shoot=2))
             self.say(f"  KILL in {g.room:04X}, {left} left", describe(r), f"hp={g.hp} mis={g.u16(0x9C6)} sup={g.u16(0x9CA)}")
             fails = 0 if r.found else fails + 1
+            if fails and (foes := strong()) and self.fight(0, foes[(fails - 1) % len(foes)], limit=60):  # too much to do at one go
+                self.save("kill")
+                fails = 0
         return fails < 6
 
     def formidable(self):
