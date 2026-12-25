@@ -16,7 +16,7 @@ from .world import CHAIN, CLOCK, DOOR_BITS, World
 
 # How much detour (in tiles) an item is worth. Anything not listed is only taken when close by.
 VALUE = dict(morph=20000, missile=600, bombs=12000, super=1000, pb=1000, charge=4000, ice=6000, hijump=3000, speed=7000,
-             wave=1000, spazer=600, varia=9000, gravity=9000, spacejump=5000, plasma=2500, grapple=2500, screw=4000,
+             wave=1000, spazer=600, varia=9000, gravity=9000, spacejump=7000, plasma=2500, grapple=2500, screw=4000,
              energy=900, reserve=100, springball=0, xray=-500,
              trigger=-1000, extra=1500, link=1500, target=3000)
 FIRST = dict(missile=6000, super=8000, pb=9000)
