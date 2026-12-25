@@ -6,7 +6,9 @@ import creatures
 import flyer
 import metal
 import plant
+import rain
 import ruins
+import surface
 import terrain
 from noise import BAYER, dither, fractal, rgb, tiled
 from metal import METAL
@@ -369,4 +371,5 @@ def bgr15(pal):
 # look: (foreground, its colours, background, its colours)
 LOOKS = {"ice": (terrain.ice, ICE, cave, ROCK), "lava": (terrain.rock, STONE, glow, GLOW),
          "metal": (metal.chamber, METAL, metal.machine, metal.BACK),
+         "surface": (surface.cliff, surface.CLIFF, surface.sky, surface.SKY), "rain": (rain.slate, rain.SLATE, rain.curtain, rain.DEEP_),
          "ruins": (ruins.ruins, ruins.RUIN, ruins.forest, ruins.FOREST)}
