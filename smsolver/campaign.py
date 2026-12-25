@@ -11,7 +11,7 @@ import numpy as np
 from .emu import A, DOWN, LEFT, R, RIGHT, START
 from .game import Game, describe
 from .rooms import Statue
-from .world import DOOR_BITS, World
+from .world import CHAIN, DOOR_BITS, World
 
 # How much detour (in tiles) an item is worth. Anything not listed is only taken when close by.
 VALUE = dict(morph=20000, missile=600, bombs=12000, super=1000, pb=1000, charge=4000, ice=6000, hijump=3000, speed=7000,
@@ -774,11 +774,32 @@ class Campaign:
         room = self.w.rooms[self.g.room]
         return self.w.flood(room, self.w.here(room), True)[tiles].min(initial=60000) >= 59000
 
+    def let_go(self, normal):
+        """Wait until the statue is done and the buttons move Samus again."""
+        for _ in range(300):
+            if self.g.u16(0xA42) == normal or self.g.gs != 8:
+                break
+            self.g.play(0, 10)
+
     def sit_in_hand(self, seconds):
         """Some statues hold out a hand; once Samus lies in it as a ball they carry her on and open the way."""
         g = self.g
         t, bts = g.tiles()
-        hands = np.argwhere((t == 0xB) & (bts == 0x80))
+        normal = g.u16(0xA42)  # what moves Samus while the buttons do
+        kind = 8 if self.w.rom.u16(0x94, 0x9149) == 0xD6DA else 0x80  # Ascent has it elsewhere
+        hands = np.argwhere((t == 0xB) & (bts == kind))
+        free = self.w.free_hand(self.w.state(self.w.rooms[g.room]))
+        if free and not len(hands) and g.items & 4 and t[free[1], free[0]]:
+            r = g.break_block(*free, seconds=seconds, weapons=self.weapons())
+            self.say(f"  UNCOVER the hand in {g.room:04X} at {free}", describe(r))
+            if r.found:
+                g.play(0, 30)
+                t, bts = g.tiles()
+                if not t[free[1], free[0]]:  # she fell right into it
+                    self.let_go(normal)
+                    self.save("carried")
+                    return True
+                hands = np.argwhere((t == 0xB) & (bts == kind))
         if not len(hands) or not g.items & 4:
             return False
         y, x = (int(v) for v in hands[0])
@@ -796,9 +817,35 @@ class Campaign:
             while still < 60 and g.gs == 8:  # until she lies still again
                 g.play(0, 10)
                 still, last = still + 1 if (g.x, g.y) == last else 0, (g.x, g.y)
+            self.let_go(normal)
             self.say("   ", g.info())
             self.save("carried")
         return bool(r.found)
+
+    def set_off(self, seconds):
+        """Break the first block of a row that falls to pieces by itself from there on."""
+        g, w = self.g, self.w
+        room = w.rooms[g.room]
+        for p in w.rom.plms(w.state(room)):
+            key = "chain", room.ptr, p.x, p.y
+            if p.id != CHAIN or p.x >= room.w * 16 or p.y >= room.h * 16 or not g.tiles()[0][p.y, p.x] or self.barren.get(key, 0) > 2:
+                continue
+            at = [p.y * room.w * 16 + p.x]
+            if self.shut_off(at):
+                continue
+            ok = g.break_block(p.x, p.y, seconds=seconds, weapons=self.weapons()).found
+            self.say(f"  CHAIN at {p.x},{p.y} in {room.ptr:04X}", "broken" if ok else "stays", g.info())
+            if not ok:
+                self.barren[key] = self.barren.get(key, 0) + 1
+                continue
+            last, still = None, 0
+            while still < 4 and g.gs == 8 and g.alive():
+                g.play(0, 15)
+                now = g.tiles()[0].tobytes()
+                still, last = still + 1 if now == last else 0, now
+            self.save("chain")
+            return True
+        return False
 
     def from_below(self, room, idx):
         """A way out in the floor whose other side is a door in the ceiling back to here: (its door, the one back)."""
@@ -871,7 +918,7 @@ class Campaign:
                 return False
             w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
             return False
-        if self.shut_off(w.exit_tiles(room, idx)) and self.sit_in_hand(seconds):
+        if self.shut_off(w.exit_tiles(room, idx)) and (self.sit_in_hand(seconds) or self.set_off(seconds)):
             return False
         if not self.unlock(w.exit_tiles(room, idx), seconds):
             w.penalty[room.ptr, None, node] = w.penalty.get((room.ptr, None, node), 0) + 1000
@@ -989,7 +1036,7 @@ class Campaign:
                 return False
             self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + 1000
             return False
-        if self.shut_off(near) and self.sit_in_hand(seconds):
+        if self.shut_off(near) and (self.sit_in_hand(seconds) or self.set_off(seconds)):
             return False
         if not self.unlock(near, seconds):
             self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + 1000
@@ -1052,7 +1099,7 @@ class Campaign:
                 came = ("at",)
                 best = self.w.explore()
                 c = self.choose(best)
-            if not c and self.sit_in_hand(seconds):
+            if not c and (self.sit_in_hand(seconds) or self.set_off(seconds)):
                 came = ("at",)
                 continue
             if not c or len(best) < 6:  # shut in, but for blocks that enemies may break

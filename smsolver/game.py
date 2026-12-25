@@ -13,7 +13,7 @@ ACTS = ["run", "jump", "shoot", "aim", "walljump", "morph", "unmorph", "bomb", "
         "grapple", "longrun", "rejump", "spark", "fight"]
 DEFAULT_ACTS = dict(run=3, jump=4, shoot=2, aim=1, walljump=1, morph=0.5, unmorph=0.4, bomb=1, weapon=0.4, idle=0.4,
                     elevator=0.05, grapple=0.4, longrun=0.5, rejump=0.6, spark=0.1, fight=0.8)
-GOAL = dict(door=1, item=2, boss=3, event=4, region=5, state=6, refill=7, kills=8, rise=9)
+GOAL = dict(door=1, item=2, boss=3, event=4, region=5, state=6, refill=7, kills=8, rise=9, **{"break": 10})
 
 
 class Params(C.Structure):
@@ -336,6 +336,12 @@ class Game(Emu):
         del self.inputs[n:]
         r.found = 0
         return r
+
+    def break_block(self, x, y, **kw):
+        """Change the block at (x, y), whatever it takes."""
+        t, _ = self.tiles()
+        at = y * t.shape[1] + x
+        return self.attempts("break", at, targets=[at], stage=int(t[y, x]), **kw)
 
     def run_up(self, goal, *a, seconds=20, tries=3, weapons=0, **kw):
         """Like attempts(), but first clear a runway that leads towards the targets and go to its start."""

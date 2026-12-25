@@ -11,6 +11,7 @@ ITEMS = ["energy", "missile", "super", "pb", "bombs", "charge", "ice", "hijump",
 EYE_DOORS = (0xDB4E, 0xDB5C, 0xDB48, 0xDB56)  # European, US ROM
 ITEM_BASE_PAL = 0xEEDD  # US ROM: 0xEED7
 SHIPS = 0xD09F, 0xD07F  # European, US ROM
+CHAIN = 0xF060  # Ascent: once the block in its place breaks, a whole row of them follows
 TRIGGER = 0xF180  # Ascent: a tile that sets an event
 STATUES = 0xFCE0, 0xF8F0  # Ascent: statues and force fields
 EXTRA_ITEM = 0xEE64  # what sets up an item, also those a hack adds
@@ -115,13 +116,33 @@ class World:
                 elif p.id in (0xC836, 0xC83A):  # what opens it, on its left or right
                     j = i + (1 if p.arg & 2 else -1)
                     ty[2 * j + 1], bt[j] = 0xC0, 0x46 + p.arg // 2
-            for nr, (e, _, _) in enumerate(self.rom.enemies(state)):
-                # Ascent: this statue wants no Space Jump; what its hand rests on opens under a ball
-                if e == 0xF0FF and self.rom.u16(0xA1, state.enemies + 16 * nr + 14) and self.rom.u16(0x84, 0xD192) == 0xEAEA:
-                    i = self.rom.u8(0xAA, 0xE79E) * room.w * 16 + self.rom.u8(0xAA, 0xE79D)
-                    ty[2 * i + 1], bt[i] = 0xB0, 0
+            for p in plms:
+                if p.id == CHAIN and p.x < room.w * 16 and p.y < room.h * 16:
+                    for i in self.chain(p, bt, room.w * 16)[1:]:
+                        ty[2 * i + 1], bt[i] = 0, 0
+            if self.free_hand(state):  # what its hand rests on opens under a ball
+                i = self.rom.u8(0xAA, 0xE79E) * room.w * 16 + self.rom.u8(0xAA, 0xE79D)
+                ty[2 * i + 1], bt[i] = 0xB0, 0
             self._lv[k] = (ty, bt)
         return self._lv[k]
+
+    def free_hand(self, state):
+        """Where Ascent's statue holds out its hand once the block there is gone, or None. Unlike the original's it wants no Space Jump."""
+        there = any(e == 0xF0FF and self.rom.u16(0xA1, state.enemies + 16 * k + 14) for k, (e, _, _) in enumerate(self.rom.enemies(state)))
+        return (self.rom.u8(0x84, 0xD16B), self.rom.u8(0x84, 0xD160)) if there and self.rom.u16(0x84, 0xD192) == 0xEAEA else None
+
+    @staticmethod
+    def chain(p, bt, w):
+        """The tiles that break one after the other: length and first direction are given, a block's subtype 1-4 turns the row."""
+        i, d, out = p.y * w + p.x, p.arg >> 8, []
+        for _ in range(p.arg & 0xFF):
+            if not (0 <= i < len(bt) and 1 <= d <= 4):
+                break
+            out.append(i)
+            i += (1, -1, -w, w)[d - 1]
+            if 0 <= i < len(bt) and 1 <= bt[i] <= 4:
+                d = int(bt[i])
+        return out
 
     def _items(self):
         out = {}

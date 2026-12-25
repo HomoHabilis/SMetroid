@@ -32,7 +32,7 @@ namespace {
 enum { B = 0x8000, Y = 0x4000, SEL = 0x2000, START = 0x1000, UP = 0x800, DN = 0x400, LT = 0x200, RT = 0x100,
        A = 0x80, X = 0x40, L = 0x20, R = 0x10 };
 
-enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STATE = 6, G_REFILL = 7, G_KILLS = 8, G_RISE = 9 };
+enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STATE = 6, G_REFILL = 7, G_KILLS = 8, G_RISE = 9, G_BREAK = 10 };
 enum Act { AC_RUN, AC_JUMP, AC_SHOOT, AC_AIM, AC_WALLJUMP, AC_MORPH, AC_UNMORPH, AC_BOMB, AC_WEAPON, AC_IDLE,
            AC_ELEVATOR, AC_GRAPPLE, AC_LONGRUN, AC_REJUMP, AC_SPARK, AC_FIGHT, AC_N };
 const int MAXSEG = 40;
@@ -549,6 +549,7 @@ Status status() {
   if (P.goal == G_ITEM && (u8(0xd870 + (P.goal_arg >> 3)) >> (P.goal_arg & 7) & 1)) return WON;
   if (P.goal == G_BOSS && (u8(0xd828 + (P.goal_arg >> 8)) & (P.goal_arg & 0xff))) return WON;
   if (P.goal == G_EVENT && (u8(0xd820 + (P.goal_arg >> 3)) >> (P.goal_arg & 7) & 1)) return WON;
+  if (P.goal == G_BREAK && gs == 8 && W[0x10002 + 2 * P.goal_arg + 1] >> 4 != P.stage) return WON;  // that block has changed
   if (P.elev[2] && gs == 8 && u16(0xe18) == 1) return WON;  // riding
   g_passing = P.via && u16(0x78d) == P.via && (gs != 8 || u16(0x797)) && gs <= 0xb;
   if (g_passing) return RUNNING;
