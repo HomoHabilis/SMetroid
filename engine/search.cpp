@@ -185,7 +185,12 @@ inline void feel_sand() { g_sand = W[0x79f] == 4 && !(W[0x9a2] & 0x20); }
 // Whether special air keeps Samus from going from tile a to b; way: 0 left, 1 right, 2 up, 3 down.
 inline bool blown_back(const uint8_t *ty, const uint8_t *bt, int a, int b, int way) {
   static const int against[4] = {AIR_RIGHT, AIR_LEFT, AIR_DOWN, AIR_UP};
-  return air(ty, bt, a) == against[way] || air(ty, bt, b) == against[way];
+  int hit = air(ty, bt, a) == against[way] ? a : air(ty, bt, b) == against[way] ? b : -1;
+  if (hit < 0 || way > 1) return hit >= 0;
+  int wide = 1;  // a push from the side: she runs or jumps through a narrow strip of it
+  for (int d : {-1, 1})
+    for (int i = hit + d; i >= 0 && wide < 4 && air(ty, bt, i) == against[way]; i += d) wide++;
+  return wide >= 4;
 }
 
 // A block of type 0xb with one of these numbers looks solid, but the game lets Samus walk and fall through it.
