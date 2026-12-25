@@ -96,9 +96,9 @@ def ridge():
     r.solid(13, 22, 17, 32)
     r.solid(16, 11, 21, 14)
     r.solid(18, 14, 20, 18)
-    r.solid(25, 0, 36, 3)               # an arch, and two rings on chains under it
-    r.hold((27, 7), (33, 7))
-    r.solid(40, 9, 48, 13)
+    r.solid(25, 0, 36, 1)               # an arch, and two rings on chains under it
+    r.hold((27, 8), (33, 8))
+    r.solid(38, 9, 48, 13)
     r.solid(44, 13, 48, 22)
     r.solid(38, 26, 48, 32)
     r.slope(36, 27, UP, FULL)
@@ -147,8 +147,8 @@ def lake():
     r.solid(18, 24, 21, 32)
     r.solid(41, 11, 48, 32)             # the island on the far side
     r.solid(23, 12, 27, 14)
-    r.solid(29, 0, 39, 4)
-    r.hold((31, 8), (37, 8))
+    r.solid(29, 0, 39, 1)
+    r.hold((31, 9), (37, 9))
     r.solid(27, 24, 40, 25)             # the roof
     r.solid(29, 23, 38, 24)
     r.solid(31, 22, 36, 23)
@@ -267,7 +267,7 @@ def alcove():
     r.solid(13, 22, 19, 24)
     r.solid(23, 16, 32, 18)
     r.hold((18, 12), (12, 8))
-    r.solid(0, 9, 8, 13)
+    r.solid(0, 9, 10, 13)
     r.solid(23, 26, 32, 32)
     r.slope(22, 27, UP)
     r.slope(9, 27, DOWN)

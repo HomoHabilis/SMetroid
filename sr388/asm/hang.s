@@ -235,6 +235,8 @@ hang_input:
         eor #$0300
         and held
         bne @away
+        jsl is_ring | $EF0000   ; from a ring, on and through it in a somersault
+        bcs @on
         lda hang_side           ; climb: straight up, facing the ledge
         cmp #$0100
         beq :+
@@ -242,6 +244,10 @@ hang_input:
         bra :++
 :       lda #$004D
 :       jsr set_pose
+        jsl $9098BC
+        plp
+        rts
+@on:    jsr set_pose
         jsl $9098BC
         plp
         rts
@@ -359,6 +365,28 @@ poses:  .word $0067, $002B, $006D, $006F        ; facing right: ahead, up, diago
         .word $0068, $002C, $006E, $0070        ; facing left
 
 .segment "BANKEF"
+; Carry set, and a somersault's pose in A, if she holds a ring and pushes towards it
+is_ring:
+        lda hang_side
+        and held
+        beq @no
+        lda hang_block
+        tax
+        lda level,x
+        and #$F000
+        bne @no
+        lda hang_side
+        cmp #$0100
+        beq :+
+        lda #$001A
+        sec
+        rtl
+:       lda #$0019
+        sec
+        rtl
+@no:    clc
+        rtl
+
 ; X = block. Carry set if a hand can hold on to it.
 is_solid:
         lda level,x

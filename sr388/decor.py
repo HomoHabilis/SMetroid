@@ -10,6 +10,9 @@ from relief import OFF, Relief
 BODY, GREEN, GLOW = 1, 2, 3
 # for each look: colours from shade to light of the three materials
 RAMPS = {"surface": {BODY: [1, 2, 3, 4, 5, 6, 7, 8, 9], GREEN: [1, 11, 11, 12, 12, 13, 13, 14, 15], GLOW: [11, 12, 13, 14, 15, 15, 15, 15, 15]},
+         "ice": {BODY: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], GREEN: [1, 3, 5, 7], GLOW: [2, 14, 14, 15, 15, 12, 13]},
+         "lava": {BODY: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], GREEN: [1, 3, 5, 7], GLOW: [2, 15, 14, 14, 13, 13, 12]},
+         "ruins": {BODY: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], GREEN: [1, 12, 13, 14], GLOW: [2, 12, 13, 14, 15, 15, 11]},
          "rain": {BODY: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], GREEN: [1, 2, 13, 13, 14, 14, 8, 9], GLOW: [3, 14, 6, 15, 15, 11, 12, 12]}}
 
 
@@ -193,6 +196,33 @@ def loose(look):
     return np.where(out == 0, 1, out)
 
 
+def gate(look, sign):
+    """A sealed door of the builders, 32 x 64, with the sign of what opens it: a bolt (Flash Shift), a flame (Varia Suit)
+    or a wheel (Spider Ball). It leads into the greater part of an area."""
+    r = Relief(32, 64, 16, 32)
+    e = np.maximum(np.abs(r.x) - 15.5, np.abs(r.y) - 31.5)
+    r.put(np.where(e < 0, 3 + np.minimum(-e, 3), OFF))
+    r.groove(np.abs(np.maximum(np.abs(r.x) - 10.5, np.abs(r.y) - 26.5)) < .8, 2, .35)
+    for s in (-1, 1):
+        for y in (-22, -14, 14, 22):                    # bars across the two leaves
+            r.limb((s * 2, y), (s * 9, y), 1.7, 1.7, 6, 6, BODY, .06)
+    r.groove(np.abs(r.x) < .6, 2.5, .4)
+    q = np.hypot(r.x, r.y)
+    r.put(np.where(q < 9.6, 8 + 1.5 * np.sqrt(np.clip(1 - (np.abs(q - 8) / 1.8) ** 2, 0, 1)) * (q > 6), OFF), BODY, np.where(q < 6.4, -.42, .08))
+    if sign == "bolt":
+        for a, b in (((2.4, -5.4), (-2.6, .8)), ((-2.6, .4), (2.8, -.4)), ((2.6, -.8), (-2.4, 5.4))):
+            r.limb(a, b, 1.2, 1.2, 10, 10, GLOW, .25)
+    elif sign == "flame":
+        for x, up in ((-3, 2.5), (0, 5.6), (3, 3)):
+            r.horn([(x, 4.6), (x * 1.5 + 1, 0), (x * .5, -up)], 2, 10, GLOW, .25)
+    else:
+        for i in range(6):
+            a = i * np.pi / 3
+            r.limb((2 * np.cos(a), 2 * np.sin(a)), (5.4 * np.cos(a), 5.4 * np.sin(a)), 1.1, .9, 10, 10, GLOW, .2)
+        r.ball(0, 0, 10, 2.4, 2.4, 2, GLOW, .3)
+    return finish(r, look, .95, 29, .7)
+
+
 def ring(look):
     """A handhold: a worn ring of metal, 16 x 16."""
     r = Relief(16, 16, 8, 8, k=6)
@@ -212,9 +242,18 @@ def chain(out, x, y0, y1, m, look):
                 out[y, x - 2 + i] = ramp[int(c)]
 
 
+def gates(out, room):
+    out = np.asarray(out, int).copy()
+    for x, y, sign in room.gates:
+        out[y * 16:y * 16 + 64, x * 16:x * 16 + 32] = gate(room.look, sign)
+        room.care.append((x * 16, y * 16, x * 16 + 32, y * 16 + 64))
+    return out.astype(np.uint8)
+
+
 def standing(out, m, room):
     """Everything of the room that is no wall."""
     look = room.look
+    out = gates(out, room)
     h, w = out.shape
     out = np.asarray(out, int).copy()
     for kind, x, row, *turn in room.decor:

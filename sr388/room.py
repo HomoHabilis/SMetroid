@@ -43,6 +43,7 @@ class Room:
         self.anchors, self.columns, self.capitals = [], [], []      # see ruins.py
         self.stumps, self.statues, self.drums, self.roots, self.ferns = [], [], [], [], []
         self.decor, self.bars, self.frozen, self.loose = [], [], [], []     # see decor.py; the last three x0, y0, x1, y1 in blocks
+        self.gates = []                 # sealed doors into the greater part of an area: x, y of the upper left block, sign (decor.gate)
         self.holds = []                 # x, y of handholds
         self.care = []                  # x0, y0, x1, y1 in pixels: here the picture matters most
         self.hung = []                  # chains to the ceiling: x in pixels, row
@@ -159,6 +160,7 @@ def ice_cave():
     r.slope(23, 28, G1, G2, G3, G4)
     r.slope(29, 28, UP)
     r.slope(33, 28, DOWN)
+    r.gates.append((0, 9, "bolt"))
     r.mound(43, 10)
     r.mound(36, 28)
     # past the energy tank to the flyer's den
@@ -218,6 +220,7 @@ def lava_cave():
     r.solid(2, 9, 7, 12)
     r.mound(4, 8)
     r.slope(2, 3, FLIP | DOWN)
+    r.gates.append((46, 22, "flame"))
     r.air(46, 6, 48, 10)             # past the missiles to the ruins
     r.open_doors()
     return r
@@ -275,6 +278,7 @@ def ruins():
                            (9, 25, 11, 26), (43, 22, 46, 23), (44, 21, 46, 22), (2, 12, 4, 13), (45, 26, 46, 28), (44, 26, 45, 27)):
         r.solid(x0, y0, x1, y1)
     r.solid(2, 10, 9, 12)
+    r.gates.append((46, 40, "wheel"))
     # what stands behind it all: x in blocks, the row of the ground
     r.columns += [(5.5, 12, 26)]
     r.stumps += [(12.5, 15, 29), (18.5, 23, 35), (24.5, 34, 41), (43, 13, 22)]

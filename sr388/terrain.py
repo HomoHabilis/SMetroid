@@ -3,6 +3,7 @@ it can carry a lot of detail and still need few tiles. Nothing here is copied, i
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+import decor
 from noise import dither, fractal, noise, rgb, run_length, tiled
 
 P, DEEP = 64, 48                                        # length and depth of a strip
@@ -236,7 +237,7 @@ def ice(room):
                 if free[y0 + y, x0 + x]:
                     q = (x + width) / (2 * width)
                     out[y0 + y, x0 + x] = (12 if q < .2 else 10 if q < .5 else 8 if q < .8 else 5) - (y > 4)
-    return shrines(out, room, crystal)
+    return decor.gates(shrines(out, room, crystal), room)
 
 
 def rock(room):
@@ -247,7 +248,7 @@ def rock(room):
     (val, heat), depth, k, ds = lay(m, {n: rock_strip(n) for n in ("floor", "ceiling", "wall")}, 72)
     out = dither(val, 1, 12, .5)
     out = np.where(heat > .84, 13, np.where(heat > .5, 14, np.where((heat > .16) & (out < 6), 15, out)))
-    return shrines(np.where(m, out, 0).astype(np.uint8), room, horns)
+    return decor.gates(shrines(np.where(m, out, 0).astype(np.uint8), room, horns), room)
 
 
 def shrines(out, room, draw):
