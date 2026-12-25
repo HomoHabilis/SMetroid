@@ -115,6 +115,11 @@ class World:
                 elif p.id in (0xC836, 0xC83A):  # what opens it, on its left or right
                     j = i + (1 if p.arg & 2 else -1)
                     ty[2 * j + 1], bt[j] = 0xC0, 0x46 + p.arg // 2
+            for nr, (e, _, _) in enumerate(self.rom.enemies(state)):
+                # Ascent: this statue wants no Space Jump; what its hand rests on opens under a ball
+                if e == 0xF0FF and self.rom.u16(0xA1, state.enemies + 16 * nr + 14) and self.rom.u16(0x84, 0xD192) == 0xEAEA:
+                    i = self.rom.u8(0xAA, 0xE79E) * room.w * 16 + self.rom.u8(0xAA, 0xE79D)
+                    ty[2 * i + 1], bt[i] = 0xB0, 0
             self._lv[k] = (ty, bt)
         return self._lv[k]
 

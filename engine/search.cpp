@@ -209,6 +209,7 @@ int tile_cost(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const C
       if (bts < 0xc) return cap.supers ? 5 : 200;
       return bts >= 0x40 && bts < 0x46 ? 4 : bts >= 0x46 && bts < 0x4e ? 200 : 60;
     case 0xa: return bts != 0xf ? 200 : cap.items & 0x20000 ? 55 : 120;  // gives way to an enemy that crashes into it
+    case 0xe: return (bts == 1 || bts == 2) && cap.items & 0x4000 ? 10 : 200;  // the grapple beam breaks it
     case 0xf: return bts < 8 ? (morph && (bombs || cap.pbs) ? 8 : 150) : 200;
     default: return 200;
   }
