@@ -131,6 +131,12 @@ class Rom:
         return b[1] < 8 and 0 < b[4] <= 16 and 0 < b[5] <= 16 and (b[9] | b[10] << 8) >= 0x8000
 
     @functools.lru_cache(None)
+    def item_test(self, cond):
+        """The items of which a room state condition added by a hack asks for one: LDA $09A4, AND #mask, BEQ. 0 for others."""
+        code = [self.u8(0x8F, cond + k) for k in range(7)] if cond >= 0x8000 else [0] * 7
+        return code[4] | code[5] << 8 if code[:4] == [0xAD, 0xA4, 0x09, 0x29] and code[6] == 0xF0 else 0
+
+    @functools.lru_cache(None)
     def room(self, ptr):
         o = self.off(0x8F, ptr)
         b = self.d[o:o + 11]
@@ -141,7 +147,7 @@ class Rom:
             if c == DEFAULT:
                 states.append(self._state(c, 0, a))
                 break
-            n = COND_ARGS.get(c)
+            n = 0 if self.item_test(c) else COND_ARGS.get(c)
             if n is None:
                 raise ValueError(f"room {ptr:04X}: unknown state condition {c:04X}")
             arg = 0 if n == 0 else self.u8(0x8F, a) if n == 1 else self.u16(0x8F, a)

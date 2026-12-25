@@ -54,7 +54,8 @@ class World:
             c = s.cond
             ok = (c == 0xE5E6 or c == 0xE612 and g.event(s.arg) or c == 0xE629 and g.boss_bits(room.area) & s.arg or
                   c == 0xE5FF and g.boss_bits(room.area) & 1 or c == 0xE640 and eq & 4 or
-                  c == 0xE652 and eq & 4 and g.u16(0x9C8) or c == 0xE669 and g.u16(0x9D0) or c == 0xE678 and eq & 0x2000)
+                  c == 0xE652 and eq & 4 and g.u16(0x9C8) or c == 0xE669 and g.u16(0x9D0) or c == 0xE678 and eq & 0x2000 or
+                  eq & self.rom.item_test(c))
             if ok:
                 return s
 
