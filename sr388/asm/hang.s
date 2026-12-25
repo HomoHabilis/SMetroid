@@ -1,5 +1,6 @@
 ; Ledge hanging: Samus catches the edge of a ledge while falling towards it, hangs from
-; one hand and can aim and fire with the other.
+; one hand and can aim and fire with the other. She needs the Ledge Grip (the Space Jump of the original), and can also hold on to
+; handholds: marked blocks of air that carry nobody.
 ;   Up / aim buttons   aim            Jump          climb up
 ;   Down               let go         away + Jump   leap off the wall
 
@@ -19,6 +20,7 @@ btn_jump        = $09B4
 btn_aim_down    = $09BC
 btn_aim_up      = $09BE
 level           = $7F0002
+level_bts       = $7F6402
 
 hang_side       = $7FFE00       ; direction of the ledge: $0100 right, $0200 left
 hang_wait       = $7FFE02       ; frames before a new grab is allowed
@@ -60,6 +62,9 @@ after_move:
         beq @moving
 @no:    rts
 @moving:
+        lda $09A2               ; not without the Ledge Grip
+        bit #$0200
+        beq @no
         lda $0B36               ; 2: moving down
         cmp #2
         bne @no
@@ -119,7 +124,7 @@ after_move:
         adc $12
         asl a
         tax                     ; block of the ledge
-        jsr is_solid
+        jsl is_solid | $EF0000
         bcc @drop
         phx
         txa
@@ -127,7 +132,7 @@ after_move:
         sbc room_width
         sbc room_width
         tax
-        jsr is_open             ; the block above it
+        jsl is_open | $EF0000   ; the block above it
         plx
         bcc @drop
         txa
@@ -157,38 +162,6 @@ after_move:
 @drop:  plx
         rts
 
-; X = block. Carry set if a hand can hold on to it.
-is_solid:
-        lda level,x
-        and #$F000
-        cmp #$8000
-        beq @yes
-        cmp #$C000              ; can be shot
-        beq @yes
-        cmp #$E000              ; grapple
-        beq @yes
-        cmp #$F000              ; can be bombed
-        beq @yes
-        clc
-        rts
-@yes:   sec
-        rts
-
-; X = block. Carry set if Samus fits in it.
-is_open:
-        lda level,x
-        and #$F000
-        cmp #$8000
-        bcs @no
-        cmp #$1000              ; slope
-        beq @no
-        cmp #$5000              ; points to another block
-        beq @no
-        sec
-        rts
-@no:    clc
-        rts
-
 stop:   stz $0B2C               ; vertical speed
         stz $0B2E
         stz $0B36
@@ -204,7 +177,7 @@ hang_move:
         rep #$30
         lda hang_block
         tax
-        jsr is_solid
+        jsl is_solid | $EF0000
         bcc @fall               ; the ledge was destroyed
         lda move_type
         and #$00FF
@@ -384,3 +357,48 @@ put:    sta $16
 
 poses:  .word $0067, $002B, $006D, $006F        ; facing right: ahead, up, diagonal up, diagonal down
         .word $0068, $002C, $006E, $0070        ; facing left
+
+.segment "BANKEF"
+; X = block. Carry set if a hand can hold on to it.
+is_solid:
+        lda level,x
+        and #$F000
+        cmp #$8000
+        beq @yes
+        cmp #$C000              ; can be shot
+        beq @yes
+        cmp #$E000              ; grapple
+        beq @yes
+        cmp #$F000              ; can be bombed
+        beq @yes
+        cmp #0                  ; a handhold: air that is marked
+        bne @no
+        phx
+        txa
+        lsr a
+        tax
+        lda level_bts,x
+        plx
+        and #$00FF
+        cmp #HOLD
+        beq @yes
+@no:    clc
+        rtl
+@yes:   sec
+        rtl
+
+; X = block. Carry set if Samus fits in it.
+is_open:
+        lda level,x
+        and #$F000
+        cmp #$8000
+        bcs @no
+        cmp #$1000              ; slope
+        beq @no
+        cmp #$5000              ; points to another block
+        beq @no
+        sec
+        rtl
+@no:    clc
+        rtl
+

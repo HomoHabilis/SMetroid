@@ -6,11 +6,12 @@ import numpy as np
 AIR, SLOPE, SOLID, DOOR, GRAPPLE, BOMB = 0, 1, 8, 9, 14, 15
 UP, DOWN = 0x12, 0x52              # 45 degree floor rising to the right / falling to the right
 G1, G2, G3, G4 = 0x16, 0x17, 0x57, 0x56  # gentle floor: rising over two blocks, then falling
+HOLD = 0x7E                        # marks a block of air as a handhold
 FULL = 0x13                        # full block next to a slope: a plain solid one there stops Samus
 PAD_END, PAD, PAD_END_LOW, PAD_LOW = 8, 9, 10, 11     # our own shapes: a plate, raised and half way down, see build.py
 FLIP = 0x80                        # the same on the ceiling
 ENERGY, MISSILE, SPIDER, ECHO, GRAPPLE_BEAM = 0xEED7, 0xEEDB, 0xEF03, 0xEF0F, 0xEF17
-BOMBS, ICE_BEAM, HIJUMP, FLASH, VARIA = 0xEEE7, 0xEEEF, 0xEEF3, 0xEEF7, 0xEF07
+BOMBS, ICE_BEAM, HIJUMP, FLASH, VARIA, GRIP = 0xEEE7, 0xEEEF, 0xEEF3, 0xEEF7, 0xEF07, 0xEF1B
 
 
 @D.dataclass
@@ -42,6 +43,7 @@ class Room:
         self.anchors, self.columns, self.capitals = [], [], []      # see ruins.py
         self.stumps, self.statues, self.drums, self.roots, self.ferns = [], [], [], [], []
         self.decor, self.bars, self.frozen, self.loose = [], [], [], []     # see decor.py; the last three x0, y0, x1, y1 in blocks
+        self.holds = []                 # x, y of handholds
         self.care = []                  # x0, y0, x1, y1 in pixels: here the picture matters most
         self.hung = []                  # chains to the ceiling: x in pixels, row
 
@@ -68,6 +70,12 @@ class Room:
         """Loose rock: a bomb clears it for good."""
         self.t[y0:y1, x0:x1], self.b[y0:y1, x0:x1] = BOMB, 4
         self.loose.append((x0, y0, x1, y1))
+
+    def hold(self, *places):
+        """Something to hang from but not to stand on: it carries only the hand."""
+        for x, y in places:
+            self.t[y, x], self.b[y, x] = AIR, HOLD
+            self.holds.append((x, y))
 
     def grate(self, x0, y0, x1, y1):
         self.solid(x0, y0, x1, y1)
@@ -302,5 +310,5 @@ def trial():
 from opening import OPENING  # noqa: E402  (needs what is above)
 
 ROOMS = [ice_cave, lava_cave, den, ruins, trial] + OPENING
-# room, block Samus stands in, what she carries (4: morph ball, 0x1000: bombs): the start of the game, and others that the page (play/) can choose
-STARTS = [("ship", 27, 24, 4), ("ice", 5, 28, 0x1004), ("ruins", 4, 25, 0x1004), ("trial", 13, 12, 0x1004)]
+# room, block Samus stands in, what she carries (4: morph ball, 0x200: ledge grip, 0x1000: bombs): the start of the game, and others that the page (play/) can choose
+STARTS = [("ship", 27, 24, 4), ("ice", 5, 28, 0x1204), ("ruins", 4, 25, 0x1204), ("trial", 13, 12, 0x1204)]

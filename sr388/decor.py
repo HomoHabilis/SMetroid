@@ -193,6 +193,25 @@ def loose(look):
     return np.where(out == 0, 1, out)
 
 
+def ring(look):
+    """A handhold: a worn ring of metal, 16 x 16."""
+    r = Relief(16, 16, 8, 8, k=6)
+    q = np.hypot(r.x, r.y - .8)
+    r.put(np.where(np.abs(q - 4.6) < 1.9, 4 + np.sqrt(np.clip(1.9 ** 2 - (q - 4.6) ** 2, 0, None)) * 1.6, OFF), GLOW, -.05)
+    r.limb((0, -8), (0, -5), 1.3, 1.3, 6, 6, BODY, .1)
+    return finish(r, look, 1.1, 23, .2)
+
+
+def chain(out, x, y0, y1, m, look):
+    """Links down to a ring, from the rock above it."""
+    ramp = RAMPS[look][BODY]
+    rows = [".58.", "5..8", "5..7", "5..7", "3..6", ".36.", ".57.", ".57."]
+    for y in range(y0, y1):
+        for i, c in enumerate(rows[y % 8]):
+            if c != "." and not m[y, x - 2 + i]:
+                out[y, x - 2 + i] = ramp[int(c)]
+
+
 def standing(out, m, room):
     """Everything of the room that is no wall."""
     look = room.look
@@ -212,6 +231,11 @@ def standing(out, m, room):
             out[y, a[0]:a[1]] = np.where((line > 0) & free, line, out[y, a[0]:a[1]])
         if kind != "reeds":
             room.care.append((max(0, x0), max(0, y0), min(w, x0 + pw), min(h, y0 + ph)))
+    for x, y in room.holds:
+        above = np.flatnonzero(m[:y * 16, x * 16 + 8])
+        chain(out, x * 16 + 8, above[-1] + 1 if len(above) else 0, y * 16, m, look)
+        out[y * 16:y * 16 + 16, x * 16:x * 16 + 16] = ring(look)
+        room.care.append((x * 16, y * 16, x * 16 + 16, y * 16 + 16))
     for a in room.bars:
         bars(out, *a, look)
     for a in room.frozen:

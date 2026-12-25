@@ -30,11 +30,11 @@ FG_TILES = {"ice": 370, "lava": 390, "metal": 440, "ruins": 480, "surface": 440,
 # name: (bank, address, room for bytes)
 SEGMENTS = {
     "HOOK_MOVE": (0x90, 0xA347, 3), "HOOK_NEW": (0x82, 0xEED9, 6), "HOOK_TILESET": (0x82, 0xDF02, 3),
-    "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA2": (0xA2, 0xF498, 0xA80), "BANKA3": (0xA3, 0xF311, 0xCC0), "BANKB3": (0xB3, 0xED77, 0x11C0), "BANKEF": (0xEF, 0x8000, 0x8000), "HOOK_DRAW": (0x90, 0xEB3E, 4),
+    "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA2": (0xA2, 0xF498, 0xA80), "BANKA3": (0xA3, 0xF311, 0xCC0), "BANKA4": (0xA4, 0xF6C0, 0x900), "BANKAF": (0xAF, 0xEC00, 0x13C0), "BANKB3": (0xB3, 0xED77, 0x11C0), "BANKEF": (0xEF, 0x8000, 0x8000), "HOOK_DRAW": (0x90, 0xEB3E, 4),
     "HOOK_LETGO": (0x9B, 0xCB92, 3), "BANK9B": (0x9B, 0xCBFB, 0x100),
 }
 # where data tables go
-FREE = {0x83: 0xAD66, 0x84: 0xEFD3, 0x8F: 0xE99A, 0x92: 0xEDF4, 0xA0: 0xF7D3, 0xA1: 0xEBD1, 0xB4: 0xF4B8, 0xB8: 0x8000, **{b: 0x8000 for b in range(0xE0, 0xEF)}}       # bank EF is for code
+FREE = {0x83: 0xAD66, 0x84: 0xEFD3, 0x85: 0x9643, 0x89: 0xAEFD, 0x8F: 0xE99A, 0x92: 0xEDF4, 0xA0: 0xF7D3, 0xA1: 0xEBD1, 0xB4: 0xF4B8, 0xB8: 0x8000, **{b: 0x8000 for b in range(0xE0, 0xEF)}}       # bank EF is for code
 
 
 def pc(bank, addr):
@@ -155,8 +155,10 @@ def assemble(rom, symbols):
         open(f"{tmp}/watcher.inc", "w").write(art.watcher_maps())
         open(f"{tmp}/plant.inc", "w").write(art.plant_maps())
         open(f"{tmp}/creatures.inc", "w").write(art.creature_maps())
+        open(f"{tmp}/listener.inc", "w").write(art.listener.maps())
+        open(f"{tmp}/wild.inc", "w").write(art.creature_maps(art.wild.KINDS))
         objs = []
-        for src in ("hang", "spider", "slide", "swing", "echo", "start", "icicle", "plant", "creatures", "watcher"):
+        for src in ("hang", "spider", "slide", "swing", "echo", "start", "icicle", "plant", "creatures", "wild", "listener", "watcher"):
             objs.append(f"{tmp}/{src}.o")
             subprocess.run(["ca65", "-g", "--cpu", "65816", "-I", tmp, "--bin-include-dir", tmp, "-o", objs[-1],
                             *(x for k, v in symbols.items() for x in ("-D", f"{k}={v}")),
@@ -189,6 +191,14 @@ def draw_look(rooms):
         care = np.zeros(fg.shape, bool)
         for x0, y0, x1, y1 in r.care:
             care[y0:y1, x0:x1] = True
+        if r.name == "listener":                        # loose rock that shuts the way in, in three steps
+            stone = art.decor.loose(look)
+            steps = np.zeros((64, 96), fg.dtype)
+            for n, high in enumerate((16, 32, 64)):
+                steps[64 - high:, n * 32:n * 32 + 32] = 1
+            steps = np.where(steps > 0, np.tile(stone, (4, 6)), 0)
+            fg = np.vstack([fg, np.pad(steps, ((0, 0), (0, fg.shape[1] - steps.shape[1])))])
+            care = np.pad(care, ((0, 64), (0, 0)), constant_values=True)
         parts.append(fg)
         cares.append(care)
     wide = max(p.shape[1] for p in parts)
@@ -251,7 +261,7 @@ def draw_look(rooms):
     return b"".join(map(art.to_4bpp, tiles.list)), bytes(table), bytes(maps[0] + maps[1]), levels, views, extras
 
 
-BANKS = {"watch_init": 0xB3, "orb_init": 0xB3, "crab_init": 0xA2, "beetle_init": 0xA2, "moth_init": 0xA2}      # the code of the others is in bank $A3
+BANKS = {"watch_init": 0xB3, "orb_init": 0xB3, "crab_init": 0xA2, "beetle_init": 0xA2, "moth_init": 0xA2, "hopper_init": 0xA4, "toad_init": 0xA4, "skimmer_init": 0xA4, "leech_init": 0xA4, "listen_init": 0xAF, "stone_init": 0xAF}      # the code of the others is in bank $A3
 # kind: picture, colours, health, damage, half width, half height, sound when hurt, properties, header entries for the code
 ENEMIES = {
     "icicle": (art.icicle, art.ICE, 10, 15, 5, 14, 0x21, 0x2800, "icicle_init", "icicle_main", 0x802D),
@@ -262,26 +272,43 @@ ENEMIES = {
     "crab": (partial(art.creature_sheet, "crab"), art.ruins.RUIN, 60, 15, 14, 12, 0x21, 0x2000, "crab_init", "crab_main", 0x802D),
     "beetle": (partial(art.creature_sheet, "beetle"), art.ruins.RUIN, 20, 8, 12, 7, 0x21, 0x2000, "beetle_init", "beetle_main", 0x802D),
     "moth": (partial(art.creature_sheet, "moth"), art.ruins.RUIN, 10, 0, 6, 6, 0x21, 0x2400, "moth_init", "moth_main", 0x804C),
+    "hopper": (partial(art.creature_sheet, "hopper"), art.surface.CLIFF, 40, 12, 14, 10, 0x21, 0x2000, "hopper_init", "leap_main", 0x802D),
+    "skimmer": (partial(art.creature_sheet, "skimmer"), art.surface.CLIFF, 30, 12, 14, 8, 0x21, 0x2000, "skimmer_init", "skimmer_main", 0x802D),
+    "snail": (partial(art.dressed_sheet, "beetle", "surface"), art.surface.CLIFF, 20, 8, 12, 7, 0x21, 0x2000, "beetle_init", "beetle_main", 0x802D),
+    "dusk": (partial(art.dressed_sheet, "moth", "surface"), art.surface.CLIFF, 10, 0, 6, 6, 0x21, 0x2400, "moth_init", "moth_main", 0x804C),
+    "toad": (partial(art.creature_sheet, "toad"), art.rain.SLATE, 50, 15, 11, 11, 0x21, 0x2000, "toad_init", "leap_main", 0x802D),
+    "leech": (partial(art.creature_sheet, "leech"), art.rain.SLATE, 20, 12, 5, 15, 0x21, 0x2000, "leech_init", "leech_main", 0x802D),
+    "louse": (partial(art.dressed_sheet, "beetle", "rain"), art.rain.SLATE, 20, 8, 12, 7, 0x21, 0x2000, "beetle_init", "beetle_main", 0x802D),
+    "listener": (art.listener.sheet, art.listener.COLOURS, 10800, 20, 34, 25, 0x2D, 0x2800, "listen_init", "listen_main", "listen_shot", "listen_touch"),
+    "stone": (art.listener.stone_sheet, art.listener.COLOURS, 100, 10, 12, 13, 0x21, 0x2800, "stone_init", "stone_main", "stone_shot"),
+    "glim": (partial(art.dressed_sheet, "moth", "rain"), art.rain.SLATE, 10, 0, 6, 6, 0x21, 0x2400, "moth_init", "moth_main", 0x804C),
 }
 
 
 def add_enemies(rom, labels):
-    ids = {}
+    ids, known = {}, {}
+    rom.put(0xAF, labels["af_common"], bytes(rom.d[pc(0xA2, 0x8000):pc(0xA2, 0x8050)]))
     tough = bytearray(rom.d[pc(0xB4, 0xEC1C):pc(0xB4, 0xEC1C) + 22])
     tough[12] = 1                                       # missiles do half as much to the flyer
     tough = rom.add(0xB4, tough)
-    at_end = {0xA2: 0xFFFF & ~31, 0xA3: 0xFFD0, 0xB3: 0xFFFF & ~31}         # colours go behind the code, they have to be in its bank
+    at_end = {0xA2: 0xFFFF & ~31, 0xA3: 0xFFD0, 0xA4: 0xFFFF & ~31, 0xAF: 0xFFFF & ~31, 0xB3: 0xFFFF & ~31}         # colours go behind the code, they have to be in its bank
     rom.free[0xA0] = (rom.free[0xA0] + 63) // 64 * 64
     for kind, (pic, pal, health, damage, wide, high, cry, _, init, main, shot, *touch) in ENEMIES.items():
         sheet = art.sheet_4bpp(pic())
-        at = long(0xB8, rom.add(0xB8, sheet))    # the loader needs a bank that shows the RAM too
+        shelf = next(b for b in (0xB8, 0x85, 0x89) if rom.free[b] + len(sheet) <= 0x10000)      # the loader needs a bank that shows the RAM too
+        at = long(shelf, rom.add(shelf, sheet))
         bank = BANKS.get(init, 0xA3)
-        at_end[bank] -= 32
-        rom.put(bank, at_end[bank], art.bgr15(pal))
+        colours = art.bgr15(pal)
+        if (bank, colours) not in known:
+            at_end[bank] -= 32
+            rom.put(bank, at_end[bank], colours)
+            known[bank, colours] = at_end[bank]
         head = bytearray(64)
-        for o, v in {0: len(sheet), 2: at_end[bank], 4: health, 6: damage, 8: wide, 10: high, 12: bank, 14: cry,
+        for o, v in {0: len(sheet), 2: known[bank, colours], 4: health, 6: damage, 8: wide, 10: high, 12: bank, 14: cry,
                      0x12: labels[init], 0x14: 1, 0x18: labels[main], 0x1A: 0x800A, 0x1C: 0x804C,
                      0x1E: 0x8041, 0x30: labels[touch[0]] if touch else 0x8023, 0x32: labels.get(shot, shot), 0x3A: 0xF206, 0x3C: tough if kind == "watcher" else 0xEC1C}.items():
+            if bank == 0xAF and v < 0x8050 and v >= 0x8000 and o in (0x1A, 0x1C, 0x1E, 0x30, 0x32):
+                v += labels["af_common"] - 0x8000       # this bank has none of its own
             head[o:o + 2] = w(v)
         head[0x36:0x3A] = at + bytes([5])
         ids[kind] = rom.add(0xA0, head)
@@ -293,10 +320,47 @@ HATCHES, HATCH_BITS = {"left": 0xC88A, "right": 0xC890}, 0x70
 SAVES = {"save": STATION + len(room.STARTS)}            # rooms with a save station
 
 
+# tiles of the map screen: which edges they show (left, right, top, bottom; how they are drawn unflipped), with an item's dot or without
+MAP_TILES = {(0, 0, 0, 0, 0): 0x1B, (1, 1, 1, 1, 0): 0x20, (1, 0, 1, 1, 0): 0x21, (0, 0, 1, 1, 0): 0x22, (1, 1, 0, 0, 0): 0x23, (1, 1, 1, 0, 0): 0x24,
+             (1, 0, 1, 0, 0): 0x25, (0, 0, 1, 0, 0): 0x26, (0, 1, 0, 0, 0): 0x27, (1, 1, 1, 0, 1): 0x6E, (1, 1, 1, 1, 1): 0x6F, (0, 0, 1, 0, 1): 0x76,
+             (1, 0, 0, 0, 1): 0x77, (1, 0, 1, 0, 1): 0x8E, (1, 0, 1, 1, 1): 0x8F, (0, 0, 1, 1, 1): 0x5E}
+
+
+def add_map(rom, rooms):
+    """The map screen of the area: one tile for each screen of a room, walls round the room, dots for its items, save stations."""
+    grid = np.full((32, 64), 0x0C1F)
+    for r in rooms:
+        for y in range(r.h):
+            for x in range(r.w):
+                dot = any(ix // 16 == x and iy // 16 == y for ix, iy, _ in r.items)
+                edges = x == 0, x == r.w - 1, y == 0, y == r.h - 1
+                found = None
+                for want in (dot, 0):
+                    for bits, look in ((0, edges), (0x4000, (edges[1], edges[0], *edges[2:])), (0x8000, (*edges[:2], edges[3], edges[2])),
+                                       (0xC000, (edges[1], edges[0], edges[3], edges[2]))):
+                        if found is None and (key := (*map(int, look), int(want))) in MAP_TILES:
+                            found = MAP_TILES[key] | bits
+                at = r.map[1] + y + 1, r.map[0] + x         # the map's first row is out of sight
+                assert grid[at] == 0x0C1F, f"{r.name} lies over another room on the map"
+                grid[at] = 0x0C00 | found
+    rom.put(0xB5, 0x9000, np.concatenate([grid[:, :32].ravel(), grid[:, 32:].ravel()]).astype("<u2").tobytes())
+    rom.put(0x82, 0x966F, w(*(0x2801 if c == " " else 0x3830 + ord(c) - 65 for c in " SURFACE    ")))
+    marks = {0: ("ship", 2, 1), **{n: (k, 0, 0) for k, n in SAVES.items()}}
+    place = {r.name: r.map for r in rooms}
+    icons = [((place[marks[n][0]][0] + marks[n][1]) * 8, (place[marks[n][0]][1] + marks[n][2] + 1) * 8) if n in marks else (-2, -2) for n in range(8)]
+    rom.put(0x82, 0xC853, b"".join(w(*i) for i in icons))
+    rom.put(0x82, 0xC873, w(*[-2] * 20))                # elevators
+    rom.put(0x82, 0xC83B, w(*[-2] * 8, -1))             # bosses, map station
+    rom.put(0x82, 0xC84D, w(-2, -2, -1))
+
+
 def ship_parts(r):
     """The ship of the original: hull, and twice its lower part."""
     return [(k, int(x * 16), int(y * 16), 0, 0x2400, 0, p, 0) for kind, x, y in (e[:3] for e in r.enemies) if kind == "ship"
             for k, p in ((0xD07F, 0), (0xD0BF, 0), (0xD0BF, 1))]
+
+
+WALKERS = "crab", "beetle", "snail", "louse", "hopper", "toad", "leech", "skimmer"
 
 
 def on_ground(r, kind, x, y, *_):
@@ -305,14 +369,20 @@ def on_ground(r, kind, x, y, *_):
     ends = []
     for step in (-1, 1):
         c = column
-        while r.t[row, c + step] == room.SOLID and (r.t[row - 1, c + step] == room.AIR):
+        while (kind == "skimmer" or r.t[row, c + step] == room.SOLID) and 0 < c < r.W - 1 and r.t[row - (kind != "skimmer"), c + step] == room.AIR:
             c += step
         ends.append(c)
     wide, high = ENEMIES[kind][4:6]
+    if kind == "leech":                                 # it hangs from the ceiling whose row was given
+        return kind, x, row * 16 + 14
+    if kind == "skimmer":
+        return kind, x, y, ends[0] * 16 + 26, ends[1] * 16 - 10
+    if kind in ("hopper", "toad"):
+        return kind, x, row * 16 - high
     return kind, x, row * 16 - high, ends[0] * 16 + wide, ends[1] * 16 + 16 - wide
 
 
-def add_hatch(rom, blocks):
+def add_hatch(rom, blocks, shutting=(3, 3, 3, 3, 14, 4, 4, 1), opening=(4, 4, 4, 14, 4, 4, 4, 4, 1)):
     """The hatch of the flyer's chamber: two objects of the room (one shuts it, one opens it) that draw 2 x 4 blocks
     in steps. blocks: numbers of the blocks of all steps side by side."""
     def step(n, solid):
@@ -322,7 +392,7 @@ def add_hatch(rom, blocks):
     draw = [step(n, True) for n in range(blocks.shape[1] // 2)]
     air = step(-1, False)
     out = []
-    for steps, times in ((draw, (3, 3, 3, 3, 14, 4, 4, 1)), (draw[::-1] + [air], (4, 4, 4, 14, 4, 4, 4, 4, 1))):
+    for steps, times in ((draw, shutting), (draw[::-1] + [air], opening)):
         steps = rom.add(0x84, b"".join(w(t, d) for t, d in zip(times, steps)) + w(0x86BC))
         out.append(rom.add(0x84, w(rts(rom), steps)))
     return out
@@ -394,6 +464,7 @@ def build(src):
         tilesets.append(rom.add(0x8F, at["table"] + at["gfx"] + at["pal"]))
     shut, opened = add_hatch(rom, rooms["den"].extra)
     gate_shut, gate_opened = add_hatch(rom, rooms["trial"].extra[:4, :16])
+    rocks_shut, rocks_open = add_hatch(rom, rooms["listener"].extra[:, :6], (5, 5, 1), (5, 5, 5, 1))
     # the Spring Ball becomes the Spider Ball, see asm/spider.s
     text = "SPIDERBALL HOLD AIM"
     rom.put(0x85, 0x8CFF + 2 * 6, w(*(0x28E0 + ord(c) - 65 if c != " " else 0x284E for c in text)))
@@ -406,10 +477,15 @@ def build(src):
         rom.put(0x94, 0x8B2B + 16 * n, bytes(16 - h for h in high))
     # the X-Ray Scope becomes the Echo Recall, see asm/echo.s
     rom.put(0x85, 0x8BD5, w(*(0x28E0 + ord(c) - 65 if c != " " else 0x284E for c in "ECHO RECALL")))
+    # the Space Jump becomes the Ledge Grip, see asm/hang.s; nothing else asks for it any more
+    rom.put(0x85, 0x8E13, w(*(0x28E0 + ord(c) - 65 if c != " " else 0x284E for c in "LEDGE GRIP")))
+    for bank, a in ((0x90, 0x844D), (0x90, 0xA471), (0x91, 0xE7B0), (0x91, 0xE7BF), (0x91, 0xE89C), (0x91, 0xF6BA), (0x91, 0xF71B)):
+        assert rom.d[pc(bank, a):pc(bank, a) + 3] == b"\x89\x00\x02"
+        rom.put(bank, a + 1, w(0))
     t = rooms["trial"]
-    labels = assemble(rom, dict(LIGHT_AT=int.from_bytes(light_at, "little"), TRIAL=list(rooms).index("trial"), GATE_SHUT=gate_shut, GATE_OPEN=gate_opened, GATE_X=t.hatch[0], GATE_Y=t.hatch[1],
+    labels = assemble(rom, dict(HOLD=room.HOLD, LIGHT_AT=int.from_bytes(light_at, "little"), TRIAL=list(rooms).index("trial"), GATE_SHUT=gate_shut, GATE_OPEN=gate_opened, GATE_X=t.hatch[0], GATE_Y=t.hatch[1],
                                 PLATE_X=t.plate[0], PLATE_Y=t.plate[1], ROOM_W=t.W, **{f"PLATE_{n}": v for n, v in enumerate(add_plate(rom, t.extra[4:]))}, OUR_TILESETS=rom.add(0x8F, w(*tilesets)), START_STATION=STATION, STATIONS=0xC4C5,
-                                HATCH_SHUT=shut, HATCH_OPEN=opened, ICE_ROOMS=sum(1 << n for n, r in enumerate(rooms.values()) if r.slippery), **add_moves(rom)))
+                                ROCKS_SHUT=rocks_shut, ROCKS_OPEN=rocks_open, HATCH_SHUT=shut, HATCH_OPEN=opened, ICE_ROOMS=sum(1 << n for n, r in enumerate(rooms.values()) if r.slippery), **add_moves(rom)))
     rom.put(0x9B, 0xC11A, w(SWING_PUSH))
     for a in (0xEBC2, 0xEBD9, 0xEBED):                  # was the drawing of the beam
         rom.put(0x90, a, b"\x22" + long(0xB3, labels["swing_trail"]))
@@ -431,7 +507,7 @@ def build(src):
         if r.look == "ice":                             # the falling icicles grow out of the drawn ceiling
             rows = iter(terrain.roots(r))
             spots = [(k, *(lambda a: (a[0], a[1] + 21))(next(rows)), *p) if k == "icicle" else (k, x, y, *p) for k, x, y, *p in spots]
-        spots = [on_ground(r, *s) if s[0] in ("crab", "beetle") else s for s in spots]
+        spots = [on_ground(r, *s) if s[0] in WALKERS else s for s in spots]
         spots = [s for s in spots if s[0] != "ship"]
         mobs = [w(*m) for m in ship_parts(r)] + [w(*m) for m in [(kinds[k], x, y, 0, ENEMIES[k][7], 0, *(tuple(p) + (0, 0))[:2]) for k, x, y, *p in spots]]
         enemies = rom.add(0xA1, b"".join(mobs) + b"\xff\xff\x00")
@@ -458,6 +534,7 @@ def build(src):
         door = rom.add(0x83, w(where[name]) + bytes([0, 0, 0, 0, x // 16, y // 16]) + w(0x8000, 0))
         rom.put(0x80, 0xC4C5 + 14 * n, w(where[name], door, carries, x // 16 * 256, y // 16 * 256,        # what she carries: see asm/start.s
                                          y % 16 * 16 + 16 - 24, x % 16 * 16 + 8 - 128))
+    add_map(rom, rooms.values())
     labels.update({f"room_{k}": v for k, v in where.items()})
     return rom.d, views, labels
 
