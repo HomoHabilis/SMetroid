@@ -809,6 +809,17 @@ int live_wire() {
   return 0;
 }
 
+// The creature at this point that the grapple beam catches on and that carries Samus along, or -1.
+int hook_at(int x, int y, int reach = 4) {
+  for (int i = 0; i < 32; i++) {
+    int e = 0xf78 + 64 * i;
+    if (!u16(e) || !u16(e + 0x14)) continue;
+    int latch = rom16(0xa0, u16(e) + 0x1a);
+    if ((latch == 0x8005 || latch == 0x8014) && abs(s16(e + 2) - x) <= u16(e + 0xa) + reach && abs(s16(e + 6) - y) <= u16(e + 0xc) + reach) return i;
+  }
+  return -1;
+}
+
 // Whether the grapple beam fired up (dir 0) or diagonally up (-1 left, 1 right) would catch on something.
 bool can_grapple(int dir) {
   int w = u16(0x7a5), h = u16(0x7a7), x = s16(0xaf6), y = s16(0xafa) - 8;
@@ -816,7 +827,7 @@ bool can_grapple(int dir) {
     int tx = (x + k * dir * 3 / 4) >> 4, ty = (y - (dir ? k * 3 / 4 : k)) >> 4;
     if (tx < 0 || tx >= w || ty < 0 || ty >= h) return false;
     int t = W[0x10002 + 2 * (ty * w + tx) + 1] >> 4;
-    if (t == 0xe) return true;
+    if (t == 0xe || hook_at(x + k * dir * 3 / 4, y - (dir ? k * 3 / 4 : k)) >= 0) return true;
     if (t == 8 || t > 0xa) return false;
   }
   return false;
@@ -1501,6 +1512,16 @@ Status swing(Plan &done) {
   int aim = dir ? R | (dir < 0 ? LT : RT) : UP;
   if (!hanging()) play(aim, 2, never), play(aim | X, 24, hanging);
   if (!hanging() || r != RUNNING) return r;
+  if (int i = hook_at(s16(0xd08), s16(0xd0a), 12); i >= 0 && rng.chance(0.7f)) {  // ride the creature to the top of its round
+    int y = 0xf78 + 64 * i + 6, top = s16(y), up = rng.chance(0.7f) ? UP : 0;
+    play(up | X, 500, [&] { top = std::min(top, (int)s16(y)); return !hanging() || (s16(y) > top + 1 && u16(0xcfe) <= 16); });
+    if (rng.chance(0.4f)) play(up | X, 500, [&] { bool turned = s16(y) > top + 1; top = s16(y); return !hanging() || !turned; }),
+      play(up | X, 500, [&] { top = std::min(top, (int)s16(y)); return !hanging() || s16(y) > top + 1; });
+    if (rng.chance(0.5f)) play(d | X, rng.range(4, 40), never);
+    int off = rng.below(4);
+    if (off) play((off == 1 ? X : 0) | (off == 3 ? 0 : d) | A, rng.range(2, 20), never);
+    return r;
+  }
   if (rng.chance(0.2f)) {
     play(d | X, rng.range(10, 110), never);
     return r;

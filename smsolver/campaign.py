@@ -196,7 +196,8 @@ class Campaign:
         g = self.g
         m = 1 | 2 * bool(g.u16(0x9C6)) | 4 * bool(supers and g.u16(0x9CA)) | 8 * bool(pbs and g.u16(0x9CE))
         t, bts = g.tiles()
-        m |= 16 * bool(g.items & 0x4000 and ((t == 0xE) | (t == 0xA) & (bts == 3)).any())  # something to grapple
+        ride = any(g.u16(0xF78 + 64 * k) and self.w.rom.u16(0xA0, g.u16(0xF78 + 64 * k) + 0x1A) in (0x8005, 0x8014) for k in range(32))
+        m |= 16 * bool(g.items & 0x4000 and (ride or ((t == 0xE) | (t == 0xA) & (bts == 3)).any()))  # something to grapple
         return m
 
     AMOUNTS = (0x9C2, 0x9C6, 0x9CA, 0x9CE)  # health, missiles, supers, power bombs
