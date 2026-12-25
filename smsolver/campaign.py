@@ -1178,7 +1178,7 @@ class Campaign:
         if it["kind"] in ("varia", "gravity"):
             kw = dict(kw, stage=1)  # only with Samus on the screen
         r = g.attempts("event" if it["kind"] == "trigger" else "item", it["id"] + 640 * (it["kind"] == "trigger"), targets=[i], bombs=self.needs_bombs(near), seconds=seconds,
-                       tries=5 + self.hopeless.get(it["id"], 0) // 1500 if VALUE.get(it["kind"], 0) >= 4000
+                       tries=min(8, 5 + self.hopeless.get(it["id"], 0) // 1500) if VALUE.get(it["kind"], 0) >= 4000
                        else 3 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
         self.say(f"  ITEM {it['kind']} #{it['id']} in {room.ptr:04X}", describe(r))
         if r.found:
@@ -1196,8 +1196,8 @@ class Campaign:
                                   ("boss", w.rom.door(k[2][1]).dest) not in lost}
             self.save(f"{it['kind']}{it['id']}")
         else:
-            # New ways depend on the best items: try those again soon, for longer each time.
-            best = VALUE.get(it["kind"], 0) >= 4000
+            # New ways depend on the best items: try those again soon, for longer each time, if she came close.
+            best = VALUE.get(it["kind"], 0) >= 4000 and r.best_h < 100
             self.give_up(it, near, 1500 if best else max(4000, self.item_value(it)))
         return bool(r.found)
 
