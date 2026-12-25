@@ -17,7 +17,7 @@ from .world import CHAIN, CLOCK, DOOR_BITS, World
 # How much detour (in tiles) an item is worth. Anything not listed is only taken when close by.
 VALUE = dict(morph=20000, missile=600, bombs=12000, super=1000, pb=1000, charge=4000, ice=6000, hijump=3000, speed=7000,
              wave=1000, spazer=600, varia=9000, gravity=9000, spacejump=7000, plasma=2500, grapple=2500, screw=4000,
-             energy=900, reserve=100, springball=0, xray=-500,
+             energy=900, reserve=100, springball=1500, xray=-500,
              trigger=-1000, extra=1500, link=1500, target=3000)
 FIRST = dict(missile=6000, super=8000, pb=9000)
 
@@ -41,6 +41,7 @@ class Campaign:
         self.scenes = 0
         self.losses = []  # of health, room by room
         self.rushed = {}  # tries to go through a door at full speed
+        self.failed = {}  # (room, door): failed searches since the last new ability
         self.endured = set()  # doors where a scene has been looked for already
         self.stands = 0
         self.barren = {}  # rooms where hunting for drops gave nothing: how often in a row
@@ -720,7 +721,8 @@ class Campaign:
     def step_link(self, it, near, seconds):
         ok = self.unlock(near, seconds) and self.shoot_open(it["plm"], near, seconds)
         if ok:
-            self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000}
+            # An open door may help elsewhere, but not where she failed again and again.
+            self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000 or self.failed.get((k[0], k[2]), 0) > 1}
             self.save(it["kind"])
         else:
             self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + (1000 if ok is False else 3000)
@@ -1099,6 +1101,7 @@ class Campaign:
             self.losses.append(max(0, hp - g.hp))
         k = (room.ptr, prev, node)
         if not r.found:
+            self.failed[room.ptr, node] = self.failed.get((room.ptr, node), 0) + 1
             for k in alike:
                 w.penalty[k] = 2 * w.penalty.get(k, 0) + (4000 if twin else 2000)  # after a few long tries anything else is better
             k = room.ptr, None, node  # it may well be easier from another side of the room
@@ -1172,6 +1175,8 @@ class Campaign:
             self.give_up(it, near, 1000)
             return False
         gear, arms, had = self.gear(), self.arms(), [g.u16(at) or it["kind"] != k for k, at in (("missile", 0x9C8), ("super", 0x9CC), ("pb", 0x9D0))]
+        if it["kind"] in ("varia", "gravity"):
+            kw = dict(kw, stage=1)  # only with Samus on the screen
         r = g.attempts("event" if it["kind"] == "trigger" else "item", it["id"] + 640 * (it["kind"] == "trigger"), targets=[i], bombs=self.needs_bombs(near), seconds=seconds,
                        tries=5 + self.hopeless.get(it["id"], 0) // 1500 if VALUE.get(it["kind"], 0) >= 4000
                        else 3 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
@@ -1183,6 +1188,7 @@ class Campaign:
             if self.gear() != gear or not all(had):  # new abilities, new chances
                 self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000}
                 self.hopeless = {}
+                self.failed = {}
             elif self.arms() != arms:  # no new ways, but lost fights may go better now
                 lost = {n for n in self.hopeless if isinstance(n, tuple) and n[0] == "boss"}
                 self.hopeless = {k: v for k, v in self.hopeless.items() if k not in lost}

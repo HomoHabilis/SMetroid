@@ -611,7 +611,11 @@ bool g_passing;  // in the transition through P.via
 Status status() {
   int gs = u16(0x998);
   if (P.goal == G_STATE && gs == P.goal_arg) return WON;
-  if (P.goal == G_ITEM && (u8(0xd870 + (P.goal_arg >> 3)) >> (P.goal_arg & 7) & 1)) return WON;
+  if (P.goal == G_ITEM && (u8(0xd870 + (P.goal_arg >> 3)) >> (P.goal_arg & 7) & 1)) {
+    // A new suit puts Samus in the middle of the screen: in a wall for good if the camera did not come along.
+    int x = s16(0xaf6) - s16(0x911), y = s16(0xafa) - s16(0x915);
+    return P.stage == 1 && (x < 0 || x >= 256 || y < 0 || y >= 224) ? LOST : WON;
+  }
   if (P.goal == G_BOSS && (u8(0xd828 + (P.goal_arg >> 8)) & (P.goal_arg & 0xff))) return WON;
   if (P.goal == G_EVENT && (u8(0xd820 + (P.goal_arg >> 3)) >> (P.goal_arg & 7) & 1)) return WON;
   if (P.goal == G_BREAK && gs == 8 && W[0x10002 + 2 * P.goal_arg + 1] >> 4 != P.stage) return WON;  // that block has changed
