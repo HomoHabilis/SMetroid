@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,viewport-fit=cover">
 <title>SR388 test rooms</title>
-<meta name="claude:search" content="Three playable test rooms for a Super Metroid hack: an ice cave, a lava cave and a miniboss chamber, with three new moves: sliding on ice, hanging from ledges, and a ball that clings to walls and ceilings. The player opens their own Japan/USA ROM, the page patches it and runs it in a SNES emulator with touch buttons or a keyboard. Cold teal page with the game screen above a drawn game pad.">
+<meta name="claude:search" content="Playable test rooms for a Super Metroid hack: an echo room, an ice cave, a lava cave, pillar ruins and a miniboss chamber, with new moves: an echo of Samus to return to, sliding on ice, hanging from ledges, and a ball that clings to walls and ceilings. The player opens their own Japan/USA ROM, the page patches it and runs it in a SNES emulator with touch buttons or a keyboard. Cold teal page with the game screen above a drawn game pad.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@400;600&family=Saira+Condensed:wght@600&display=swap">
 <style>
 :root{color-scheme:dark;--bg:#16444d;--deep:#0a2329;--panel:#1f5964;--line:#4b8d97;--ink:#f1fffd;--soft:#b5dcdc;--hot:#f0523d;--hotink:#1c0502}
@@ -50,9 +50,9 @@ h2.next{margin-top:36px}dl{display:grid;grid-template-columns:auto minmax(0,1fr)
 .half{display:grid;gap:12px;align-content:start}
 </style>
 </head>
-<body>
+<body data-start="0">
 <section id="stage">
-  <div id="top"><h1>SR388 test rooms</h1><div><button id="other" disabled>To the ruins</button><button id="again" disabled>Start over</button><button id="full" disabled>Full screen</button></div></div>
+  <div id="top"><h1>SR388 test rooms</h1><div><button id="other" disabled>Other room</button><button id="again" disabled>Start over</button><button id="full" disabled>Full screen</button></div></div>
   <div id="play">
     <div id="screen">
       <canvas id="tv" width="256" height="224" aria-label="Game screen"></canvas>
@@ -69,7 +69,14 @@ h2.next{margin-top:36px}dl{display:grid;grid-template-columns:auto minmax(0,1fr)
   </div>
 </section>
 <section id="how"><div>
-  <h2>Slide on the ice</h2>
+  <h2>Leave an echo and return to it</h2>
+  <dl>
+    <dt>Leave it</dt><dd>Take the Echo Recall from the pedestal in the echo room and choose it with Switch weapon. Dash leaves a blue echo where Samus is.</dd>
+    <dt>Return</dt><dd>Press Dash again. Samus streaks back to the echo, through walls and gates.</dd>
+    <dt>Weight</dt><dd>The echo is as heavy as Samus. Leave it on the red plate and the gate stays open.</dd>
+    <dt>Anywhere</dt><dd>It works in the air, as a ball and in every other room. Leaving the room ends it.</dd>
+  </dl>
+  <h2 class="next">Slide on the ice</h2>
   <dl>
     <dt>Slide</dt><dd>Run in the ice cave and let go of the direction. Samus glides on with her feet braced.</dd>
     <dt>Brake</dt><dd>Hold the opposite direction to stop sooner.</dd>
@@ -109,7 +116,10 @@ const SIZE = 3145728, SHA1 = "da957f0d63d14cb441d215462904c4fa8519c613", FPS = 6
 const DIR = { u: 1 << 11, d: 1 << 10, l: 1 << 9, r: 1 << 8 };
 const KEYS = { ArrowUp: DIR.u, ArrowDown: DIR.d, ArrowLeft: DIR.l, ArrowRight: DIR.r, x: 1 << 7, z: 1 << 15, s: 1 << 6, a: 1 << 14, q: 1 << 5, w: 1 << 4, Shift: 1 << 13, Enter: START };
 const tv = $("tv").getContext("2d"), touches = new Map(), keys = new Set(), one = new Uint16Array(1);
-let core, first, cart, ruins = false, audio, due = 0, owed = 0, last = 0;
+// the starting points in the patch (STARTS in room.py) and what Samus carries there
+const STARTS = [{ name: "the ice cave", items: 0x04 }, { name: "the ruins", items: 0x06 }, { name: "the echo room", items: 0x04 }];
+const next = () => STARTS[(place + 1) % STARTS.length].name;
+let core, first, cart, place = +document.body.dataset.start, audio, due = 0, owed = 0, last = 0;
 
 const unpack = async (bytes, how) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(how))).arrayBuffer());
 const say = text => { $("problem").textContent = text; };
@@ -172,13 +182,13 @@ const kept = async rom => {
   });
 };
 
-// the second start point of the patch takes the place of the first, and Samus has the Spider Ball
+// the chosen starting point takes the place of the first
 function moved(rom) {
   const out = rom.slice(), code = [0xa9, 0x04, 0x10, 0x8d, 0xa2, 0x09];
-  out.copyWithin(0x44e1, 0x44ef, 0x44fd);
+  out.copyWithin(0x44e1, 0x44e1 + 14 * place, 0x44ef + 14 * place);
   const at = out.subarray(0x10000, 0x18000).findIndex((_, i) => code.every((b, k) => out[0x10000 + i + k] === b));
   if (at < 0) throw new Error("The patch has changed.");
-  out[0x10001 + at] = 0x06;
+  out[0x10001 + at] = STARTS[place].items;
   return out;
 }
 
@@ -192,7 +202,7 @@ async function boot(rom) {
 let program;
 async function run(wasm) {
   program = wasm;
-  const c = await Core.open(program, ruins ? moved(cart) : cart);
+  const c = await Core.open(program, moved(cart));
   // press Start through the menus until the first room is there
   for (let f = 0; c.u16(0x998) !== 8; f++) {
     if (f > 4000) throw new Error("The game did not start.");
@@ -205,7 +215,7 @@ async function run(wasm) {
   $("gate").hidden = true;
   say("");
   $("again").disabled = $("other").disabled = $("full").disabled = false;
-  $("other").textContent = ruins ? "To the ice cave" : "To the ruins";
+  $("other").textContent = `To ${next()}`;
 }
 
 // -- running
@@ -291,7 +301,7 @@ document.addEventListener("visibilitychange", () => { if (audio) document.hidden
 $("again").onclick = () => { core.load(first); wake(); };
 $("other").onclick = async () => {
   wake();
-  ruins = !ruins;
+  place = (place + 1) % STARTS.length;
   core = null;
   $("again").disabled = $("other").disabled = true;
   $("other").textContent = "Starting";

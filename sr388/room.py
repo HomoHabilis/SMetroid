@@ -8,7 +8,7 @@ UP, DOWN = 0x12, 0x52              # 45 degree floor rising to the right / falli
 G1, G2, G3, G4 = 0x16, 0x17, 0x57, 0x56  # gentle floor: rising over two blocks, then falling
 FULL = 0x13                        # full block next to a slope: a plain solid one there stops Samus
 FLIP = 0x80                        # the same on the ceiling
-ENERGY, MISSILE, SPIDER, GRAPPLE_BEAM = 0xEED7, 0xEEDB, 0xEF03, 0xEF17
+ENERGY, MISSILE, SPIDER, ECHO, GRAPPLE_BEAM = 0xEED7, 0xEEDB, 0xEF03, 0xEF0F, 0xEF17
 
 
 @D.dataclass
@@ -26,6 +26,9 @@ class Room:
     scroll: tuple = (0x81, 0x41)   # speed of the background
     still: bool = False            # the camera does not move
     slippery: bool = False         # Samus slides, see asm/slide.s
+    hatch: tuple = (0, 6)          # metal rooms: block of the hatch's upper left corner
+    lamps: tuple = ()              # small lights on metal: x, y in pixels, half width
+    plate: tuple = ()              # a plate in the floor that holds the hatch open: block x, row, width. See asm/echo.s
 
     def __post_init__(self):
         self.W, self.H = self.w * 16, self.h * 16
@@ -186,7 +189,7 @@ def den():
     ball = ("orb", 8, 4)
     r = Room("den", "metal", 1, 1, (0x2A, 5), (3, 1), items=[],
              enemies=[("watcher", 8, 4.5), ball, ball, ball],
-             doors=[("ice", "left", 0, 2, 0)], still=True)
+             doors=[("ice", "left", 0, 2, 0)], still=True, lamps=((136, 152, 3), (192, 136, 9)))
     r.air(3, 3, 14, 13)
     r.air(0, 6, 3, 10)
     r.solid(2, 10, 4, 13)
@@ -249,6 +252,21 @@ def ruins():
     return r
 
 
-ROOMS = [ice_cave, lava_cave, den, ruins]
+def trial():
+    """Where the Echo Recall is learned. The plate opens the gate only while something stands on it: leave the echo there,
+    fetch the energy tank behind the gate, and go on to the ruins; or fall back to the echo at any time."""
+    r = Room("trial", "metal", 2, 1, (0x2A, 5), (12, 0), items=[(8, 11, ECHO), (24, 12, ENERGY)], enemies=[],
+             doors=[("ruins", "right", 0, 0, 1)], hatch=(16, 9), plate=(2, 13, 3), lamps=((58, 212, 18),))
+    r.air(2, 3, 30, 13)
+    r.solid(7, 12, 10, 13)           # the pedestal
+    r.solid(16, 3, 18, 9)
+    r.air(16, 9, 18, 13)
+    r.solid(28, 10, 32, 13)
+    r.air(30, 6, 32, 10)
+    r.open_doors()
+    return r
+
+
+ROOMS = [ice_cave, lava_cave, den, ruins, trial]
 # room, block Samus stands in: the start of the game, and another one that the page (play/) can choose
-STARTS = [("ice", 5, 28), ("ruins", 4, 25)]
+STARTS = [("ice", 5, 28), ("ruins", 4, 25), ("trial", 13, 12)]

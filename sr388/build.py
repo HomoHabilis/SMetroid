@@ -30,11 +30,11 @@ FG_TILES = {"ice": 370, "lava": 390, "metal": 340, "ruins": 480}        # as man
 # name: (bank, address, room for bytes)
 SEGMENTS = {
     "HOOK_MOVE": (0x90, 0xA347, 3), "HOOK_NEW": (0x82, 0xEED9, 6), "HOOK_TILESET": (0x82, 0xDF02, 3),
-    "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA2": (0xA2, 0xF498, 0xA80), "BANKA3": (0xA3, 0xF311, 0xCC0), "BANKB3": (0xB3, 0xED77, 0x11C0),
+    "BANK82": (0x82, 0xF70F, 0x8F0), "BANK90": (0x90, 0xF63A, 0x9C0), "BANKA2": (0xA2, 0xF498, 0xA80), "BANKA3": (0xA3, 0xF311, 0xCC0), "BANKB3": (0xB3, 0xED77, 0x11C0), "BANKEF": (0xEF, 0x8000, 0x8000), "HOOK_DRAW": (0x90, 0xEB3E, 4),
     "HOOK_LETGO": (0x9B, 0xCB92, 3), "BANK9B": (0x9B, 0xCBFB, 0x100),
 }
 # where data tables go
-FREE = {0x83: 0xAD66, 0x84: 0xEFD3, 0x8F: 0xE99A, 0x92: 0xEDF4, 0xA0: 0xF7D3, 0xA1: 0xEBD1, 0xB4: 0xF4B8, 0xB8: 0x8000, **{b: 0x8000 for b in range(0xE0, 0xF0)}}
+FREE = {0x83: 0xAD66, 0x84: 0xEFD3, 0x8F: 0xE99A, 0x92: 0xEDF4, 0xA0: 0xF7D3, 0xA1: 0xEBD1, 0xB4: 0xF4B8, 0xB8: 0x8000, **{b: 0x8000 for b in range(0xE0, 0xEF)}}       # bank EF is for code
 
 
 def pc(bank, addr):
@@ -68,7 +68,7 @@ class Rom:
 
     def far(self, data):
         """Put data in any bank of the extension, return its three byte address."""
-        bank = next(b for b in range(0xE0, 0xF0) if self.free[b] + len(data) <= 0x10000)
+        bank = next(b for b in range(0xE0, 0xEF) if self.free[b] + len(data) <= 0x10000)
         return long(bank, self.add(bank, data))
 
 
@@ -141,7 +141,7 @@ def assemble(rom, symbols):
         open(f"{tmp}/plant.inc", "w").write(art.plant_maps())
         open(f"{tmp}/creatures.inc", "w").write(art.creature_maps())
         objs = []
-        for src in ("hang", "spider", "slide", "swing", "start", "icicle", "plant", "creatures", "watcher"):
+        for src in ("hang", "spider", "slide", "swing", "echo", "start", "icicle", "plant", "creatures", "watcher"):
             objs.append(f"{tmp}/{src}.o")
             subprocess.run(["ca65", "-g", "--cpu", "65816", "-I", tmp, "--bin-include-dir", tmp, "-o", objs[-1],
                             *(x for k, v in symbols.items() for x in ("-D", f"{k}={v}")),
@@ -149,7 +149,7 @@ def assemble(rom, symbols):
         subprocess.run(["ld65", "-C", f"{tmp}/l.cfg", "-Ln", f"{tmp}/labels", "-o", f"{tmp}/out", *objs], check=True)
         for n, (b, a, s) in SEGMENTS.items():
             code = open(f"{tmp}/out.{n}", "rb").read()
-            assert s < 16 or all(x == 0xFF for x in rom.d[pc(b, a):pc(b, a) + len(code)]), n
+            assert s < 16 or all(x == (0 if b >= 0xE0 else 0xFF) for x in rom.d[pc(b, a):pc(b, a) + len(code)]), n
             rom.put(b, a, code)
         return {l.split()[2].lstrip("."): int(l.split()[1], 16) for l in open(f"{tmp}/labels")}
 
@@ -159,7 +159,7 @@ def draw_room(r):
     fg, bg = draw_fg(r), draw_bg()
     extra = art.metal.hatch() if r.look == "metal" else []
     if extra:                                           # further pictures, drawn by a block that changes
-        fg = np.vstack([fg, np.hstack(extra)])
+        fg = np.vstack([fg, np.pad(np.hstack(extra), ((0, 0), (0, fg.shape[1] - 256)))])
     care = np.zeros(fg.shape, bool)
     for x0, y0, x1, y1 in r.care:
         care[y0:y1, x0:x1] = True
@@ -331,14 +331,25 @@ def build(src):
         data[r.name] = at
         tilesets.append(rom.add(0x8F, at["table"] + at["gfx"] + at["pal"]))
     shut, opened = add_hatch(rom, rooms["den"].extra)
+    gate_shut, gate_opened = add_hatch(rom, rooms["trial"].extra[:4, :16])
     # the Spring Ball becomes the Spider Ball, see asm/spider.s
     text = "SPIDERBALL HOLD AIM"
     rom.put(0x85, 0x8CFF + 2 * 6, w(*(0x28E0 + ord(c) - 65 if c != " " else 0x284E for c in text)))
-    labels = assemble(rom, dict(OUR_TILESETS=rom.add(0x8F, w(*tilesets)), START_STATION=STATION, EQUIPMENT=EQUIPMENT,
+    # Samus in blue light: her own shades, darker or brighter
+    suit = np.frombuffer(src[pc(0x9B, 0x9400):pc(0x9B, 0x9400) + 32], "<u2")
+    grey = sum(k * (suit >> s & 31) for k, s in ((.35, 0), (.5, 5), (.15, 10))) / 31
+    ghost = [tuple(int(255 * min(1, g * k + c)) for k, c in ((.9, 0), (1.25, .08), (1.3, .26))) for g in grey]
+    light_at = rom.far(art.bgr15(np.array(ghost)))
+    # the X-Ray Scope becomes the Echo Recall, see asm/echo.s
+    rom.put(0x85, 0x8BD9, w(*(0x28E0 + ord(c) - 65 if c != " " else 0x284E for c in "ECHO RECALL")))
+    t = rooms["trial"]
+    labels = assemble(rom, dict(LIGHT_AT=int.from_bytes(light_at, "little"), TRIAL=list(rooms).index("trial"), GATE_SHUT=gate_shut, GATE_OPEN=gate_opened, GATE_X=t.hatch[0], GATE_Y=t.hatch[1],
+                                PLATE_X=t.plate[0] * 16, PLATE_W=t.plate[2] * 16, PLATE_Y=t.plate[1] * 16, OUR_TILESETS=rom.add(0x8F, w(*tilesets)), START_STATION=STATION, EQUIPMENT=EQUIPMENT,
                                 HATCH_SHUT=shut, HATCH_OPEN=opened, ICE_ROOMS=sum(1 << n for n, r in enumerate(rooms.values()) if r.slippery), **add_moves(rom)))
     rom.put(0x9B, 0xC11A, w(SWING_PUSH))
     for a in (0xEBC2, 0xEBD9, 0xEBED):                  # was the drawing of the beam
         rom.put(0x90, a, b"\x22" + long(0xB3, labels["swing_trail"]))
+    rom.put(0x90, 0xDDD4, long(0xEF, labels["echo_nothing"]))      # was the X-Ray Scope
     kinds = add_enemies(rom, labels)
 
     # rooms and doors point at each other: fix the places first

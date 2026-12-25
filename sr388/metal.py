@@ -116,13 +116,14 @@ def chamber(room):
     out = colours(np.clip(v, 0, 1), kind)
     out = np.where(m, np.maximum(out, 1), 0)
     # small floating blocks get a lamp
-    for cx, cy, rx in ((136, 152, 3), (192, 136, 9)):
+    for cx, cy, rx in room.lamps:
         lens = (np.abs(x + .5 - cx) < rx) & (np.abs(y + .5 - cy) < 3)
         core = (np.abs(x + .5 - cx) < rx - 1) & (np.abs(y + .5 - cy) < 2)
         out = np.where(lens, 1, out)
         out = np.where(core, np.where(y < cy - 1, 11, np.where(y < cy, 14, 15)), out)
     # the frame of the hatch: heavy steel lips above and below the opening
-    for cy, way in ((96, -1), (160, 1)):
+    hx, hy = max(room.hatch[0] * 16 - 13, 0), room.hatch[1] * 16
+    for cy, way in ((hy, -1), (hy + 64, 1)):
         r = Relief(48, 16, 0, 0)
         r.put(np.where((r.x > 11) & (r.x < 47), 1 + 5 * np.sqrt(np.clip(1 - ((r.y - 8) / 8.6) ** 2, 0, 1)), OFF), STEEL, -.05)
         r.groove((np.abs(r.x - 20.5) < .5) | (np.abs(r.x - 37.5) < .5), 1.2, .2)
@@ -133,7 +134,7 @@ def chamber(room):
         t = np.where(edge > .4, .05, t)
         part = colours(t, k)
         y0 = cy - 16 if way < 0 else cy
-        out[y0:y0 + 16, :48] = np.where(cover > .5, part, out[y0:y0 + 16, :48])
+        out[y0:y0 + 16, hx:hx + 48] = np.where(cover > .5, part, out[y0:y0 + 16, hx:hx + 48])
     return out.astype(np.uint8)
 
 

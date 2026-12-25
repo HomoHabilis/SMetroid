@@ -28,7 +28,7 @@ HAND            = 14            ; the hand is this far above Samus's centre
 GRAB_DEPTH      = 8             ; how far below the edge the hand may be when it catches
 
 .import spider_try, slide_try
-.export set_pose, stop, send, put
+.export set_pose, stop, send, put, hang_move
 
 .a16
 .i16
