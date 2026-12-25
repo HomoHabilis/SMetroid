@@ -302,6 +302,8 @@ class Campaign:
                 path = w.path(best, node)
                 self.say(f" STOCK {lack}: {node[0]} {w.rom.door(node[1]).dest if node[0] == 'door' else node[1]:04X} score {cost:.0f} steps {len(path)}")
                 for i, n in enumerate(path):
+                    if i and w.boss(w.rooms[g.room]) and self.boss_awake():
+                        return False  # nothing to be had before that is beaten
                     step = self.step_station if n[0] == "station" else self.step_door
                     if not self.guarded(step, n, ("at",) if i == 0 else path[i - 1], 20):
                         if n[0] == "door":
@@ -536,6 +538,12 @@ class Campaign:
         g = self.g
         main = self.formidable()
         if self.w.boss(self.w.rooms[g.room]) or not main or self.stands > 12:
+            return False
+        state = g.save()
+        g.step(0, 60)
+        gone = not self.formidable()  # what is left of a boss just beaten
+        g.load(state)
+        if gone:
             return False
         self.stands += 1
         full = (int(0.78 * g.u16(0x9C4)), int(0.9 * g.u16(0x9C8)), 0, 0)
