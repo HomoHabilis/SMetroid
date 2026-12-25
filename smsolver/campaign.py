@@ -5,6 +5,7 @@ import copy
 import itertools
 import os
 import time
+import traceback
 
 import numpy as np
 
@@ -114,6 +115,21 @@ class Campaign:
         self.prepared = self.stands = self.last = 0
         self.refills, self.barren, self.far_stock, self.outside, self.brave, self.deep = {}, {}, None, None, False, None
         return True
+
+    def resume(self, until, tries=10):
+        """Run, and go on from the latest save after an error in the planner itself."""
+        for k in range(tries):
+            try:
+                return self.run(until)
+            except Exception:
+                if k == tries - 1 or not self.path:
+                    raise
+                traceback.print_exc()
+                file = self.path[-1][0]
+                self.g.restore(file + ".npz")
+                self.stocking = self.brave = False
+                self.far_stock = self.outside = self.deep = None
+                self.say(f"an error: on from {os.path.basename(file)}", self.g.info())
 
     def item_value(self, it):
         g, k = self.g, it["kind"]
@@ -755,7 +771,7 @@ class Campaign:
         start, n = g.save(), len(g.inputs)
         look = lambda: g.tiles()[0].copy()
         first = last = look()
-        quiet = 0
+        room, quiet, changed = g.room, 0, False
         for _ in range(limit):
             g.play(0, 50)
             if g.countdown:
@@ -763,13 +779,16 @@ class Campaign:
                 self.save("countdown")
                 return
             now = look()
+            if g.room != room or now.shape != first.shape:  # she dropped out through a door: that is no way to wait
+                changed = False
+                break
             quiet, last = 0 if (now != last).any() else quiet + 1, now
             changed = ((first != 0) & (now == 0)).any() and g.hp
             if not g.alive() or (changed and quiet >= 5):
                 break
-        self.say(f"  waited in {g.room:04X}:", "it changed" if changed else "nothing happened", g.info())
+        self.say(f"  waited in {room:04X}:", "it changed" if changed else "nothing happened", g.info())
         if changed:
-            self.save(f"changed{g.room:04X}")
+            self.save(f"changed{room:04X}")
         else:
             g.load(start)
             del g.inputs[n:]
@@ -1340,7 +1359,7 @@ def main():
             c.w.burning, c.w.burn_rate = {tuple(k) for k in known[3][0]}, known[3][1]
         if len(known) > 4:
             c.far = known[4]
-    c.run(a.time)
+    c.resume(a.time)
     c.save("end")
 
 
