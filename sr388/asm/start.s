@@ -39,6 +39,8 @@ new_game:
         sta $7FFE02
         sta $7FFE20
         sta $7FFE24
+        lda $0952               ; saved at once: whoever dies before the first save station comes back here, and not with an empty save
+        jsl $818000
         rtl
 
 ; Tilesets from 29 on are ours

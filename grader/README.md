@@ -46,3 +46,13 @@ it may stop asking once 9 of its last 10 guesses were right, and still asks one 
 - `route` uses a simple model of her jump (5 blocks up, 5 aside), and random play is short, so a clean result is no proof.
 - The first limits were chosen while looking at versions a person had already judged. Only guesses made before asking count.
 - Hacks that store their rooms in another way, such as Redesign, cannot be read.
+
+## Places without a way out
+
+    python3 grader/trapped.py HACK.sfc labels.txt [ROOM ...]            # every floor of every room: is there a way to a door?
+    python3 grader/trapped.py HACK.sfc labels.txt [ROOM ...] --ways     # every door to every other: does any room close behind her?
+    python3 grader/trapped.py HACK.sfc labels.txt [ROOM ...] --climbs   # what only a wall jump reaches
+
+Samus carries the least she can have in that room, and wall jumps do not count in the first two. Run it after every change to a room.
+A miss with few `--seconds` is not proof: try the floor again with 30 or 40. The search does not roll with the Spider Ball,
+so the way back up the chute is not found; it was tried by hand.

@@ -103,6 +103,9 @@ class Room:
 
     def open_doors(self):
         """Doorways are the four blocks in the middle of a screen's edge."""
+        for x in range(self.W):                         # an open sky ends at the edge all the same, or Samus climbs out of the room
+            if self.t[0, x] != SOLID:
+                self.unseen[x, 0] = SOLID, 0
         for i, (_, side, y, *_) in enumerate(self.doors):
             x = 0 if side == "left" else self.W - 1
             self.t[y * 16 + 6:y * 16 + 10, x], self.b[y * 16 + 6:y * 16 + 10, x] = DOOR, i

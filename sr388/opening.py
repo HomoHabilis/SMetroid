@@ -56,8 +56,8 @@ def chasm():
     r.solid(45, 10, 64, 32)
     r.solid(61, 0, 64, 6)
     r.solid(41, 22, 46, 32)
-    r.solid(38, 17, 43, 19)
-    r.solid(43, 13, 46, 16)
+    r.solid(34, 18, 39, 20)             # the way back up
+    r.solid(42, 14, 46, 16)
     r.solid(26, 24, 32, 28)
     r.slope(25, 27, UP)
     r.slope(32, 27, DOWN)
@@ -154,9 +154,10 @@ def lake():
     r.solid(0, 10, 12, 32)
     r.air(0, 6, 2, 10)
     r.solid(0, 0, 3, 6)
-    r.solid(12, 13, 15, 32)
-    r.solid(15, 18, 18, 32)
-    r.solid(18, 24, 21, 32)
+    # the bed rises in low steps: without the Gravity Suit Samus hardly jumps under water, and she must always get out again
+    for x0, x1, y in ((12, 15, 13), (15, 17, 15), (17, 19, 17), (19, 21, 19), (21, 22, 21), (22, 23, 23), (23, 24, 25), (24, 25, 27)):
+        r.solid(x0, y, x1, 32)
+    r.solid(40, 24, 41, 32)
     r.solid(41, 11, 48, 32)             # the island on the far side
     r.solid(23, 12, 27, 14)
     r.solid(29, 0, 39, 1)
@@ -169,7 +170,7 @@ def lake():
     r.solid(29, 27, 38, 29)
     r.grate(29, 25, 31, 27)
     r.solid(36, 25, 38, 27)
-    r.decor += [("tree", 6.5, 10), ("reeds", 10.5, 10), ("reeds", 13.5, 13, 1), ("marker", 42, 11), ("reeds", 25, 12), ("reeds", 22.5, 29), ("small", 25, 29), ("stump", 16.5, 18)]
+    r.decor += [("tree", 6.5, 10), ("reeds", 10.5, 10), ("reeds", 13.5, 13, 1), ("marker", 42, 11), ("reeds", 25, 12), ("reeds", 26.5, 29), ("small", 18, 17)]
     r.enemies += [("skimmer", 20, 5), ("skimmer", 38, 6), ("dusk", 25, 9, 0, 2), ("dusk", 34, 7, 60, 3), ("dusk", 6, 6, 130, 2), ("snail", 8, 10), ("snail", 25, 12)]
     r.open_doors()
     return r
