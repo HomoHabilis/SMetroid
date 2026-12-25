@@ -504,6 +504,9 @@ class World:
                 ty = ty.copy()
                 ty[1::2][self.opened[room.ptr]] = 0
         ty, bt = np.ascontiguousarray(ty), np.ascontiguousarray(bt)
+        if clocks := [p.y * room.w * 16 + p.x for p in self.rom.plms(self.state(room)) if p.id == CLOCK and p.x < room.w * 16 and p.y < room.h * 16]:
+            ty = ty.copy()  # she waits until they are gone
+            ty.ravel()[2 * np.array(clocks) + 1] &= 15
         if doors := self.inner(room):
             ty, bt = ty.copy(), bt.copy()
             for p, tiles in doors:

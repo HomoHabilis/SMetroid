@@ -974,6 +974,8 @@ class Campaign:
         start, n = g.save(), len(g.inputs)
         r, began = None, time.time()
         for way in ways:
+            if r and time.time() - began > (8 if fails < 2 else 16) * seconds:
+                break  # other goals first, there is more patience the next time
             q = way()
             if q.found or not r:
                 r = q
@@ -1077,7 +1079,7 @@ class Campaign:
             return False
         gear, arms, had = self.gear(), self.arms(), [g.u16(at) or it["kind"] != k for k, at in (("missile", 0x9C8), ("super", 0x9CC), ("pb", 0x9D0))]
         r = g.attempts("event" if it["kind"] == "trigger" else "item", it["id"] + 640 * (it["kind"] == "trigger"), targets=[i], bombs=self.needs_bombs(near), seconds=seconds,
-                       tries=2 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
+                       tries=3 + self.hopeless.get(it["id"], 0) // 4000 if self.item_value(it) > 1500 else 1, **kw)
         self.say(f"  ITEM {it['kind']} #{it['id']} in {room.ptr:04X}", describe(r))
         if r.found:
             g.settle()
@@ -1116,7 +1118,8 @@ class Campaign:
             self.tally()
             if self.airs and g.try_air(self.airs):
                 self.say(f"special air: {g.air}")
-                self.airs = []
+                self.doubts = getattr(self, "doubts", 4) - 1  # deadly air: something else may have hurt her, look again elsewhere
+                self.airs = self.airs if self.doubts > 0 and "kills" in g.air.values() else []
                 self.w.note_air()
             best = self.w.explore()
             c = self.choose(best)

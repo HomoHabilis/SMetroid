@@ -36,7 +36,7 @@ enum Goal { G_DOOR = 1, G_ITEM = 2, G_BOSS = 3, G_EVENT = 4, G_REGION = 5, G_STA
 enum Act { AC_RUN, AC_JUMP, AC_SHOOT, AC_AIM, AC_WALLJUMP, AC_MORPH, AC_UNMORPH, AC_BOMB, AC_WEAPON, AC_IDLE,
            AC_ELEVATOR, AC_GRAPPLE, AC_LONGRUN, AC_REJUMP, AC_SPARK, AC_FIGHT, AC_N };
 const int MAXSEG = 40;
-const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa, CLIMB = 0xfff9, LEAP = 0xfff8, CHARGE = 0xfff7, STARE = 0xfff6, CRACK = 0xfff5, ROLL = 0xfff4, ROCKET = 0xfff3;  // plans that are worked out while playing
+const int SWITCH = 0xffff, SNIPE = 0xfffe, SWING = 0xfffd, BLAST = 0xfffc, FLY = 0xfffb, HUNT = 0xfffa, CLIMB = 0xfff9, LEAP = 0xfff8, CHARGE = 0xfff7, STARE = 0xfff6, CRACK = 0xfff5, ROLL = 0xfff4, ROCKET = 0xfff3, STEP = 0xfff2;  // plans that are worked out while playing
 }  // namespace
 
 extern "C" struct Params {
@@ -641,6 +641,27 @@ float foe_distance(int i) {
 
 bool frozen(int i) { return u16(0xf9e + 64 * i) > 0; }
 
+// Standing on a frozen enemy: a chance that goes by.
+bool on_ice() {
+  if (!(u16(0x9a6) & 2) || u16(0xb36) || u16(0xb2e)) return false;
+  int feet = s16(0xafa) + u16(0xb00);
+  for (int e = 0xf78; e < 0xf78 + 64 * 32; e += 64)
+    if (u16(e) && u16(e + 0x26) && abs(s16(e + 2) - s16(0xaf6)) < u16(e + 0xa) + 10 && abs(s16(e + 6) - u16(e + 0xc) - feet) < 6) return true;
+  return false;
+}
+
+// An enemy that Samus could freeze and jump on: up to about a jump higher, not far to the side; or -1.
+int icy_foe() {
+  if (!(u16(0x9a6) & 2)) return -1;
+  int found = -1, n = 0;
+  for (int i = 0; i < 32; i++) {
+    int e = 0xf78 + 64 * i, hp = u16(e + 0x14), dx = s16(e + 2) - s16(0xaf6), dy = s16(e + 6) - s16(0xafa);
+    if (!u16(e) || !hp || hp > 400 || u16(e + 0xe) & 0x500 || abs(dx) > 130 || dy > 20 || dy < -190) continue;
+    if (rng.below(++n) == 0) found = i;
+  }
+  return found;
+}
+
 // For doors that stay shut until enemies are dead: enemies left, then distance to the closest.
 float kill_cost() {
   int left = u16(0xe52) - u16(0xe50);
@@ -712,6 +733,7 @@ uint64_t cell_key(uint64_t th, int frames) {
   k = k << 2 | vy;
   k = k << 2 | vb;
   k = k << 1 | (u8(0xa1e) == 8);
+  if (on_ice()) k ^= 0x8CB92BA72F3D8DD7ull;
   k = k << 3 | (u16(0x9d2) & 7);
   k = k << 2 | (u16(0xa68) > 0 ? 3 : (u8(0xb3f) & 7) >> 1);  // spark stored, or stages of a speed boost
   if (int i = P.lock_arg >= 0 ? lock_plm() : -1; i >= 0 && eye_door(u16(0x1c37 + 2 * i)))  // what the eye is doing
@@ -1165,6 +1187,7 @@ void make_plan(Plan &p) {
     p.add(aim | keep, 3);
     return;
   }
+  if (can && !P.fight && !hanging() && !u16(0xb36) && rng.chance(on_ice() ? 0.7f : 0.4f) && icy_foe() >= 0) { p.add(STEP, 1); return; }
   make_macro(p);
   if (!can || !p.n || p.s[0].btn == SWITCH || !(foe || cc) || !rng.chance(cc ? 0.9f : P.fight ? 0.4f : 0.1f)) return;
   for (int i = 0; i < p.n; i++) if (p.s[i].btn & X) return;
@@ -1292,7 +1315,7 @@ int file_node(int parent, const Plan &played, int frames, bool won, std::vector<
   nd.parent = parent;
   nd.frames = frames;
   nd.cost = cost;
-  nd.h = h;
+  nd.h = h - (!P.fight && on_ice() ? 15 : 0);
   nd.region = region_of(s16(0xaf6), s16(0xafa));
   nd.epoch = g_epoch;
   for (int i = 0; i < MAXSEG; i++) nd.seg[i] = i < played.n ? played.s[i] : Seg{0, 0};
@@ -1551,6 +1574,67 @@ Status swing(Plan &done) {
     was = x;
     play(push | X, 1, never);
     if (done.n + 3 >= MAXSEG) break;
+  }
+  return r;
+}
+
+// Freeze an enemy with the Ice Beam, at a moment that suits, and jump on it.
+Status icy_step(Plan &done) {
+  Status r = RUNNING;
+  auto play = [&](int btn, int most, auto until) {
+    int k = 0;
+    while (k < most && r == RUNNING && !until()) sm_step(btn, 1, 0), k++, r = status();
+    if (done.n && done.s[done.n - 1].btn == btn) done.s[done.n - 1].n += k;
+    else if (k) done.add(btn, k);
+  };
+  auto never = [] { return false; };
+  int i = icy_foe(), e = 0xf78 + 64 * i, dx = 0, dy = 0;
+  if (i < 0) return r;
+  auto look = [&] { dx = s16(e + 2) - s16(0xaf6), dy = s16(e + 6) - s16(0xafa) + 8; };
+  auto feet = [] { return s16(0xafa) + u16(0xb00); };
+  for (int shot = 0; shot < 3 && !frozen(i) && r == RUNNING; shot++) {
+    auto aligned = [&] { look(); return abs(dy) < 14 || abs(dx) < 10 || abs(abs(dx) - abs(dy)) < 12; };
+    auto it = dist_cache.find(hash_tiles());
+    if (rng.chance(0.5f) && it != dist_cache.end()) {  // look ahead for the place on its round where it helps most
+      const DistMap &m = it->second;
+      auto worth = [&] {
+        int x = std::clamp(s16(e + 2) >> 4, 0, m.w - 1), y = std::clamp((s16(e + 6) - 24) >> 4, 0, m.h - 1);
+        return (int)m.d[y * m.w + x];
+      };
+      static std::vector<uint8_t> now_;
+      now_.resize(snap);
+      sm_save(now_.data());
+      int best = 1 << 20;
+      for (int k = 0; k < 200; k++) {
+        if (aligned()) best = std::min(best, worth());
+        sm_step(0, 1, 0);
+      }
+      sm_load(now_.data());
+      if (best < 1 << 20) play(0, 200, [&] { return aligned() && worth() <= best; });
+    } else {
+      int spot = rng.chance(0.5f) ? s16(e + 2) : -1;  // or any place
+      play(0, rng.range(1, 60), never);
+      play(0, 200, [&] { return aligned() && (spot < 0 || abs(s16(e + 2) - spot) < 12 || dy < -60); });
+    }
+    look();
+    int side = dx < 0 ? LT : RT, aim = abs(dy) < 14 ? 0 : abs(dx) < 10 ? UP : R;
+    if ((dx < 0) != (u8(0xa1e) == 4) && aim != UP) play(side, 2, never);
+    play(aim, 2, never);
+    play(aim | X, 2, never);
+    play(aim, 30, [&] { return frozen(i) || !u16(e); });
+  }
+  if (!frozen(i) || !u16(e) || r != RUNNING) return r;
+  look();
+  if (int near = rng.range(0, 60); abs(dx) > near + 8) play(dx < 0 ? LT : RT, 60, [&] { look(); return abs(dx) <= near + 8 || u16(0xb36); });
+  play(0, 3, never);
+  int top = s16(e + 6) - u16(e + 0xc), rise = rng.range(0, 8);
+  for (int k = 0; k < 110 && r == RUNNING && done.n + 2 < MAXSEG; k++) {  // no somersault: the Screw Attack would break it
+    look();
+    bool above = feet() < top + 2;
+    int to = abs(dx) < 5 ? 0 : dx < 0 ? LT : RT;
+    if (k < 4 || (!above && abs(dx) < 24 + rise)) to = !above && k >= 4 && abs(dx) < 16 + rise ? (dx < 0 ? RT : LT) : 0;  // up beside it, then over it
+    play(to | (above && abs(dx) < 12 ? 0 : A), 1, never);
+    if (k > 10 && !u16(0xb36) && !u16(0xb2e)) break;
   }
   return r;
 }
@@ -1859,8 +1943,8 @@ void worker(int idx, double t0) {
           if ((r = status()) != RUNNING) break;
         }
       }
-      if (p.n && p.s[0].btn >= ROCKET && p.s[0].btn != SWITCH) {
-        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : p.s[0].btn == CLIMB ? climb(done) : p.s[0].btn == LEAP ? leap(done) : p.s[0].btn == CHARGE ? charge(done) : p.s[0].btn == STARE ? stare(done) : p.s[0].btn == CRACK ? crack(done) : p.s[0].btn == ROLL ? roll(done) : p.s[0].btn == ROCKET ? rocket(done) : fly(done);
+      if (p.n && p.s[0].btn >= STEP && p.s[0].btn != SWITCH) {
+        r = p.s[0].btn == SNIPE ? snipe(done) : p.s[0].btn == SWING ? swing(done) : p.s[0].btn == BLAST ? blast(done) : p.s[0].btn == HUNT ? hunt(done) : p.s[0].btn == CLIMB ? climb(done) : p.s[0].btn == LEAP ? leap(done) : p.s[0].btn == CHARGE ? charge(done) : p.s[0].btn == STARE ? stare(done) : p.s[0].btn == CRACK ? crack(done) : p.s[0].btn == ROLL ? roll(done) : p.s[0].btn == ROCKET ? rocket(done) : p.s[0].btn == STEP ? icy_step(done) : fly(done);
         p.n = 0;
         for (int i = 0; i < done.n; i++) frames += done.s[i].n, ran += done.s[i].n;
       }
