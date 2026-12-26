@@ -722,7 +722,7 @@ class Campaign:
         ok = self.unlock(near, seconds) and self.shoot_open(it["plm"], near, seconds)
         if ok:
             # An open door may help elsewhere, but not where she failed again and again.
-            self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000 or self.failed.get((k[0], k[2]), 0) > 1}
+            self.w.penalty = {k: v for k, v in self.w.penalty.items() if v < 1000 or self.failed.get((k[0], k[2]), 0) > 3}
             self.save(it["kind"])
         else:
             self.hopeless[it["id"]] = self.hopeless.get(it["id"], 0) + (1000 if ok is False else 3000)
