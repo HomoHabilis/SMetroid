@@ -72,3 +72,13 @@ one was beaten at the first attempt and one needed a correction near the end.
 
 When a run has gained nothing for 25 minutes (`--patience`), the solver goes back to an earlier save, further each time, and leaves
 what it took last for later.
+
+## Ascent
+
+The solver also plays Ascent, a hack by other people with 271 rooms of its own (patch in `hacks/`, to be applied to the Japanese and
+American ROM). Its own mechanics, such as air that pushes, heals or burns, rows of blocks that break in turn and force fields, are read
+from the ROM or measured in the emulator.
+
+The sixth untouched run from power-on reached the ending without help: 4 h 50 of computing on 4 cores, a playthrough of 4 h 19,
+126 million emulated frames (135 for each frame of the playthrough). The five runs before it did not get past the first half. What stopped
+them was corrected in the solver, so this shows that the solver can beat the hack, not that it beats an unknown hack at the first attempt.
