@@ -82,3 +82,7 @@ from the ROM or measured in the emulator.
 The sixth untouched run from power-on reached the ending without help: 4 h 50 of computing on 4 cores, a playthrough of 4 h 19,
 126 million emulated frames (135 for each frame of the playthrough). The five runs before it did not get past the first half. What stopped
 them was corrected in the solver, so this shows that the solver can beat the hack, not that it beats an unknown hack at the first attempt.
+
+With these changes the solver still beats the original game untouched (3 h 18 of computing, a playthrough of 6 h 24 at 50 frames a second).
+That took two attempts: in the first one a rule made for Ascent hid the way to Crocomire. It was also slower than the best earlier run
+(1 h 54), mostly because of one hard climb on the way to the Speed Booster, so computing times vary a lot from run to run.
