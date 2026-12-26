@@ -236,13 +236,14 @@ int tile_cost(const uint8_t *ty, const uint8_t *bt, int i, int w, int n, const C
 void run_ups(const uint8_t *ty, const uint8_t *bt, int w, int n, uint8_t *c, uint8_t *gate) {
   const int NEEDED = 13;
   auto fast = [&](int i) { return ty[2 * i + 1] >> 4 == 0xb && (bt[i] & 15) >= 0xe; };
-  auto floor_length = [&](int i, int way) {  // tiles to walk from here, over steps of one tile
+  auto firm = [&](int i) { int t = ty[2 * i + 1] >> 4; return c[i] >= 60 || t == 0xb || t == 0xc || t == 0xf; };  // blocks bear her until they break
+  auto floor_length = [&](int i, int way) {  // tiles to run from here, over steps of one tile and through other such walls
     int k = 0;
     for (; k < NEEDED; k++, i += way) {
-      if (c[i] >= 60) i -= w;
-      if (i < 2 * w || c[i] >= 60) break;
-      if (i + 2 * w < n && c[i + w] < 60) i += w;
-      if (i + w >= n || (c[i + w] < 60 && ty[2 * i + 1] >> 4 != 1)) break;
+      if (c[i] >= 60 && !fast(i)) i -= w;
+      if (i < 2 * w || (c[i] >= 60 && !fast(i))) break;
+      if (i + 2 * w < n && !firm(i + w)) i += w;
+      if (i + w >= n || (!firm(i + w) && ty[2 * i + 1] >> 4 != 1)) break;
       if (ty[2 * i + 1] >> 4 == 9 || i % w == 0 || i % w == w - 1) return NEEDED;  // she may come running through the door
     }
     return k;
